@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import test from 'node:test'
+
+const CLI = resolve('cli/dist/main.js')
+const isWindows = process.platform === 'win32'
+
+const createSandbox = () => {
+  const root = mkdtempSync(join(tmpdir(), 'lunal-sigint-test-'))
+  const binDir = join(root, 'bin')
+  const workTmp = join(root, 'tmp')
+
+  mkdirSync(binDir, { recursive: true })
+  mkdirSync(workTmp, { recursive: true })
+
+  if (isWindows) {
+    const cmdShim = join(binDir, 'gemini.cmd')
+    writeFileSync(cmdShim, `@echo off\r\nping -n 10 127.0.0.1 >nul\r\n`)
+  } else {
+    const stubAgent = join(binDir, 'gemini')
+    writeFileSync(
+      stubAgent,
+      `#!/usr/bin/env node
+setInterval(() => {}, 1000)
+`,
+    )
+    chmodSync(stubAgent, 0o755)
+  }
+
+  const pathSep = isWindows ? ';' : ':'
+  const env = {
+    ...process.env,
+    PATH: `${binDir}${pathSep}${process.env.PATH ?? ''}`,
+    TMPDIR: workTmp,
+    TMP: workTmp,
+    TEMP: workTmp,
+  }
+
+  return {
+    workTmp,
+    env,
+    cleanup: () => rmSync(root, { recursive: true, force: true }),
+  }
+}
+
+const waitForLoginDir = async (dir) => {
+  for (let i = 0; i < 60; i++) {
+    const matches = readdirSync(dir).filter((name) => name.startsWith('lunal-login-'))
+    if (matches.length > 0) return matches[0]
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 50))
+  }
+  throw new Error('Timed out waiting for lunal-login-* temp directory')
+}
+
+const waitForClose = (child) =>
+  new Promise((resolveClose, rejectClose) => {
+    child.once('error', rejectClose)
+    child.once('close', (code, signal) => resolveClose({ code, signal }))
+  })
+
+test('single SIGINT exits 130 and removes temp directory', { skip: isWindows }, async (t) => {
+  const { workTmp, env, cleanup } = createSandbox()
+  t.after(cleanup)
+
+  const child = spawn(process.execPath, [CLI, 'login', 'gemini'], { env })
+  let stderr = ''
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk.toString()
+  })
+
+  await waitForLoginDir(workTmp)
+  child.kill('SIGINT')
+
+  const { code } = await waitForClose(child)
+  assert.equal(code, 130)
+  assert.doesNotMatch(stderr, /Sign-in didn’t finish/)
+  assert.equal(readdirSync(workTmp).filter((name) => name.startsWith('lunal-login-')).length, 0)
+})
+
+test('double SIGINT during cleanup still exits 130 and removes temp directory', { skip: isWindows }, async (t) => {
+  const { workTmp, env, cleanup } = createSandbox()
+  t.after(cleanup)
+
+  const child = spawn(process.execPath, [CLI, 'login', 'gemini'], { env })
+  await waitForLoginDir(workTmp)
+
+  child.kill('SIGINT')
+  setTimeout(() => child.kill('SIGINT'), 20)
+
+  const { code } = await waitForClose(child)
+  assert.equal(code, 130)
+  assert.equal(readdirSync(workTmp).filter((name) => name.startsWith('lunal-login-')).length, 0)
+})
+
+test('SIGTERM exits 143 and removes temp directory', { skip: isWindows }, async (t) => {
+  const { workTmp, env, cleanup } = createSandbox()
+  t.after(cleanup)
+
+  const child = spawn(process.execPath, [CLI, 'login', 'gemini'], { env })
+  await waitForLoginDir(workTmp)
+  child.kill('SIGTERM')
+
+  const { code } = await waitForClose(child)
+  assert.equal(code, 143)
+  assert.equal(readdirSync(workTmp).filter((name) => name.startsWith('lunal-login-')).length, 0)
+})
