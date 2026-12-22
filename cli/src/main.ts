@@ -10,7 +10,7 @@ import crossSpawn from 'cross-spawn'
 /*
 - `lunal-cli login <agent>`: signs a coding agent in with your own plan and
 - prints the login for you to paste into Lunal.
- *
+-
 - Each login is a new one, made in a throwaway folder by the agent's own
 - sign-in, and deleted once printed: the agent on this machine stays signed
 - in as it was, and the two never sign each other out. Nothing is sent
@@ -232,10 +232,29 @@ const stopChild = async (child: ChildProcess | null): Promise<void> => {
 /** The agent's sign-in running now, stopped with this CLI. */
 let running: ChildProcess | null = null
 
-/** Set as soon as a termination signal arrives so cleanup and exit(130) stay authoritative. */
+/** Set when interrupted by a signal or prompt abort so cleanup and exit code stay authoritative. */
 let interrupted = false
+let exitCodeForSignal = 130
+let onInterruptCleanup: (() => Promise<void> | void) | null = null
 
-/**
+const triggerInterrupt = (signal?: NodeJS.Signals | null) => {
+  if (interrupted) return
+  interrupted = true
+  exitCodeForSignal = signal === 'SIGTERM' ? 143 : 130
+  void (async () => {
+    try {
+      await stopChild(running)
+      await onInterruptCleanup?.()
+    } finally {
+      process.exit(exitCodeForSignal)
+    }
+  })()
+}
+
+const isSignalInterrupt = (code: number | null, signal: NodeJS.Signals | null) =>
+  interrupted || signal === 'SIGINT' || signal === 'SIGTERM' || code === 130 || code === 143
+
+/*
 - Runs it in this terminal (its sign-in talks to you), failing on a non-zero
 - exit. With `until`, it's stopped as soon as that holds: the login is saved.
  */
@@ -291,12 +310,19 @@ const run = (
     }
 
     child.on('error', (err: Error) => {
-      if (interrupted) return
+      if (interrupted) {
+        finish(() => {})
+        return
+      }
       finish(() => reject(err))
     })
 
-    child.on('close', (code: number | null) => {
-      if (interrupted) return
+    child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
+      if (isSignalInterrupt(code, signal)) {
+        finish(() => {})
+        triggerInterrupt(signal)
+        return
+      }
       if (stopping) {
         finish(resolve)
         return
@@ -305,7 +331,7 @@ const run = (
     })
   })
 
-/**
+/*
 - Runs it in a terminal of its own (its sign-in screen needs one), showing
 - everything here, and returns what it printed. Through `script`, which every
 - macOS and Linux has.
@@ -337,11 +363,18 @@ const runInTerminal = ([command, ...pre]: string[], args: string[]) =>
       output += chunk.toString('utf8')
     })
     child.on('error', (err) => {
-      if (interrupted) return
+      if (interrupted) {
+        finish(() => {})
+        return
+      }
       finish(() => reject(err))
     })
-    child.on('close', (code) => {
-      if (interrupted) return
+    child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
+      if (isSignalInterrupt(code, signal) || code === 2) {
+        finish(() => {})
+        triggerInterrupt(signal)
+        return
+      }
       finish(() => (code === 0 ? resolve(output) : reject(new Error(`Sign-in didn’t finish (exit ${code}).`))))
     })
   })
@@ -385,6 +418,12 @@ const choose = async (question: string, options: [value: string, label: string][
       const answer = Number((await prompt.question('Number: ')).trim())
       if (options[answer - 1]) return options[answer - 1]![0]
     }
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      triggerInterrupt('SIGINT')
+      return new Promise<never>(() => {})
+    }
+    throw err
   } finally {
     prompt.close()
   }
@@ -394,26 +433,21 @@ const choose = async (question: string, options: [value: string, label: string][
 const withTempDir = async <T>(use: (dir: string) => Promise<T>) => {
   const dir = await mkdtemp(join(tmpdir(), 'lunal-login-'))
   const cleanUp = () => rm(dir, { recursive: true, force: true })
-  // Stopped: the agent first, so it can't write to the folder after it's gone.
-  const onExit = () => {
-    if (interrupted) return
-    interrupted = true
-    void (async () => {
-      try {
-        await stopChild(running)
-        await cleanUp()
-      } finally {
-        process.exit(130)
-      }
-    })()
+  const prevCleanup = onInterruptCleanup
+  onInterruptCleanup = async () => {
+    await prevCleanup?.()
+    await cleanUp()
   }
-  process.once('SIGINT', onExit)
-  process.once('SIGTERM', onExit)
+  const onSigint = () => triggerInterrupt('SIGINT')
+  const onSigterm = () => triggerInterrupt('SIGTERM')
+  process.on('SIGINT', onSigint)
+  process.on('SIGTERM', onSigterm)
   try {
     return await use(dir)
   } finally {
-    process.off('SIGINT', onExit)
-    process.off('SIGTERM', onExit)
+    process.off('SIGINT', onSigint)
+    process.off('SIGTERM', onSigterm)
+    onInterruptCleanup = prevCleanup
     if (!interrupted) {
       await stopChild(running)
       await cleanUp()
