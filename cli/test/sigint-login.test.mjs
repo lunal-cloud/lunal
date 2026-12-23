@@ -8,7 +8,7 @@ import test from 'node:test'
 const CLI = resolve('cli/dist/main.js')
 const isWindows = process.platform === 'win32'
 
-const createSandbox = () => {
+const createSandbox = (scriptBody) => {
   const root = mkdtempSync(join(tmpdir(), 'lunal-sigint-test-'))
   const binDir = join(root, 'bin')
   const workTmp = join(root, 'tmp')
@@ -21,12 +21,7 @@ const createSandbox = () => {
     writeFileSync(cmdShim, `@echo off\r\nping -n 10 127.0.0.1 >nul\r\n`)
   } else {
     const stubAgent = join(binDir, 'gemini')
-    writeFileSync(
-      stubAgent,
-      `#!/usr/bin/env node
-setInterval(() => {}, 1000)
-`,
-    )
+    writeFileSync(stubAgent, scriptBody ?? `#!/usr/bin/env node\nsetInterval(() => {}, 1000)\n`)
     chmodSync(stubAgent, 0o755)
   }
 
@@ -105,5 +100,31 @@ test('SIGTERM exits 143 and removes temp directory', { skip: isWindows }, async 
 
   const { code } = await waitForClose(child)
   assert.equal(code, 143)
+  assert.equal(readdirSync(workTmp).filter((name) => name.startsWith('lunal-login-')).length, 0)
+})
+
+test('until path succeeds when agent exits 143 on SIGTERM after saving login', { skip: isWindows }, async (t) => {
+  const { workTmp, env, cleanup } = createSandbox(`#!/usr/bin/env node
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const dir = join(process.env.GEMINI_CLI_HOME, '.gemini')
+mkdirSync(dir, { recursive: true })
+writeFileSync(join(dir, 'oauth_creds.json'), JSON.stringify({ refresh_token: 'test-token-123' }))
+
+process.on('SIGTERM', () => process.exit(143))
+setInterval(() => {}, 1000)
+`)
+  t.after(cleanup)
+
+  const child = spawn(process.execPath, [CLI, 'login', 'gemini', '--no-copy'], { env })
+  let stdout = ''
+  child.stdout.on('data', (chunk) => {
+    stdout += chunk.toString()
+  })
+
+  const { code } = await waitForClose(child)
+  assert.equal(code, 0)
+  assert.match(stdout, /test-token-123/)
   assert.equal(readdirSync(workTmp).filter((name) => name.startsWith('lunal-login-')).length, 0)
 })

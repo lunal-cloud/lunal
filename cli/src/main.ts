@@ -8,13 +8,13 @@ import { parseArgs } from 'node:util'
 import crossSpawn from 'cross-spawn'
 
 /*
-- `lunal-cli login <agent>`: signs a coding agent in with your own plan and
-- prints the login for you to paste into Lunal.
--
-- Each login is a new one, made in a throwaway folder by the agent's own
-- sign-in, and deleted once printed: the agent on this machine stays signed
-- in as it was, and the two never sign each other out. Nothing is sent
-- anywhere; this only prints.
+ * `lunal-cli login <agent>`: signs a coding agent in with your own plan and
+ * prints the login for you to paste into Lunal.
+ *
+ * Each login is a new one, made in a throwaway folder by the agent's own
+ * sign-in, and deleted once printed: the agent on this machine stays signed
+ * in as it was, and the two never sign each other out. Nothing is sent
+ * anywhere; this only prints.
  */
 
 interface Agent {
@@ -254,9 +254,9 @@ const triggerInterrupt = (signal?: NodeJS.Signals | null) => {
 const isSignalInterrupt = (code: number | null, signal: NodeJS.Signals | null) =>
   interrupted || signal === 'SIGINT' || signal === 'SIGTERM' || code === 130 || code === 143
 
-/*
-- Runs it in this terminal (its sign-in talks to you), failing on a non-zero
-- exit. With `until`, it's stopped as soon as that holds: the login is saved.
+/**
+ * Runs it in this terminal (its sign-in talks to you), failing on a non-zero
+ * exit. With `until`, it's stopped as soon as that holds: the login is saved.
  */
 const run = (
   [command, ...pre]: string[],
@@ -318,23 +318,23 @@ const run = (
     })
 
     child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
+      if (stopping && !interrupted) {
+        finish(resolve)
+        return
+      }
       if (isSignalInterrupt(code, signal)) {
         finish(() => {})
         triggerInterrupt(signal)
-        return
-      }
-      if (stopping) {
-        finish(resolve)
         return
       }
       finish(() => (code === 0 ? resolve() : reject(new Error(`Sign-in didn’t finish (exit ${code}).`))))
     })
   })
 
-/*
-- Runs it in a terminal of its own (its sign-in screen needs one), showing
-- everything here, and returns what it printed. Through `script`, which every
-- macOS and Linux has.
+/**
+ * Runs it in a terminal of its own (its sign-in screen needs one), showing
+ * everything here, and returns what it printed. Through `script`, which every
+ * macOS and Linux has.
  */
 const runInTerminal = ([command, ...pre]: string[], args: string[]) =>
   new Promise<string>((resolve, reject) => {
@@ -370,7 +370,7 @@ const runInTerminal = ([command, ...pre]: string[], args: string[]) =>
       finish(() => reject(err))
     })
     child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
-      if (isSignalInterrupt(code, signal) || code === 2) {
+      if (isSignalInterrupt(code, signal)) {
         finish(() => {})
         triggerInterrupt(signal)
         return
