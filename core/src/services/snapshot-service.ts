@@ -6,8 +6,18 @@ import { HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { deleteObjects, deletePrefix, getObject, listKeys, presignGet, presignPut, putObject, r2Enabled } from '../lib/r2.js'
 import { callSandbox } from './daemon-service.js'
-import { getRepoAccess } from './github-service.js'
-import { authEnv, GIT_AUTH, quote, sandboxRepos, tail, type SandboxRepo } from './repo-service.js'
+import type { RepoAccess } from './github-service.js'
+import {
+  authEnv,
+  cloneCommand,
+  forEachRepo,
+  GIT_SIGNED_IN,
+  quote,
+  reposAccess,
+  sandboxRepos,
+  tail,
+  type SandboxRepo,
+} from './repo-service.js'
 
 /*
  * Task snapshots: before an unused sandbox is deleted, its work and the
@@ -218,7 +228,7 @@ const EXTRA_MAX_FILES = 50_000
 /** An agent folder bigger than this isn't saved (something's install, not a conversation). */
 const STATE_MAX_KB = 1024 * 1024
 
-interface ManifestRepo {
+export interface ManifestRepo {
   fullName: string
   baseBranch: string
   /** The base branch commit the work branch started from (the bundle's prerequisite). */
@@ -506,6 +516,24 @@ export const legacyCheckout = (dir: string, repo: ManifestRepo) => [
   `[ "$(git rev-parse HEAD)" = ${quote(repo.snapshotCommit)} ] && git reset --quiet HEAD~1`,
 ]
 
+/** Clones a saved repo and puts its work back. Signed in throughout: the work may rest on file contents the clone left on GitHub. */
+export const restoreScript = (dir: string, repo: ManifestRepo, access: Pick<RepoAccess, 'fullName' | 'author'>) => {
+  const path = quote(repo.path)
+  return [
+    'set -e',
+    GIT_SIGNED_IN,
+    `mkdir -p "$(dirname ${path})"`,
+    `[ -d ${path}/.git ] || ${cloneCommand(access.fullName, repo.baseBranch, path)}`,
+    `cd ${path}`,
+    // The bundle needs the commit the work started from; fetch it if the base branch has moved on without it.
+    `git cat-file -e ${quote(`${repo.baseCommit}^{commit}`)} 2>/dev/null || git fetch --quiet origin ${quote(repo.baseCommit)}`,
+    ...(repo.currentBranch === undefined ? legacyCheckout(dir, repo) : checkout(dir, repo)),
+    `git config user.name ${quote(access.author.name)}`,
+    `git config user.email ${quote(access.author.email)}`,
+    `echo "${MARKER}ok"`,
+  ].join('\n')
+}
+
 /** Looks for each repo's dependencies and installs them, in the background. */
 const installScript = (paths: string[]) =>
   [
@@ -553,25 +581,16 @@ export const restoreSnapshot = async (userId: string, task: Task, sandboxId: str
   try {
     const files = [...manifest.repos.map((repo) => repo.bundle), ...(manifest.ignored ? [IGNORED_FILE] : []), AGENT_FILE]
     await download(userId, sandboxId, dir, prefix, files)
-    for (const repo of manifest.repos) {
-      const access = await getRepoAccess(userId, repo.fullName, 'pull')
-      const path = quote(repo.path)
-      const script = [
-        'set -e',
-        `mkdir -p "$(dirname ${path})"`,
-        `[ -d ${path}/.git ] || ${GIT_AUTH} clone --quiet --branch ${quote(repo.baseBranch)} ${quote(`https://github.com/${access.fullName}.git`)} ${path}`,
-        `cd ${path}`,
-        // The bundle needs the commit the work started from; fetch it if the base branch has moved on without it.
-        `git cat-file -e ${quote(`${repo.baseCommit}^{commit}`)} 2>/dev/null || ${GIT_AUTH} fetch --quiet origin ${quote(repo.baseCommit)}`,
-        ...(repo.currentBranch === undefined ? legacyCheckout(dir, repo) : checkout(dir, repo)),
-        `git config user.name ${quote(access.author.name)}`,
-        `git config user.email ${quote(access.author.email)}`,
-        `echo "${MARKER}ok"`,
-      ].join('\n')
-      const result = await exec(userId, sandboxId, script, SCRIPT_TIMEOUT_MS, authEnv(access))
+    const accesses = await reposAccess(
+      userId,
+      manifest.repos.map((repo) => repo.fullName),
+    )
+    await forEachRepo(manifest.repos, async (repo, i) => {
+      const access = accesses[i]!
+      const result = await exec(userId, sandboxId, restoreScript(dir, repo, access), SCRIPT_TIMEOUT_MS, authEnv(access))
       if (result.exitCode !== 0 || resultLine(result.stdout) !== 'ok')
         throw fail('restore_failed', `Couldn’t restore ${repo.fullName}`, result)
-    }
+    })
 
     const unpack = [
       'set -e',

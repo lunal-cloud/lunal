@@ -13,9 +13,52 @@ import { getSandbox } from './sandbox-service.js'
  * Git auth: the repo-scoped installation token goes in as an env var of the
  * one command and is sent as an HTTP header, so it's never written to
  * .git/config, the remote URL, or anything the agent can read later.
+ *
+ * Clones leave old file contents on GitHub (blob:none): all of the history is
+ * there, and git fetches an old version of a file when something first asks
+ * for it. So any git command may need to sign in, not only clone and fetch.
  */
 
-export const GIT_AUTH = `git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $GIT_AUTH"`
+/** First line of a script that works on a clone: signs in every git command after it. */
+export const GIT_SIGNED_IN = `git() { command git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $GIT_AUTH" "$@"; }`
+
+/** Clones a repo's branch without the contents of old versions, which are most of a big repo's download. */
+export const cloneCommand = (fullName: string, branch: string, path: string) =>
+  `git clone --quiet --filter=blob:none --branch ${quote(branch)} ${quote(`https://github.com/${fullName}.git`)} ${path}`
+
+/** Repos worked on at once in a sandbox: a small machine shouldn't unpack ten together. */
+const REPOS_AT_ONCE = 4
+
+/**
+ * Runs `work` for each repo, a few at a time, and gives the results in order.
+ * Waits for all of them even when one fails (then throws the first failure),
+ * so nothing is still writing to the sandbox when the caller cleans up or tries again.
+ */
+export const forEachRepo = async <T, R>(repos: T[], work: (repo: T, index: number) => Promise<R>): Promise<R[]> => {
+  const results: PromiseSettledResult<R>[] = []
+  let next = 0
+  const worker = async () => {
+    while (next < repos.length) {
+      const index = next++
+      ;[results[index]] = (await Promise.allSettled([work(repos[index]!, index)])) as [PromiseSettledResult<R>]
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(REPOS_AT_ONCE, repos.length) }, worker))
+  return results.map((result) => {
+    if (result.status === 'rejected') throw result.reason
+    return result.value
+  })
+}
+
+/**
+ * Access to each repo, in order. The first alone: it may refresh the user's
+ * GitHub sign-in, whose refresh token works only once.
+ */
+export const reposAccess = async (userId: string, fullNames: string[]): Promise<RepoAccess[]> => {
+  const [first, ...rest] = fullNames
+  if (!first) return []
+  return [await getRepoAccess(userId, first, 'pull'), ...(await Promise.all(rest.map((name) => getRepoAccess(userId, name, 'pull'))))]
+}
 const GIT_TIMEOUT_MS = 5 * 60_000
 const MARKER = '__LUNAL_RESULT__'
 /** Where clones go in a sandbox. */
@@ -94,6 +137,35 @@ export const workBranchName = (prefix: string | null, message: string | undefine
   return BRANCH_PATTERN.test(named) ? named : `${DEFAULT_BRANCH_PREFIX}${sandboxId.slice(-10)}`
 }
 
+/** Gets one repo into its folder on its work branch (the base itself without a new one). Prints the clone's path. */
+export const prepareScript = (input: {
+  access: Pick<RepoAccess, 'fullName' | 'author'>
+  base: string
+  newBranch: string | null
+  folder: string
+}) => {
+  const { access, base, newBranch } = input
+  const folder = quote(input.folder)
+  return [
+    'set -e',
+    `command -v git >/dev/null 2>&1 || { echo "git not found in this sandbox." >&2; exit 127; }`,
+    GIT_SIGNED_IN,
+    `mkdir -p "${WORKSPACE}" && cd "${WORKSPACE}"`,
+    `if [ -d ${folder}/.git ]; then`,
+    `  cd ${folder}`,
+    `  git fetch --quiet origin ${quote(base)}`,
+    `  git checkout --quiet -f -B ${quote(newBranch ?? base)} FETCH_HEAD`,
+    'else',
+    `  ${cloneCommand(access.fullName, base, folder)}`,
+    `  cd ${folder}`,
+    ...(newBranch ? [`  git checkout --quiet -b ${quote(newBranch)}`] : []),
+    'fi',
+    `git config user.name ${quote(access.author.name)}`,
+    `git config user.email ${quote(access.author.email)}`,
+    `echo "${MARKER}$(pwd)"`,
+  ].join('\n')
+}
+
 /**
  * Gets each repo into the sandbox on a fresh work branch from its base: a
  * clone, or where one is there already, the latest base checked out over it.
@@ -110,45 +182,30 @@ export const prepareRepos = async (
   const user = options.onBase ? null : await prisma.user.findUnique({ where: { id: userId }, select: { branchPrefix: true } })
   const newBranch = options.onBase ? null : workBranchName(user?.branchPrefix ?? null, options.firstMessage, sandbox.id)
   const folders = repoFolders(repos.map((repo) => repo.fullName))
-  const prepared: SandboxRepo[] = []
+  for (const { baseBranch } of repos) {
+    if (baseBranch && !BRANCH_PATTERN.test(baseBranch)) throw badRequest('invalid_branch', 'Invalid branch name.')
+  }
+  const accesses = await reposAccess(
+    userId,
+    repos.map((repo) => repo.fullName),
+  )
 
-  for (const [i, repo] of repos.entries()) {
-    if (repo.baseBranch && !BRANCH_PATTERN.test(repo.baseBranch)) throw badRequest('invalid_branch', 'Invalid branch name.')
-    const access = await getRepoAccess(userId, repo.fullName, 'pull')
+  const prepared = await forEachRepo(repos, async (repo, i): Promise<SandboxRepo> => {
+    const access = accesses[i]!
     const base = repo.baseBranch || access.defaultBranch
-    const workBranch = newBranch ?? base
-    const folder = quote(folders[i]!)
-    const script = [
-      'set -e',
-      `command -v git >/dev/null 2>&1 || { echo "git not found in this sandbox." >&2; exit 127; }`,
-      `mkdir -p "${WORKSPACE}" && cd "${WORKSPACE}"`,
-      `if [ -d ${folder}/.git ]; then`,
-      `  cd ${folder}`,
-      `  ${GIT_AUTH} fetch --quiet origin ${quote(base)}`,
-      `  git checkout --quiet -f -B ${quote(workBranch)} FETCH_HEAD`,
-      'else',
-      `  ${GIT_AUTH} clone --quiet --branch ${quote(base)} ${quote(`https://github.com/${access.fullName}.git`)} ${folder}`,
-      `  cd ${folder}`,
-      ...(newBranch ? [`  git checkout --quiet -b ${quote(workBranch)}`] : []),
-      'fi',
-      `git config user.name ${quote(access.author.name)}`,
-      `git config user.email ${quote(access.author.email)}`,
-      `echo "${MARKER}$(pwd)"`,
-    ].join('\n')
-
     const result = await callSandbox(
       userId,
       sandboxId,
       'exec',
-      { command: script, env: authEnv(access), timeoutMs: GIT_TIMEOUT_MS },
+      { command: prepareScript({ access, base, newBranch, folder: folders[i]! }), env: authEnv(access), timeoutMs: GIT_TIMEOUT_MS },
       { timeoutMs: GIT_TIMEOUT_MS + 10_000 },
     )
     const path = resultLine(result.stdout)
     if (result.exitCode !== 0 || !path) {
       throw new HttpError(422, 'clone_failed', `Couldn't clone ${access.fullName}: ${tail(result.stderr || result.stdout)}`)
     }
-    prepared.push({ fullName: access.fullName, baseBranch: base, branch: workBranch, path, pullRequestUrl: null })
-  }
+    return { fullName: access.fullName, baseBranch: base, branch: newBranch ?? base, path, pullRequestUrl: null }
+  })
 
   return prisma.sandbox.update({
     where: { id: sandboxId },

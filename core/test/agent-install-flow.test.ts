@@ -18,13 +18,13 @@ vi.mock('../src/services/credential-service.js', async () => {
   const { codex } = await import('../src/agents/more.js')
   return {
     agentSetup: vi.fn(),
-    getCredential: vi.fn(),
+    getCredential: vi.fn(async () => ({ id: 'c', provider: 'codex' })),
     keepRefreshedLogin: vi.fn(),
     requireAgent: () => codex,
     revealCredentials: () => ({ apiKey: 'sk-x' }),
   }
 })
-const { ensureAgentInstalled } = await import('../src/services/agent-run-service.js')
+const { ensureAgentInstalled, installAgentAhead } = await import('../src/services/agent-run-service.js')
 
 let sandboxes = 0
 let sandboxId = ''
@@ -55,7 +55,8 @@ it('updates an old agent once, and keeps telling the daemon which update it’s 
   answers(OUTDATED, 0)
   const env = { LUNAL_AGENT_UPDATED: weekOf() }
   expect(await Promise.all([ensure(), ensure()])).toEqual([env, env])
-  expect(phases).toEqual(['Updating Codex'])
+  // Two chats, one update: each says so on its own reply.
+  expect(phases).toEqual(['Updating Codex', 'Updating Codex'])
   expect(await ensure()).toEqual(env)
   expect(callSandbox).toHaveBeenCalledTimes(2)
   // And notes it on the sandbox's row, for after a core restart.
@@ -90,4 +91,25 @@ it('picks up the update the sandbox says it’s on', async () => {
   answers([0, '2971'])
   expect(await ensure()).toEqual({ LUNAL_AGENT_UPDATED: '2971' })
   expect(phases).toEqual([])
+})
+
+it('tells a run that joins an install begun ahead what it’s waiting on', async () => {
+  let finish = (_: unknown) => {}
+  callSandbox
+    .mockResolvedValueOnce({ exitCode: 4, stdout: '', stderr: '' })
+    .mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+  const ahead = installAgentAhead('u', sandboxId, 'c')
+  await vi.waitFor(() => expect(callSandbox).toHaveBeenCalledTimes(2))
+  const run = ensure()
+  finish({ exitCode: 0, stdout: '', stderr: '' })
+  await Promise.all([ahead, run])
+  expect(phases).toEqual(['Installing Codex'])
+  expect(callSandbox).toHaveBeenCalledTimes(2)
+})
+
+it('leaves a failed install ahead for the run to try again', async () => {
+  answers(4, 1, 4, 0)
+  await installAgentAhead('u', sandboxId, 'c')
+  expect(await ensure()).toEqual({})
+  expect(callSandbox).toHaveBeenCalledTimes(4)
 })
