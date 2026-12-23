@@ -383,6 +383,8 @@ export const createTask = async (
     if ((error as { code?: string })?.code === 'P2002') throw conflict('task_exists', 'That task already exists.')
     throw error
   })
+  timeStart(replyId, now)
+  timeMark(replyId, 'saved')
   void runSetup(userId, taskId, chatId, replyId, { id: promptId, content: input.prompt }, input.access ?? 'full')
   return task
 }
