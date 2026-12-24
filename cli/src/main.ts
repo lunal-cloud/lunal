@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import crossSpawn from 'cross-spawn'
 
-/*
+/**
  * `lunal-cli login <agent>`: signs a coding agent in with your own plan and
  * prints the login for you to paste into Lunal.
  *
@@ -237,6 +237,7 @@ let interrupted = false
 let exitCodeForSignal = 130
 let onInterruptCleanup: (() => Promise<void> | void) | null = null
 
+// Stopped: the agent first, so it can't write to the folder after it's gone.
 const triggerInterrupt = (signal?: NodeJS.Signals | null) => {
   if (interrupted) return
   interrupted = true

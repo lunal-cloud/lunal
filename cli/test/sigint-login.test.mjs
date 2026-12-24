@@ -2,10 +2,11 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
-const CLI = resolve('cli/dist/main.js')
+const CLI = fileURLToPath(new URL('../dist/main.js', import.meta.url))
 const isWindows = process.platform === 'win32'
 
 const createSandbox = (scriptBody) => {
@@ -126,5 +127,27 @@ setInterval(() => {}, 1000)
   const { code } = await waitForClose(child)
   assert.equal(code, 0)
   assert.match(stdout, /test-token-123/)
+  assert.equal(readdirSync(workTmp).filter((name) => name.startsWith('lunal-login-')).length, 0)
+})
+
+test('agent exiting on its own on SIGINT still exits 130 and removes temp directory', { skip: isWindows }, async (t) => {
+  const { workTmp, env, cleanup } = createSandbox(`#!/usr/bin/env node
+process.on('SIGINT', () => process.exit(130))
+setInterval(() => {}, 1000)
+`)
+  t.after(cleanup)
+
+  const child = spawn(process.execPath, [CLI, 'login', 'gemini'], { env })
+  let stderr = ''
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk.toString()
+  })
+
+  await waitForLoginDir(workTmp)
+  child.kill('SIGINT')
+
+  const { code } = await waitForClose(child)
+  assert.equal(code, 130)
+  assert.doesNotMatch(stderr, /Sign-in didn’t finish/)
   assert.equal(readdirSync(workTmp).filter((name) => name.startsWith('lunal-login-')).length, 0)
 })
