@@ -22,8 +22,8 @@ interface Agent {
   name: string
   /** The plan it signs in with. */
   plan: string
-  /** Signs in and returns the login to paste. */
-  login(options: { device: boolean }): Promise<string>
+  /** Signs in and returns the login to paste (or `{ value, copied }` if already on the clipboard). */
+  login(options: { device: boolean }): Promise<string | { value: string; copied: boolean }>
 }
 
 const AGENTS: Record<string, Agent> = {
@@ -32,10 +32,16 @@ const AGENTS: Record<string, Agent> = {
     plan: 'Claude subscription',
     // Claude Code's own long-lived token (about a year): read from what `claude setup-token` prints.
     login: async () => {
-      const output = await runInTerminal(tool('claude', '@anthropic-ai/claude-code'), ['setup-token'])
+      const { output, fromClipboard } = await runInTerminal(tool('claude', '@anthropic-ai/claude-code'), ['setup-token'])
       const token = claudeToken(output)
-      if (!token) throw new Error('Claude Code didn’t print a token. Sign in with your Claude subscription when it asks.')
-      return token
+      if (!token) {
+        throw new Error(
+          process.platform === 'win32'
+            ? 'That isn’t a Claude Code token. Copy the whole `sk-ant-oat…` line it printed.'
+            : 'Claude Code didn’t print a token. Sign in with your Claude subscription when it asks.',
+        )
+      }
+      return { value: token, copied: fromClipboard }
     },
   },
   codex: {
@@ -241,11 +247,11 @@ const run = (
   [command, ...pre]: string[],
   args: string[],
   env: Record<string, string>,
-  options: { cwd?: string; until?: () => Promise<boolean> } = {},
+  options: { cwd?: string; until?: () => Promise<boolean>; stdoutToStderr?: boolean } = {},
 ) =>
   new Promise<void>((resolve, reject) => {
     const child = crossSpawn(command!, [...pre, ...args], {
-      stdio: 'inherit',
+      stdio: options.stdoutToStderr ? ['inherit', 2, 2] : 'inherit',
       env: { ...process.env, ...env },
       cwd: options.cwd,
     })
@@ -306,10 +312,12 @@ const run = (
  */
 const runInTerminal = (cmd: string[], args: string[]) =>
   runClaudeInTerminal(cmd, args, {
-    runInteractive: (c, a) => run(c, a, {}),
-    onChild: (child) => {
-      if (child) running = child
-      else if (running) running = null
+    runInteractive: (c, a) => run(c, a, {}, { stdoutToStderr: true }),
+    onChildStart: (child) => {
+      running = child
+    },
+    onChildEnd: (child) => {
+      if (running === child) running = null
     },
   })
 
@@ -412,8 +420,10 @@ const main = async () => {
   say(
     `Signing ${agent.name} in with your ${agent.plan}. This makes a new login just for Lunal: ${agent.name} on this machine stays as it is.\n`,
   )
-  const login = await agent.login({ device: values.device })
-  const copied = !values['no-copy'] && copy(login)
+  const result = await agent.login({ device: values.device })
+  const login = typeof result === 'string' ? result : result.value
+  const alreadyCopied = typeof result !== 'string' && result.copied
+  const copied = alreadyCopied || (!values['no-copy'] && copy(login))
   // Piped (lunal-cli login claude | …): just the login on stdout, nothing around it.
   if (!process.stdout.isTTY) {
     say(
