@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import crossSpawn from 'cross-spawn'
-import { claudeToken, runClaudeInTerminal } from './claude-login.js'
+import { CancelledError, claudeToken, runClaudeInTerminal } from './claude-login.js'
 
 /*
  * `lunal-cli login <agent>`: signs a coding agent in with your own plan and
@@ -41,7 +41,8 @@ const AGENTS: Record<string, Agent> = {
             : 'Claude Code didn’t print a token. Sign in with your Claude subscription when it asks.',
         )
       }
-      return { value: token, copied: fromClipboard }
+      // Only skip copying if the clipboard already holds the exact cleaned token (no extra text/newlines).
+      return { value: token, copied: fromClipboard && output.trim() === token }
     },
   },
   codex: {
@@ -447,6 +448,9 @@ const main = async () => {
 const paint = (code: string, text: string) => (process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b[${code}m${text}\x1b[0m` : text)
 
 main().catch((error: unknown) => {
+  if (error instanceof CancelledError) {
+    process.exit(error.exitCode)
+  }
   say(`\n${error instanceof Error ? error.message : String(error)}`)
   process.exit(1)
 })

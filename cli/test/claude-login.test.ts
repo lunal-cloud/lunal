@@ -1,5 +1,6 @@
+import { PassThrough } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
-import { claudeToken, readWindowsTokenInput, runClaudeInTerminal } from '../src/claude-login.js'
+import { CancelledError, claudeToken, promptWindowsToken, readWindowsTokenInput, runClaudeInTerminal } from '../src/claude-login.js'
 
 const VALID_TOKEN = `sk-ant-oat01-${'a'.repeat(95)}`
 
@@ -34,17 +35,98 @@ describe('readWindowsTokenInput', () => {
     expect(result).toEqual({ output: VALID_TOKEN, fromClipboard: true })
   })
 
-  it('joins multi-line pasted tokens until a blank line or Store this token', async () => {
+  it('cancels on EOF (null) without reading the clipboard', async () => {
+    const readLine = vi.fn(async () => null)
+    const readClipboard = vi.fn(() => VALID_TOKEN)
+
+    await expect(readWindowsTokenInput(readLine, readClipboard)).rejects.toBeInstanceOf(CancelledError)
+    expect(readClipboard).not.toHaveBeenCalled()
+  })
+
+  it('finishes immediately on a single-line token paste without a second Enter', async () => {
+    const readLine = vi.fn(async () => VALID_TOKEN)
+    const readClipboard = vi.fn(() => 'unused')
+
+    const result = await readWindowsTokenInput(readLine, readClipboard)
+    expect(readLine).toHaveBeenCalledTimes(1)
+    expect(readClipboard).not.toHaveBeenCalled()
+    expect(result.fromClipboard).toBe(false)
+    expect(claudeToken(result.output)).toBe(VALID_TOKEN)
+  })
+
+  it('joins multi-line pasted tokens and finishes as soon as the token is complete', async () => {
     const part1 = VALID_TOKEN.slice(0, 55)
     const part2 = VALID_TOKEN.slice(55)
-    const lines = [part1, part2, 'Store this token securely.']
+    const lines = [part1, part2]
     const readLine = vi.fn(async () => lines.shift() ?? null)
     const readClipboard = vi.fn(() => 'unused')
 
     const result = await readWindowsTokenInput(readLine, readClipboard)
+    expect(readLine).toHaveBeenCalledTimes(2)
     expect(readClipboard).not.toHaveBeenCalled()
     expect(result.fromClipboard).toBe(false)
     expect(claudeToken(result.output)).toBe(VALID_TOKEN)
+  })
+})
+
+describe('promptWindowsToken (live stream)', () => {
+  it('cancels with exitCode 130 on Ctrl+C without reading clipboard', async () => {
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const readClipboard = vi.fn(() => VALID_TOKEN)
+
+    const promise = promptWindowsToken({ input, output, readClipboard })
+    // Simulate Ctrl+C (\x03) / stream close
+    input.end()
+
+    await expect(promise).rejects.toMatchObject({ exitCode: 130 })
+    expect(readClipboard).not.toHaveBeenCalled()
+  })
+
+  it('finishes immediately after a single-line paste', async () => {
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const readClipboard = vi.fn(() => 'unused')
+
+    const promise = promptWindowsToken({ input, output, readClipboard })
+    input.write(`${VALID_TOKEN}\n`)
+
+    const result = await promise
+    expect(result.fromClipboard).toBe(false)
+    expect(claudeToken(result.output)).toBe(VALID_TOKEN)
+    expect(readClipboard).not.toHaveBeenCalled()
+  })
+
+  it('detects dirty clipboard with extra text so caller re-copies cleaned token', async () => {
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const dirtyClipboard = `${VALID_TOKEN}\nStore this token securely.\r\n`
+    const readClipboard = vi.fn(() => dirtyClipboard)
+
+    const promise = promptWindowsToken({ input, output, readClipboard })
+    input.write('\n')
+
+    const result = await promise
+    const token = claudeToken(result.output)
+    expect(result.fromClipboard).toBe(true)
+    expect(token).toBe(VALID_TOKEN)
+    expect(result.output.trim() === token).toBe(false)
+  })
+
+  it('skips redundant copy when clipboard already holds only the clean token', async () => {
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const cleanClipboard = `${VALID_TOKEN}\r\n`
+    const readClipboard = vi.fn(() => cleanClipboard)
+
+    const promise = promptWindowsToken({ input, output, readClipboard })
+    input.write('\n')
+
+    const result = await promise
+    const token = claudeToken(result.output)
+    expect(result.fromClipboard).toBe(true)
+    expect(token).toBe(VALID_TOKEN)
+    expect(result.output.trim() === token).toBe(true)
   })
 })
 

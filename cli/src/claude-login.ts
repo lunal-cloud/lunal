@@ -1,6 +1,14 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { createInterface } from 'node:readline/promises'
 
+/** Thrown when the user cancels the login prompt (e.g. Ctrl+C). */
+export class CancelledError extends Error {
+  readonly exitCode = 130
+  constructor(message = 'Cancelled.') {
+    super(message)
+  }
+}
+
 /** The token in what `claude setup-token` printed: its screen's colors and line wraps taken out. */
 export const claudeToken = (output: string): string | null => {
   // eslint-disable-next-line no-control-regex
@@ -24,61 +32,97 @@ export const readWindowsClipboard = (): string => {
 }
 
 /**
- * Prompts on stderr: if the user presses Enter with an empty line, reads from
- * the clipboard; if they paste text, reads lines until a blank line or
- * "Store this token" and joins them so wrapped tokens stay intact.
+ * Reads the Windows token input: an empty Enter reads the clipboard; pasted
+ * text is read until a full token is formed, a blank line, or "Store this token".
+ * EOF (`null`) cancels instead of falling back to the clipboard.
  */
 export const readWindowsTokenInput = async (
   readLine: () => Promise<string | null>,
   readClipboard: () => string = readWindowsClipboard,
 ): Promise<{ output: string; fromClipboard: boolean }> => {
   const first = await readLine()
-  if (first === null || first.trim() === '') {
+  if (first === null) throw new CancelledError()
+  if (first.trim() === '') {
     return { output: readClipboard(), fromClipboard: true }
   }
   const lines = [first]
-  if (!/Store\s*this\s*token/i.test(first)) {
+  if (claudeToken(first) === null && !/Store\s*this\s*token/i.test(first)) {
     for (;;) {
       const next = await readLine()
-      if (next === null || next.trim() === '') break
+      if (next === null) throw new CancelledError()
+      if (next.trim() === '') break
       lines.push(next)
-      if (/Store\s*this\s*token/i.test(next)) break
+      if (claudeToken(lines.join('\n')) !== null || /Store\s*this\s*token/i.test(next)) break
     }
   }
   return { output: lines.join('\n'), fromClipboard: false }
 }
 
-/** Prompts on stderr using readline, supporting multi-line paste or Enter-to-read-clipboard. */
-const promptWindowsToken = async (readClipboard: () => string): Promise<{ output: string; fromClipboard: boolean }> => {
-  process.stderr.write('\nCopy the token Claude Code printed above, then press Enter (or paste it here): ')
-  const rl = createInterface({ input: process.stdin, output: process.stderr })
+export interface PromptWindowsOptions {
+  input?: NodeJS.ReadableStream
+  output?: NodeJS.WritableStream
+  readClipboard?: () => string
+}
+
+/** Prompts on stderr using readline, supporting Ctrl+C cancel, multi-line paste, or Enter-to-read-clipboard. */
+export const promptWindowsToken = async (options: PromptWindowsOptions = {}): Promise<{ output: string; fromClipboard: boolean }> => {
+  const input = options.input ?? process.stdin
+  const output = options.output ?? process.stderr
+  const readClipboard = options.readClipboard ?? readWindowsClipboard
+
+  output.write('\nCopy the token Claude Code printed above, then press Enter (or paste it here): ')
+  const rl = createInterface({ input, output })
   const queue: string[] = []
   let closed = false
+  let cancelled = false
   let waiting: ((line: string | null) => void) | null = null
+  let rejectWaiting: ((err: Error) => void) | null = null
+
+  rl.on('SIGINT', () => {
+    cancelled = true
+    closed = true
+    if (rejectWaiting) {
+      const rej = rejectWaiting
+      waiting = null
+      rejectWaiting = null
+      rej(new CancelledError())
+    }
+    rl.close()
+  })
 
   rl.on('line', (line) => {
     if (waiting) {
       const resolve = waiting
       waiting = null
+      rejectWaiting = null
       resolve(line)
     } else {
       queue.push(line)
     }
   })
+
   rl.once('close', () => {
     closed = true
-    if (waiting) {
+    if (rejectWaiting && cancelled) {
+      const rej = rejectWaiting
+      waiting = null
+      rejectWaiting = null
+      rej(new CancelledError())
+    } else if (waiting) {
       const resolve = waiting
       waiting = null
+      rejectWaiting = null
       resolve(null)
     }
   })
 
   const nextLine = () => {
+    if (cancelled) return Promise.reject(new CancelledError())
     if (queue.length > 0) return Promise.resolve(queue.shift()!)
     if (closed) return Promise.resolve(null)
-    return new Promise<string | null>((resolve) => {
+    return new Promise<string | null>((resolve, reject) => {
       waiting = resolve
+      rejectWaiting = reject
     })
   }
 
@@ -120,7 +164,7 @@ export const runClaudeInTerminal = async ([command, ...pre]: string[], args: str
     if (deps.readWindowsInput) {
       return deps.readWindowsInput()
     }
-    return promptWindowsToken(deps.readClipboard ?? readWindowsClipboard)
+    return promptWindowsToken({ readClipboard: deps.readClipboard })
   }
 
   const spawnFn = deps.spawnScript ?? spawn
