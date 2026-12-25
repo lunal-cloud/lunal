@@ -84,6 +84,38 @@ interface GitHubInstallation {
   account: { login: string; avatar_url: string; type: string } | null
 }
 
+const MAX_INSTALLATIONS = 500
+const MAX_REPOS_PER_INSTALLATION = 1_000
+
+const paginate = async <T>(limit: number, fetchPage: (page: number) => Promise<{ items: T[]; totalCount?: number }>): Promise<T[]> => {
+  const all: T[] = []
+  for (let page = 1; all.length < limit; page++) {
+    const { items, totalCount } = await fetchPage(page)
+    all.push(...items)
+    if (items.length < 100 || (totalCount !== undefined && all.length >= totalCount)) break
+  }
+  return all
+}
+
+const listInstallations = (token: string) =>
+  paginate(MAX_INSTALLATIONS, async (page) => {
+    const { installations, total_count } = await github(() =>
+      githubRequest<{ installations: GitHubInstallation[]; total_count?: number }>(`/user/installations?per_page=100&page=${page}`, token),
+    )
+    return { items: installations, totalCount: total_count }
+  })
+
+const listInstallationRepos = (installationId: number, token: string) =>
+  paginate(MAX_REPOS_PER_INSTALLATION, async (page) => {
+    const { repositories, total_count } = await github(() =>
+      githubRequest<{ repositories: GitHubRepo[]; total_count?: number }>(
+        `/user/installations/${installationId}/repositories?per_page=100&page=${page}`,
+        token,
+      ),
+    )
+    return { items: repositories, totalCount: total_count }
+  })
+
 export const getGitHubStatus = async (userId: string) => {
   if (!githubConfigured) return { configured: false as const }
 
@@ -93,9 +125,7 @@ export const getGitHubStatus = async (userId: string) => {
 
   try {
     const token = await userToken(userId)
-    const { installations } = await github(() =>
-      githubRequest<{ installations: GitHubInstallation[] }>('/user/installations?per_page=100', token),
-    )
+    const installations = await listInstallations(token)
     return {
       configured: true as const,
       connected: true as const,
@@ -168,20 +198,18 @@ interface GitHubRepo {
 /** Repos both the user and the app can reach, most recently pushed first. */
 export const listRepos = async (userId: string) => {
   const token = await userToken(userId)
-  const { installations } = await github(() =>
-    githubRequest<{ installations: GitHubInstallation[] }>('/user/installations?per_page=100', token),
-  )
+  const installations = await listInstallations(token)
 
-  const pages = await Promise.all(
-    installations.map((installation) =>
-      github(() =>
-        githubRequest<{ repositories: GitHubRepo[] }>(`/user/installations/${installation.id}/repositories?per_page=100`, token),
-      ),
-    ),
-  )
+  const pages = await Promise.all(installations.map((installation) => listInstallationRepos(installation.id, token)))
 
+  const seen = new Set<string>()
   return pages
-    .flatMap((page) => page.repositories)
+    .flat()
+    .filter((repo) => {
+      if (seen.has(repo.full_name)) return false
+      seen.add(repo.full_name)
+      return true
+    })
     .sort((a, b) => (b.pushed_at ?? '').localeCompare(a.pushed_at ?? ''))
     .map((repo) => ({
       fullName: repo.full_name,
