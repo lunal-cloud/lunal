@@ -6,6 +6,10 @@ Each product has its own version and tag: `web-vX.Y.Z` (web app + core) and `cli
 
 The landing page's changelog (`/changelog`) is built from this file: each release is a `## web 0.1.0 - YYYY-MM-DD` (or `cli`) heading, an optional paragraph, then `- ` bullets.
 
+## Unreleased
+
+- Saved work comes back even if the base branch moved while the task slept, and a failed snapshot leaves no temporary commits behind.
+
 ## web 0.1.0-beta.36 - 2026-12-26
 
 - The students page at lunal.cloud/students is easier to follow: who can get the free year, what you need, two ways to verify, and how to renew.

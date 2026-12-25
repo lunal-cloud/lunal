@@ -324,23 +324,40 @@ const download = async (userId: string, sandboxId: string, dir: string, prefix: 
   }
 }
 
-/**
- * Saves the task's work and agent sessions from its sandbox to R2 and
- * returns the snapshot's id. The sandbox is left as it was. Doesn't touch
- * the task: the caller records the id once the sandbox is really going away.
- */
-export const snapshotSandbox = async (userId: string, task: Task, sandbox: Sandbox): Promise<string> => {
-  const repos = sandboxRepos(sandbox)
-  if (!repos.length || !sandbox.repoPath) throw new HttpError(409, 'no_repo', 'Nothing to snapshot: no repo was cloned.')
+/** Undoes the temporary snapshot commits and saved index if the snapshot fails partway. */
+const rollbackScript = (repos: SandboxRepo[]) =>
+  [
+    'set +e',
+    ...repos.flatMap((repo, i) => [
+      // Only repos this run reached (ORIG set and index saved) are restored.
+      `if [ -n "$ORIG_${i}" ] && [ -f "$D/index-${i}" ] && cd ${quote(repo.path)} 2>/dev/null; then`,
+      `  cp "$D/index-${i}" "$(git rev-parse --git-path index)"`,
+      `  if [ -n "$ORIG_REF_${i}" ]; then git symbolic-ref HEAD "$ORIG_REF_${i}" && git update-ref "$ORIG_REF_${i}" "$ORIG_${i}"; else git update-ref --no-deref HEAD "$ORIG_${i}"; fi`,
+      'fi',
+    ]),
+  ].join('\n')
 
+/** In each repo: commit everything, bundle since the base, undo the commit. Lists small ignored files. */
+export const snapshotScript = (repos: SandboxRepo[]) => {
   const rebuilt = REBUILT.map((name) => `-e ${quote(`(^|/)${name.replaceAll('.', '\\.')}/`)}`).join(' ')
-  // In each repo: commit everything (untracked files too), bundle the commits
-  // since the base, then undo the commit so the sandbox is unchanged. Lists the
-  // small ignored files. Prints the folder, $HOME, then each repo's base and
-  // snapshot commits.
-  const script = [
+  return [
     'set -e',
+    `unset ${repos.flatMap((_, i) => [`ORIG_${i}`, `ORIG_REF_${i}`]).join(' ')}`,
     'D=$(mktemp -d)',
+    'export D',
+    'OK=0',
+    `printf '%s\\n' ${rollbackScript(repos).split('\n').map(quote).join(' ')} > "$D/rollback.sh"`,
+    'CLEANED=0',
+    'cleanup() {',
+    '  [ "$CLEANED" = 1 ] && return',
+    '  CLEANED=1',
+    // On success $D is kept for the upload; snapshotSandbox removes it in its finally.
+    '  [ "$OK" = 1 ] && return',
+    '  sh "$D/rollback.sh" 2>/dev/null || true',
+    '  rm -rf "$D"',
+    '}',
+    'trap cleanup EXIT',
+    'trap "cleanup; exit 1" INT TERM HUP',
     'OUT=""',
     ': > "$D/ignored.list"',
     // Adds a file, or a folder's files, outside git to the extras: not rebuilt folders, nothing large.
@@ -351,6 +368,13 @@ export const snapshotSandbox = async (userId: string, task: Task, sandbox: Sandb
     '}',
     ...repos.flatMap((repo, i) => [
       `cd ${quote(repo.path)}`,
+      // Save the branch and index so a failure after the temporary commits can put them back.
+      // Assign separately from export so set -e catches an unborn branch.
+      `ORIG_${i}=$(git rev-parse HEAD)`,
+      `export ORIG_${i}`,
+      `ORIG_REF_${i}=$(git symbolic-ref -q HEAD || true)`,
+      `export ORIG_REF_${i}`,
+      `cp "$(git rev-parse --git-path index)" "$D/index-${i}"`,
       // Where the work left the base: what the bundle can leave out, as the base has it.
       `BASE=$(git merge-base HEAD ${quote(`refs/remotes/origin/${repo.baseBranch}`)} 2>/dev/null || git rev-parse --verify ${quote(`refs/remotes/origin/${repo.baseBranch}^{commit}`)})`,
       'CUR=$(git symbolic-ref --short -q HEAD || true)',
@@ -391,9 +415,21 @@ export const snapshotSandbox = async (userId: string, task: Task, sandbox: Sandb
     `  printf '%s\\n' "$p" >> "$D/agent.list"`,
     'done)',
     `tar -czf "$D/${AGENT_FILE}" ${AGENT_EXCLUDES.map((pattern) => `--exclude=${quote(pattern)}`).join(' ')} -C "$HOME" -T "$D/agent.list" 2>/dev/null || [ $? -eq 1 ]`,
+    'OK=1',
     `echo "${MARKER}$D $HOME$OUT"`,
   ].join('\n')
+}
 
+/**
+ * Saves the task's work and agent sessions from its sandbox to R2 and
+ * returns the snapshot's id. The sandbox is left as it was. Doesn't touch
+ * the task: the caller records the id once the sandbox is really going away.
+ */
+export const snapshotSandbox = async (userId: string, task: Task, sandbox: Sandbox): Promise<string> => {
+  const repos = sandboxRepos(sandbox)
+  if (!repos.length || !sandbox.repoPath) throw new HttpError(409, 'no_repo', 'Nothing to snapshot: no repo was cloned.')
+
+  const script = snapshotScript(repos)
   const result = await exec(userId, sandbox.id, script, SCRIPT_TIMEOUT_MS)
   const [dir, home, ...commits] = resultLine(result.stdout)?.split(' ') ?? []
   if (result.exitCode !== 0 || !dir || !home || commits.length !== repos.length * 4) {
@@ -441,11 +477,12 @@ export const snapshotSandbox = async (userId: string, task: Task, sandbox: Sandb
  * the branch that was checked out, what was staged still staged, and the
  * rest uncommitted.
  */
-const checkout = (dir: string, repo: ManifestRepo) => {
+export const checkout = (dir: string, repo: ManifestRepo) => {
   const bundle = quote(`${dir}/${repo.bundle}`)
   return [
-    // --update-head-ok: the clone may be on a branch the bundle has too.
-    `git fetch --quiet --update-head-ok ${bundle} 'refs/heads/*:refs/heads/*' 'HEAD:refs/lunal/head'`,
+    // --update-head-ok: the clone may be on a branch the bundle has too. Force: the base
+    // branch may have advanced since the snapshot was taken, so local refs aren't fast-forwards.
+    `git fetch --quiet --update-head-ok ${bundle} '+refs/heads/*:refs/heads/*' '+HEAD:refs/lunal/head'`,
     `if git bundle list-heads ${bundle} | grep -q ' refs/stash$'; then`,
     `  git fetch --quiet ${bundle} 'refs/stash:refs/lunal/stash'`,
     "  git update-ref --create-reflog -m 'restored' refs/stash refs/lunal/stash && git update-ref -d refs/lunal/stash",
@@ -462,8 +499,9 @@ const checkout = (dir: string, repo: ManifestRepo) => {
 }
 
 /** Saves from before branches and staging were kept: the work branch, all of it uncommitted. */
-const legacyCheckout = (dir: string, repo: ManifestRepo) => [
-  `git fetch --quiet --update-head-ok ${quote(`${dir}/${repo.bundle}`)} ${quote(`HEAD:refs/heads/${repo.workBranch}`)}`,
+export const legacyCheckout = (dir: string, repo: ManifestRepo) => [
+  // Force: the base branch may have advanced since the snapshot was taken.
+  `git fetch --quiet --update-head-ok ${quote(`${dir}/${repo.bundle}`)} ${quote(`+HEAD:refs/heads/${repo.workBranch}`)}`,
   `git checkout --quiet -f ${quote(repo.workBranch)}`,
   `[ "$(git rev-parse HEAD)" = ${quote(repo.snapshotCommit)} ] && git reset --quiet HEAD~1`,
 ]
