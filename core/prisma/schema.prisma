@@ -180,7 +180,7 @@ model Sandbox {
   /// Pauses after the owner's idle timeout and resumes on use, instead of being
   /// killed when its lifetime ends. Our calls keep it awake while they run.
   pauseWhenIdle Boolean            @default(false)
-  /// Last call through us that kept it awake (about once a minute while in use).
+  /// Last real use (file save, terminal input, run); bumped on each call, bursts at most once a second.
   /// Pausing sandboxes idle past the owner's limit are deleted.
   lastActiveAt  DateTime           @default(now())
   lastError     String?

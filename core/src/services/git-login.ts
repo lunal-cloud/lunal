@@ -74,11 +74,11 @@ export const helperScript = (url: string, token: string) =>
  * github.com, unless the one there is current and has long enough left.
  * Quietly skipped where it can't be.
  */
-export const ensureGitLogin = (userId: string, sandbox: Pick<Sandbox, 'id'>) => {
+export const ensureGitLogin = (userId: string, sandbox: Pick<Sandbox, 'id'>, options: { countsAsUse?: boolean } = {}) => {
   if (!env.SANDBOX_API_URL) return Promise.resolve()
   const running = inflight.get(sandbox.id)
   if (running) return running
-  const job = setUp(userId, sandbox.id, env.SANDBOX_API_URL).finally(() => inflight.delete(sandbox.id))
+  const job = setUp(userId, sandbox.id, env.SANDBOX_API_URL, 2, options).finally(() => inflight.delete(sandbox.id))
   inflight.set(sandbox.id, job)
   return job
 }
@@ -87,9 +87,9 @@ export const ensureGitLogin = (userId: string, sandbox: Pick<Sandbox, 'id'>) => 
  * ensureGitLogin, waited for at most WAIT_MS and never failing: for a caller
  * about to hand the sandbox to someone who may push (a terminal, an agent run).
  */
-export const freshenGitLogin = (userId: string, sandboxId: string) =>
+export const freshenGitLogin = (userId: string, sandboxId: string, options: { countsAsUse?: boolean } = {}) =>
   Promise.race([
-    ensureGitLogin(userId, { id: sandboxId }).catch(() => {}),
+    ensureGitLogin(userId, { id: sandboxId }, options).catch(() => {}),
     new Promise<void>((resolve) => setTimeout(resolve, WAIT_MS).unref()),
   ])
 
@@ -98,11 +98,11 @@ export const freshenGitLogin = (userId: string, sandboxId: string) =>
  * gives its helper a token at the new version, if git was set up there: the
  * old one stopped working with the bump.
  */
-export const renewGitLogin = async (userId: string, sandboxId: string) => {
+export const renewGitLogin = async (userId: string, sandboxId: string, options: { countsAsUse?: boolean } = {}) => {
   // A setup already running read the old version: let it finish, then set up again at the new one.
   await inflight.get(sandboxId)?.catch(() => {})
   const row = await prisma.sandbox.findUnique({ where: { id: sandboxId }, select: { setup: true } })
-  if (row && parseSetup(setupOf(row)[SETUP_KEY])) await freshenGitLogin(userId, sandboxId)
+  if (row && parseSetup(setupOf(row)[SETUP_KEY])) await freshenGitLogin(userId, sandboxId, options)
 }
 
 /**
@@ -123,7 +123,13 @@ const scheduleRefresh = (userId: string, sandboxId: string, delayMs: number) => 
   refreshes.set(sandboxId, timer)
 }
 
-const setUp = async (userId: string, sandboxId: string, apiUrl: string, tries = 2): Promise<void> => {
+const setUp = async (
+  userId: string,
+  sandboxId: string,
+  apiUrl: string,
+  tries = 2,
+  options: { countsAsUse?: boolean } = {},
+): Promise<void> => {
   // Read now, not from the caller's row: a daemon restart just before may have moved the version on.
   const row = await prisma.sandbox.findUnique({ where: { id: sandboxId }, select: { tokenVersion: true, setup: true } })
   if (!row) return
@@ -152,18 +158,24 @@ const setUp = async (userId: string, sandboxId: string, apiUrl: string, tries = 
     `git config --global --add credential.https://github.com.helper "${HELPER}"`,
     'git config --global credential.https://github.com.useHttpPath true',
   ].join('\n')
-  const result = await callSandbox(userId, sandboxId, 'exec', {
-    command,
-    env: { LUNAL_HELPER: Buffer.from(helperScript(apiUrl, token)).toString('base64') },
-    timeoutMs: 20_000,
-  }).catch(() => null)
+  const result = await callSandbox(
+    userId,
+    sandboxId,
+    'exec',
+    {
+      command,
+      env: { LUNAL_HELPER: Buffer.from(helperScript(apiUrl, token)).toString('base64') },
+      timeoutMs: 20_000,
+    },
+    options,
+  ).catch(() => null)
   if (result?.exitCode !== 0) return scheduleRefresh(userId, sandboxId, RETRY_MS)
   // The version may have moved on while the helper was written (getting the daemon connected can start it
   // over): then its token is already dead, so write it again at the new one.
   const now = await prisma.sandbox.findUnique({ where: { id: sandboxId }, select: { tokenVersion: true } })
   if (!now) return
   if (now.tokenVersion !== row.tokenVersion)
-    return tries > 1 ? setUp(userId, sandboxId, apiUrl, tries - 1) : scheduleRefresh(userId, sandboxId, RETRY_MS)
+    return tries > 1 ? setUp(userId, sandboxId, apiUrl, tries - 1, options) : scheduleRefresh(userId, sandboxId, RETRY_MS)
   await markSetup(sandboxId, { [SETUP_KEY]: `${row.tokenVersion}.${expiresAt}` })
   scheduleRefresh(userId, sandboxId, expiresAt - REFRESH_WITHIN_MS - Date.now() + 60_000)
 }

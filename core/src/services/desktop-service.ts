@@ -457,7 +457,11 @@ export const desktopInUse = async (userId: string, taskId: string) => {
  * on, as it's the machine's: its links end.
  */
 export const stopDesktop = async (userId: string, taskId: string) => {
-  const sandbox = await liveSandbox(userId, taskId)
+  // No running sandbox means no desktop to stop: don't wake or provision one just to stop it.
+  const task = await prisma.task.findFirst({ where: { id: taskId, userId }, include: { sandbox: true } })
+  if (!task) throw new HttpError(404, 'not_found', 'Task not found.')
+  if (task.sandbox?.status !== 'RUNNING') return
+  const sandbox = task.sandbox
   if (ownScreen(sandbox)) {
     if (sandbox.os === 'windows') await exec(userId, sandbox.id, STOP_SCREEN, 30_000)
     return endSandboxScreen(userId, sandbox.id)

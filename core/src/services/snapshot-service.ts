@@ -256,8 +256,8 @@ const snapshotPrefix = (userId: string, taskId: string, snapshotId: string) => `
 /** Sorts by time as text. */
 const newSnapshotId = () => `${Date.now().toString(36).padStart(10, '0')}-${randomBytes(4).toString('hex')}`
 
-const exec = (userId: string, sandboxId: string, command: string, timeoutMs: number, env?: Record<string, string>) =>
-  callSandbox(userId, sandboxId, 'exec', { command, env, timeoutMs }, { timeoutMs: timeoutMs + 15_000 })
+const exec = (userId: string, sandboxId: string, command: string, timeoutMs: number, env?: Record<string, string>, countsAsUse = true) =>
+  callSandbox(userId, sandboxId, 'exec', { command, env, timeoutMs }, { timeoutMs: timeoutMs + 15_000, countsAsUse })
 
 /** The line a script printed after MARKER. */
 const resultLine = (stdout: string) =>
@@ -275,14 +275,14 @@ const tooLargeWithoutCurl = (file: string) =>
   new HttpError(422, 'snapshot_too_large', `The snapshot’s ${file} is too large to move without curl.`)
 
 /** Uploads files from a sandbox folder to R2: by the sandbox itself when it has curl, else through the daemon. */
-const upload = async (userId: string, sandboxId: string, dir: string, prefix: string, files: string[]) => {
+const upload = async (userId: string, sandboxId: string, dir: string, prefix: string, files: string[], countsAsUse = true) => {
   const urls = await Promise.all(files.map((file) => presignPut(`${prefix}${file}`, URL_TTL_SECONDS)))
   const env = Object.fromEntries(urls.map((url, i) => [`URL_${i}`, url]))
   const command = [
     'command -v curl >/dev/null 2>&1 || exit 127',
     ...files.map((file, i) => `curl -sSf --retry 3 -X PUT -T ${quote(`${dir}/${file}`)} "$URL_${i}"`),
   ].join(' && ')
-  const result = await exec(userId, sandboxId, command, TRANSFER_TIMEOUT_MS, env)
+  const result = await exec(userId, sandboxId, command, TRANSFER_TIMEOUT_MS, env, countsAsUse)
   if (result.exitCode === 0) return
   if (result.exitCode !== 127) throw fail('snapshot_upload_failed', 'Couldn’t upload the snapshot', result)
   for (const file of files) {
@@ -291,7 +291,7 @@ const upload = async (userId: string, sandboxId: string, dir: string, prefix: st
       sandboxId,
       'fs.read',
       { path: `${dir}/${file}`, maxBytes: MAX_DAEMON_FILE_BYTES },
-      { timeoutMs: 120_000 },
+      { timeoutMs: 120_000, countsAsUse },
     )
     if (read.type !== 'file' || read.tooLarge) throw tooLargeWithoutCurl(file)
     await putObject(`${prefix}${file}`, Buffer.from(read.base64, 'base64'), 'application/octet-stream')
@@ -394,7 +394,9 @@ export const snapshotSandbox = async (userId: string, task: Task, sandbox: Sandb
     `echo "${MARKER}$D $HOME$OUT"`,
   ].join('\n')
 
-  const result = await exec(userId, sandbox.id, script, SCRIPT_TIMEOUT_MS)
+  // These daemon calls are cleanup's own work: they must not bump lastActiveAt
+  // or cleanup's claim would never match an untouched sandbox.
+  const result = await exec(userId, sandbox.id, script, SCRIPT_TIMEOUT_MS, undefined, false)
   const [dir, home, ...commits] = resultLine(result.stdout)?.split(' ') ?? []
   if (result.exitCode !== 0 || !dir || !home || commits.length !== repos.length * 4) {
     throw fail('snapshot_failed', 'Couldn’t snapshot the sandbox', result)
@@ -403,7 +405,7 @@ export const snapshotSandbox = async (userId: string, task: Task, sandbox: Sandb
   const snapshotId = newSnapshotId()
   const prefix = snapshotPrefix(userId, task.id, snapshotId)
   try {
-    await upload(userId, sandbox.id, dir, prefix, [...repos.map((_, i) => bundleFile(i)), IGNORED_FILE, AGENT_FILE])
+    await upload(userId, sandbox.id, dir, prefix, [...repos.map((_, i) => bundleFile(i)), IGNORED_FILE, AGENT_FILE], false)
     const chats = await prisma.taskChat.findMany({ where: { taskId: task.id }, select: { id: true, agentSessionId: true } })
     const manifest: Manifest = {
       version: 2,
@@ -431,7 +433,7 @@ export const snapshotSandbox = async (userId: string, task: Task, sandbox: Sandb
     await deletePrefix(prefix).catch(() => {})
     throw error
   } finally {
-    await exec(userId, sandbox.id, `rm -rf ${quote(dir)}`, 30_000).catch(() => {})
+    await exec(userId, sandbox.id, `rm -rf ${quote(dir)}`, 30_000, undefined, false).catch(() => {})
   }
   return snapshotId
 }

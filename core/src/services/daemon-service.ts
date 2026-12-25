@@ -176,7 +176,7 @@ const downloadBase = (build?: string) => {
   return build ? `${base}/${build}` : base
 }
 
-const start = async (userId: string, sandboxId: string, restart: boolean) => {
+const start = async (userId: string, sandboxId: string, restart: boolean, options: { countsAsUse?: boolean } = {}) => {
   if (!env.SANDBOX_API_URL) {
     throw new HttpError(503, 'sandbox_api_url_missing', 'Set SANDBOX_API_URL so sandboxes can reach this server.')
   }
@@ -184,29 +184,34 @@ const start = async (userId: string, sandboxId: string, restart: boolean) => {
   // A replaced daemon gets a fresh token, which retires the old one (and any copy of it). A start that
   // may find one running keeps the current version, so that one can still connect.
   const version = restart ? await bumpTokenVersion(sandboxId) : await currentTokenVersion(sandboxId)
-  const result = await execOnProvider(userId, sandboxId, {
-    command: START_SCRIPT,
-    env: {
-      LUNAL_URL: env.SANDBOX_API_URL,
-      LUNAL_TOKEN: daemonToken(sandboxId, version),
-      RESTART: restart ? '1' : '0',
-      // Tells the agents they run in a sandbox. Claude Code won't skip permission checks as
-      // root without it, and some providers (Modal) run sandboxes as root whatever the image says.
-      IS_SANDBOX: '1',
-      ...(manifest && {
-        LUNAL_DOWNLOAD: downloadBase(manifest.versioned ? manifest.build : undefined),
-        LUNAL_SHA_LINUX_X64: manifest.sha256['linux-x64'] ?? '',
-        LUNAL_SHA_LINUX_ARM64: manifest.sha256['linux-arm64'] ?? '',
-        LUNAL_SHA_LINUX_X64_MUSL: manifest.sha256['linux-x64-musl'] ?? '',
-        LUNAL_SHA_LINUX_ARM64_MUSL: manifest.sha256['linux-arm64-musl'] ?? '',
-        LUNAL_SHA_DARWIN_ARM64: manifest.sha256['darwin-arm64'] ?? '',
-        LUNAL_SHA_DARWIN_X64: manifest.sha256['darwin-x64'] ?? '',
-        LUNAL_SHA_WINDOWS_X64: manifest.sha256['windows-x64'] ?? '',
-      }),
+  const result = await execOnProvider(
+    userId,
+    sandboxId,
+    {
+      command: START_SCRIPT,
+      env: {
+        LUNAL_URL: env.SANDBOX_API_URL,
+        LUNAL_TOKEN: daemonToken(sandboxId, version),
+        RESTART: restart ? '1' : '0',
+        // Tells the agents they run in a sandbox. Claude Code won't skip permission checks as
+        // root without it, and some providers (Modal) run sandboxes as root whatever the image says.
+        IS_SANDBOX: '1',
+        ...(manifest && {
+          LUNAL_DOWNLOAD: downloadBase(manifest.versioned ? manifest.build : undefined),
+          LUNAL_SHA_LINUX_X64: manifest.sha256['linux-x64'] ?? '',
+          LUNAL_SHA_LINUX_ARM64: manifest.sha256['linux-arm64'] ?? '',
+          LUNAL_SHA_LINUX_X64_MUSL: manifest.sha256['linux-x64-musl'] ?? '',
+          LUNAL_SHA_LINUX_ARM64_MUSL: manifest.sha256['linux-arm64-musl'] ?? '',
+          LUNAL_SHA_DARWIN_ARM64: manifest.sha256['darwin-arm64'] ?? '',
+          LUNAL_SHA_DARWIN_X64: manifest.sha256['darwin-x64'] ?? '',
+          LUNAL_SHA_WINDOWS_X64: manifest.sha256['windows-x64'] ?? '',
+        }),
+      },
+      // Room for a download on a slow link (and Node's, on a Mac or Windows).
+      timeoutMs: 240_000,
     },
-    // Room for a download on a slow link (and Node's, on a Mac or Windows).
-    timeoutMs: 240_000,
-  })
+    options,
+  )
   if (result.exitCode === 127) {
     throw new HttpError(
       422,
@@ -228,25 +233,27 @@ const start = async (userId: string, sandboxId: string, restart: boolean) => {
 }
 
 /** The daemon's own log, for an error message when it doesn't connect. */
-const logTail = async (userId: string, sandboxId: string) => {
-  const result = await execOnProvider(userId, sandboxId, { command: `tail -c 800 ${LOG} 2>/dev/null`, timeoutMs: 15_000 }).catch(() => null)
+const logTail = async (userId: string, sandboxId: string, options: { countsAsUse?: boolean } = {}) => {
+  const result = await execOnProvider(userId, sandboxId, { command: `tail -c 800 ${LOG} 2>/dev/null`, timeoutMs: 15_000 }, options).catch(
+    () => null,
+  )
   return result?.stdout.trim() ?? ''
 }
 
-const connect = async (userId: string, sandboxId: string) => {
+const connect = async (userId: string, sandboxId: string, options: { countsAsUse?: boolean } = {}) => {
   if (daemonStatus(sandboxId).connected) return
-  const how = await start(userId, sandboxId, false)
+  const how = await start(userId, sandboxId, false, options)
   if (await waitForDaemon(sandboxId, how === 'running' ? RECONNECT_GRACE_MS : CONNECT_TIMEOUT_MS)) return
   // Running but not connecting: likely dialing an old URL. Start it over.
   if (how === 'running') {
-    await start(userId, sandboxId, true)
+    await start(userId, sandboxId, true, options)
     if (await waitForDaemon(sandboxId, CONNECT_TIMEOUT_MS)) {
       // Started over with a new token version, which retired the git helper's token: give it a new one.
-      void renewGitLogin(userId, sandboxId).catch(() => {})
+      void renewGitLogin(userId, sandboxId, options).catch(() => {})
       return
     }
   }
-  const log = await logTail(userId, sandboxId)
+  const log = await logTail(userId, sandboxId, options)
   throw new HttpError(
     504,
     'daemon_unreachable',
@@ -270,11 +277,11 @@ export const prepareScreen = async (sandboxId: string) => {
 const connecting = new Map<string, Promise<void>>()
 
 /** Makes sure the sandbox's daemon is connected, starting it if needed. Resumes a paused sandbox. */
-export const ensureDaemon = (userId: string, sandboxId: string) => {
+export const ensureDaemon = (userId: string, sandboxId: string, options: { countsAsUse?: boolean } = {}) => {
   if (daemonStatus(sandboxId).connected) return Promise.resolve()
   const inflight = connecting.get(sandboxId)
   if (inflight) return inflight
-  const job = connect(userId, sandboxId).finally(() => connecting.delete(sandboxId))
+  const job = connect(userId, sandboxId, options).finally(() => connecting.delete(sandboxId))
   void job.then(() => prepareScreen(sandboxId)).catch(() => {})
   connecting.set(sandboxId, job)
   return job
@@ -289,11 +296,17 @@ export const callSandbox = <M extends DaemonMethod>(
   sandboxId: string,
   method: M,
   params: DaemonMethods[M]['params'],
-  options: { timeoutMs?: number } = {},
+  options: { timeoutMs?: number; countsAsUse?: boolean } = {},
 ): Promise<DaemonMethods[M]['result']> => {
   const timeoutMs = options.timeoutMs ?? 30_000
-  return withSandboxAwake(userId, sandboxId, timeoutMs, async () => {
-    await ensureDaemon(userId, sandboxId)
-    return callDaemon(sandboxId, method, params, { timeoutMs })
-  })
+  return withSandboxAwake(
+    userId,
+    sandboxId,
+    timeoutMs,
+    async () => {
+      await ensureDaemon(userId, sandboxId, options)
+      return callDaemon(sandboxId, method, params, { timeoutMs })
+    },
+    { countsAsUse: options.countsAsUse },
+  )
 }
