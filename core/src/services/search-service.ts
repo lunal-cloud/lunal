@@ -13,6 +13,7 @@ import { quote, tail } from './repo-service.js'
 const MAX_INDEX = 50_000
 const MAX_MATCHES = 2_000
 const MAX_REPLACE_FILES = 500
+const FILE_BATCH = 16
 /** Longest preview of a matching line, cut around the first match. */
 const PREVIEW = 240
 
@@ -285,7 +286,7 @@ const regexWorker = (pattern: RegExp, replacement: string) => {
   return { run, stop }
 }
 
-const replaceFallback = async (
+const replaceViaFiles = async (
   userId: string,
   sandboxId: string,
   root: string,
@@ -294,11 +295,11 @@ const replaceFallback = async (
   input: { regex: boolean; replace: string },
 ) => {
   const results: (number | null)[] = []
-  const CONCURRENCY = 16
+  let unsupported = false
   const worker = input.regex ? regexWorker(pattern, input.replace) : null
   try {
-    for (let i = 0; i < paths.length; i += CONCURRENCY) {
-      const batch = paths.slice(i, i + CONCURRENCY)
+    for (let i = 0; i < paths.length; i += FILE_BATCH) {
+      const batch = paths.slice(i, i + FILE_BATCH)
       const completed = await Promise.allSettled(
         batch.map(async (path, index) => {
           const full = absolute(root, path)
@@ -317,8 +318,15 @@ const replaceFallback = async (
         }),
       )
       for (const result of completed) results.push(result.status === 'fulfilled' ? result.value : null)
+      // Only retry in the sandbox when an old daemon explicitly refused every
+      // write. A timeout or a partial success could otherwise apply an edit twice.
+      if (batch.length === paths.length && !results.some(Boolean)) {
+        const errors = completed.filter((r) => r.status === 'rejected')
+        unsupported =
+          errors.length > 0 && errors.every(({ reason }) => reason instanceof HttpError && reason.code === 'daemon_unknown_method')
+      }
     }
-    return replacementSummary(paths, results)
+    return { counts: replacementSummary(paths, results), unsupported }
   } finally {
     worker?.stop()
   }
@@ -386,8 +394,14 @@ trap 'rm -f "$list"' EXIT
 (${listMatches(root, input)}) > "$list" || exit $?
 ${script} < "$list"`
 
+  // One batch of literal edits costs two round trips and avoids starting a shell and JS runtime.
+  const direct =
+    explicitPaths && explicitPaths.length <= FILE_BATCH && !input.regex
+      ? await replaceViaFiles(userId, sandboxId, root, explicitPaths, pattern, input)
+      : null
   // A single environment variable is limited to 128 KiB on typical Linux sandboxes.
-  const result = Buffer.byteLength(env.LUNAL_PATHS) < 120 * 1024 ? await exec(userId, sandboxId, command, env) : null
+  const runScript = (!direct || direct.unsupported) && Buffer.byteLength(env.LUNAL_PATHS) < 120 * 1024
+  const result = runScript ? await exec(userId, sandboxId, command, env) : null
   let counts
   if (!result || result.exitCode === 127) {
     // Fallback for long path lists or minimal images without node or bun.
@@ -401,7 +415,7 @@ ${script} < "$list"`
       paths = listed.stdout.split('\0').filter(Boolean).map(cleanPath)
     }
     if (paths.length > MAX_REPLACE_FILES) throw tooManyFiles()
-    counts = await replaceFallback(userId, sandboxId, root, paths, pattern, input)
+    counts = direct?.counts ?? (await replaceViaFiles(userId, sandboxId, root, paths, pattern, input)).counts
   } else if (result.exitCode === 4) {
     throw tooManyFiles()
   } else if (result.exitCode !== 0) {

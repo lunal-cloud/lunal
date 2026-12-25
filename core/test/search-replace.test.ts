@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { expect, test, vi } from 'vitest'
+import { HttpError } from '../src/lib/http-error.js'
 
 const callSandbox = vi.fn()
 vi.mock('../src/services/daemon-service.ts', () => ({ callSandbox }))
@@ -30,14 +31,15 @@ test.each([
   callSandbox.mockReset()
   // Force the fallback, then replay the exact same inputs in the sandbox script.
   callSandbox.mockResolvedValueOnce({ exitCode: 127, stdout: '' })
+  callSandbox.mockResolvedValueOnce({ exitCode: 0, stdout: 'pets.txt\0' })
   callSandbox.mockResolvedValueOnce({ type: 'file', base64: Buffer.from('a cat and a cat').toString('base64') })
 
-  const result = await replaceInFiles('user', 'task', { ...searchQuery.parse({ query, regex }), replace, paths: ['pets.txt'] })
+  const result = await replaceInFiles('user', 'task', { ...searchQuery.parse({ query, regex }), replace })
 
   expect(result).toEqual({ files: 1, replaced: 2 })
-  expect(callSandbox).toHaveBeenCalledTimes(3)
+  expect(callSandbox).toHaveBeenCalledTimes(4)
   expect(callSandbox).toHaveBeenCalledWith('user', 'box', 'fs.read', { path: '/repo/pets.txt', maxBytes: 1024 })
-  const [, , method, write] = callSandbox.mock.calls[2]!
+  const [, , method, write] = callSandbox.mock.calls[3]!
   expect(method).toBe('fs.replace')
   expect(write.root).toBe('/repo')
   expect(write.path).toBe('/repo/pets.txt')
@@ -50,7 +52,11 @@ test.each([
   try {
     const path = join(dir, 'pets.txt')
     writeFileSync(path, 'a cat and a cat')
-    execFileSync(process.execPath, ['-e', IN_SANDBOX_REPLACE_SCRIPT], { cwd: dir, env: { ...params.env, LUNAL_ROOT: dir } })
+    execFileSync(process.execPath, ['-e', IN_SANDBOX_REPLACE_SCRIPT], {
+      cwd: dir,
+      env: { ...params.env, LUNAL_ROOT: dir },
+      input: 'pets.txt\0',
+    })
     expect(readFileSync(path, 'utf8')).toBe(wanted)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -75,6 +81,52 @@ test('the sandbox treats every discovered path as a single name, even with a new
 })
 
 const input = { ...searchQuery.parse({ query: 'cat' }), replace: 'cat!' }
+
+test('a small literal edit needs no login shell or JS runtime', async () => {
+  callSandbox.mockReset()
+  callSandbox.mockResolvedValueOnce({ type: 'file', base64: Buffer.from('cat').toString('base64') })
+  callSandbox.mockResolvedValueOnce({ size: 4 })
+  const result = await replaceInFiles('user', 'task', { ...input, paths: ['file'] })
+  expect(result).toEqual({ files: 1, replaced: 1 })
+  expect(callSandbox.mock.calls.map((call) => call[2])).toEqual(['fs.read', 'fs.replace'])
+})
+
+test('an old daemon can use the sandbox script when it rejects every atomic write as unsupported', async () => {
+  callSandbox.mockReset()
+  callSandbox.mockResolvedValueOnce({ type: 'file', base64: Buffer.from('cat').toString('base64') })
+  callSandbox.mockResolvedValueOnce({ type: 'missing' })
+  callSandbox.mockRejectedValueOnce(new HttpError(502, 'daemon_unknown_method', 'Unknown method'))
+  const report = { files: 1, replaced: 1, changed: ['file'], failed: ['gone'] }
+  callSandbox.mockResolvedValueOnce({ exitCode: 0, stdout: '__LUNAL_REPLACE__' + JSON.stringify(report) })
+  const result = await replaceInFiles('user', 'task', { ...input, paths: ['file', 'gone'] })
+  expect(result).toEqual(report)
+  expect(callSandbox.mock.calls.map((call) => call[2])).toEqual(['fs.read', 'fs.read', 'fs.replace', 'exec'])
+})
+
+test('a timed-out write may have landed and is never replayed', async () => {
+  callSandbox.mockReset()
+  callSandbox.mockResolvedValueOnce({ type: 'file', base64: Buffer.from('cat').toString('base64') })
+  callSandbox.mockRejectedValueOnce(new HttpError(504, 'daemon_timeout', 'Timed out'))
+  const result = await replaceInFiles('user', 'task', { ...input, paths: ['file'] })
+  expect(result).toEqual({ files: 0, replaced: 0, changed: [], failed: ['file'] })
+  expect(callSandbox.mock.calls.map((call) => call[2])).toEqual(['fs.read', 'fs.replace'])
+})
+
+test('a partially written batch is never replayed, even if the daemon changed', async () => {
+  callSandbox.mockReset()
+  callSandbox.mockImplementation(async (_user, _box, method, { path }) => {
+    if (method === 'fs.read') return { type: 'file', base64: Buffer.from('cat').toString('base64') }
+    if (path === '/repo/second') throw new HttpError(502, 'daemon_unknown_method', 'Unknown method')
+    return { size: 4 }
+  })
+  await expect(replaceInFiles('user', 'task', { ...input, paths: ['first', 'second'] })).resolves.toEqual({
+    files: 1,
+    replaced: 1,
+    changed: ['first'],
+    failed: ['second'],
+  })
+  expect(callSandbox.mock.calls.map((call) => call[2])).toEqual(['fs.read', 'fs.read', 'fs.replace', 'fs.replace'])
+})
 
 test('the fallback sends each regex result back to the file it came from', async () => {
   const paths = Array.from({ length: 18 }, (_, i) => String(i))
@@ -129,7 +181,6 @@ test('a failed fallback write or read leaves the rest of the batch and the next 
 
 test('an unreadable or invalid file is reported even if nothing was saved', async () => {
   callSandbox.mockReset()
-  callSandbox.mockResolvedValueOnce({ exitCode: 127, stdout: '' })
   callSandbox.mockResolvedValueOnce({ type: 'file', base64: Buffer.from([0xff, 99, 97, 116]).toString('base64') })
   callSandbox.mockRejectedValueOnce(new Error('read failed'))
   const paths = ['invalid', 'unreadable']
@@ -139,7 +190,7 @@ test('an unreadable or invalid file is reported even if nothing was saved', asyn
     changed: [],
     failed: paths,
   })
-  expect(callSandbox).toHaveBeenCalledTimes(3)
+  expect(callSandbox).toHaveBeenCalledTimes(2)
 })
 
 test('the sandbox keeps the original on a short write and reports both earlier and later changes', () => {
