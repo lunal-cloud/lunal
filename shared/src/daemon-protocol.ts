@@ -144,6 +144,8 @@ export interface DaemonMethods {
   'fs.read': { params: { path: string; maxBytes: number }; result: FsReadResult }
   /** Writes a file, creating its folders. */
   'fs.write': { params: { path: string; base64: string }; result: { size: number } }
+  /** Replaces an existing regular file under root by renaming a sibling over it. */
+  'fs.replace': { params: { root: string; path: string; base64: string }; result: { size: number } }
   /** Opens a shell in a PTY; its output comes back as `terminal.data` events. */
   'terminal.open': { params: TerminalOpenParams; result: { pid: number | null; skipped?: boolean } }
   'terminal.close': { params: { id: string }; result: null }

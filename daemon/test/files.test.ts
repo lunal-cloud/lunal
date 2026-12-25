@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MAX_DAEMON_FILE_BYTES, MAX_MESSAGE_BYTES } from '@lunal/shared'
@@ -15,6 +15,34 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
+})
+
+test('fs.replace swaps a completed file into place and keeps its permissions', async () => {
+  const path = join(dir, 'script')
+  const original = join(dir, 'original')
+  await writeFile(path, 'before')
+  await chmod(path, 0o751)
+  await link(path, original)
+  const result = await rpc.call('fs.replace', { root: dir, path, base64: Buffer.from('after').toString('base64') })
+  expect(result).toEqual({ ok: true, result: { size: 5 } })
+  expect(await readFile(path, 'utf8')).toBe('after')
+  expect(await readFile(original, 'utf8')).toBe('before')
+  expect((await stat(path)).mode & 0o777).toBe(0o751)
+  expect((await readdir(dir)).sort()).toEqual(['original', 'script'])
+})
+
+test('fs.replace refuses links, missing files and paths outside the repo', async () => {
+  const file = join(dir, 'file')
+  await writeFile(file, 'before')
+  await symlink('file', join(dir, 'link'))
+  await symlink('.', join(dir, 'folder'))
+  const base64 = Buffer.from('after').toString('base64')
+  for (const name of ['link', 'folder/file', 'missing']) {
+    expect(await rpc.call('fs.replace', { root: dir, path: join(dir, name), base64 })).toMatchObject({ ok: false })
+  }
+  expect(await rpc.call('fs.replace', { root: join(dir, 'file'), path: file, base64 })).toMatchObject({ ok: false })
+  expect(await readFile(file, 'utf8')).toBe('before')
+  expect((await readdir(dir)).sort()).toEqual(['file', 'folder', 'link'])
 })
 
 test('a maximum-size file fits in both directions with the message around it', async () => {

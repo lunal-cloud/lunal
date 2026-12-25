@@ -11,6 +11,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - A Self-host license granted by hand in admin stays when an old order is refunded.
 - Saved work comes back even if the base branch moved while the task slept, and a failed snapshot leaves no temporary commits behind.
 - Large environment and sandbox setups save instead of failing, and oversized request bodies say what's too large.
+- Replace All edits only the files you confirm and shows which ones it couldn't save. Bulk Git actions handle the selected paths in batches.
 
 ## web 0.1.0-beta.36 - 2026-12-26
 
@@ -45,7 +46,6 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - The Desktop view shows a Windows or Mac sandbox's own screen, to watch and use. Windows starts with a plain background and no effects, so it lags less.
 - Previews and the Desktop view use less bandwidth between the sandbox and server. A large WebSocket message only closes the affected preview.
 - Lunal is easier to use on a phone: every settings page fits, with shorter text, full-width fields and bigger buttons, and the new task page fills the screen.
-- Replace All and bulk Git actions finish faster on large projects. Replace All only edits the files you confirm.
 - Settings → Plan is tidier, and the student form is easier to fill in.
 - Long chats on web and mobile redraw less often while an agent types.
 - Signing out, or deleting your account, takes you to the website.

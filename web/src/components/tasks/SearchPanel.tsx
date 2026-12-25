@@ -17,6 +17,8 @@ import { confirm } from '@/components/ui/ConfirmDialog'
  */
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
+const replacementCount = ({ replaced, files }: { replaced: number; files: number }) =>
+  `Replaced ${plural(replaced, 'occurrence')} in ${plural(files, 'file')}`
 
 export default function SearchPanel({
   task,
@@ -63,6 +65,7 @@ export default function SearchPanel({
 
   const search = useFileSearch(task.id, settled)
   const replaceAll = useReplaceInFiles(task.id)
+  const report = replaceAll.data
   const locked = task.status === 'RUNNING' || task.archived
   const files = (settled && search.data?.files.filter((file) => !dismissed.has(file.path))) || []
   const count = files.reduce((sum, file) => sum + file.matches.reduce((n, match) => n + match.ranges.length, 0), 0)
@@ -96,7 +99,9 @@ export default function SearchPanel({
     confirming.current = null
     if (!ok) return
     replaceAll.mutate(input, {
-      onSuccess: (done) => toast.success(`Replaced ${plural(done.replaced, 'occurrence')} in ${plural(done.files, 'file')}`),
+      onSuccess: (done) => {
+        if (!done.failed?.length) toast.success(replacementCount(done))
+      },
       onError: (error) => toast.error("Couldn't replace", { description: apiErrorMessage(error) }),
     })
   }
@@ -191,6 +196,33 @@ export default function SearchPanel({
               />
             </Field>
           </label>
+        </div>
+      )}
+
+      {!!report?.failed?.length && (
+        <div role="alert" className="mx-2 my-1 max-h-[40%] shrink-0 overflow-auto rounded-md bg-wash px-2 py-1.5 text-[12px]">
+          <div className="flex items-start justify-between gap-1">
+            <span>{report.files ? replacementCount(report) : 'No files changed'}</span>
+            <IconAction label="Dismiss replacement report" onClick={() => replaceAll.reset()}>
+              <IconClose />
+            </IconAction>
+          </div>
+          <div className="text-danger">Couldn’t update {plural(report.failed.length, 'file')}</div>
+          <ul className="font-mono break-all whitespace-pre-wrap">
+            {report.failed.map((path) => (
+              <li key={path}>{path}</li>
+            ))}
+          </ul>
+          {!!report.changed?.length && (
+            <details className="mt-1">
+              <summary className="cursor-pointer text-fg-subtle">Changed files</summary>
+              <ul className="font-mono break-all whitespace-pre-wrap">
+                {report.changed.map((path) => (
+                  <li key={path}>{path}</li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
       )}
 

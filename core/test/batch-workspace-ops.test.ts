@@ -168,7 +168,12 @@ describe('in-sandbox replaceInFiles script', () => {
       },
     })
     const markerLine = stdout.split('\n').find((line) => line.startsWith('__LUNAL_REPLACE__'))!
-    expect(JSON.parse(markerLine.slice('__LUNAL_REPLACE__'.length))).toEqual({ files: 1, replaced: 2 })
+    expect(JSON.parse(markerLine.slice('__LUNAL_REPLACE__'.length))).toEqual({
+      files: 1,
+      replaced: 2,
+      changed: ['a.ts'],
+      failed: ['bin.dat', '../secret.txt'],
+    })
     expect(readFileSync(join(dir, 'a.ts'), 'utf8')).toBe('const x = bar_123 + bar_456\n')
     expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('foo_123')
   })
