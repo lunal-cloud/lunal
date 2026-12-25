@@ -29,4 +29,11 @@ describe('errorHandler', () => {
   test.each([400, 404, 409, 422, 503])('a %i keeps its status', (status) => {
     expect(sentFor(new HttpError(status, 'code', 'Message.')).status).toBe(status)
   })
+
+  test('a body over the size limit is 413 payload_too_large', () => {
+    expect(sentFor(Object.assign(new Error('too large'), { type: 'entity.too.large' }))).toEqual({
+      status: 413,
+      body: { error: { code: 'payload_too_large', message: 'Request body is too large.' } },
+    })
+  })
 })
