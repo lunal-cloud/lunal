@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { spawnSync, type ChildProcess } from 'node:child_process'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createInterface } from 'node:readline/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import crossSpawn from 'cross-spawn'
+import { claudeToken, runClaudeInTerminal } from './claude-login.js'
 
 /*
  * `lunal-cli login <agent>`: signs a coding agent in with your own plan and
@@ -301,54 +302,16 @@ const run = (
 
 /**
  * Runs it in a terminal of its own (its sign-in screen needs one), showing
- * everything here, and returns what it printed. Through `script`, which every
- * macOS and Linux has.
+ * everything here, and returns what it printed.
  */
-const runInTerminal = ([command, ...pre]: string[], args: string[]) =>
-  new Promise<string>((resolve, reject) => {
-    if (process.platform === 'win32') {
-      return reject(new Error(`On Windows, run \`${[command, ...pre, ...args].join(' ')}\` yourself and paste the token it prints.`))
-    }
-    const full = [command!, ...pre, ...args]
-    const quoted = full.map((part) => `'${part.replace(/'/g, `'\\''`)}'`).join(' ')
-    const [bin, scriptArgs] =
-      process.platform === 'darwin' ? ['script', ['-q', '/dev/null', ...full]] : ['script', ['-q', '-e', '-c', quoted, '/dev/null']]
-    const child = spawn(bin, scriptArgs as string[], { stdio: ['inherit', 'pipe', 'inherit'] })
-    running = child
-    let output = ''
-    let settled = false
-
-    const finish = (fn: () => void) => {
-      if (settled) return
-      settled = true
-      if (running === child) running = null
-      fn()
-    }
-
-    child.stdout!.on('data', (chunk: Buffer) => {
-      process.stderr.write(chunk)
-      output += chunk.toString('utf8')
-    })
-    child.on('error', (err) => {
-      finish(() => reject(err))
-    })
-    child.on('close', (code) => {
-      finish(() => (code === 0 ? resolve(output) : reject(new Error(`Sign-in didn’t finish (exit ${code}).`))))
-    })
+const runInTerminal = (cmd: string[], args: string[]) =>
+  runClaudeInTerminal(cmd, args, {
+    runInteractive: (c, a) => run(c, a, {}),
+    onChild: (child) => {
+      if (child) running = child
+      else if (running) running = null
+    },
   })
-
-/** The token in what `claude setup-token` printed: its screen's colors and line wraps taken out. */
-const claudeToken = (output: string) => {
-  // eslint-disable-next-line no-control-regex
-  const plain = output.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g, '')
-  const start = plain.lastIndexOf('sk-ant-oat')
-  if (start < 0) return null
-  // Spaces may come as cursor moves (taken out above), so the next line ("Store this token
-  // securely…") can run straight on from the token: cut where its words start, spaced or not.
-  const joined = plain.slice(start).replace(/\s+/g, '')
-  const end = joined.search(/Storethistoken/i)
-  return /^sk-ant-oat\d*-[\w-]{20,}/.exec(end < 0 ? joined : joined.slice(0, end))?.[0] ?? null
-}
 
 const readJson = async (file: string, missing: string) => {
   const text = await readFile(file, 'utf8').catch(() => {
