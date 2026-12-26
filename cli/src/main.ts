@@ -254,7 +254,7 @@ const triggerInterrupt = (signal?: NodeJS.Signals | null) => {
 }
 
 const isSignalInterrupt = (code: number | null, signal: NodeJS.Signals | null) =>
-  interrupted || signal === 'SIGINT' || signal === 'SIGTERM' || code === 130 || code === 143
+  interrupted || signal === 'SIGINT' || signal === 'SIGTERM' || (interrupted && (code === 130 || code === 143))
 
 /**
  * Runs it in this terminal (its sign-in talks to you), failing on a non-zero

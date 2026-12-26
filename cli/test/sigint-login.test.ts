@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,35 +18,45 @@ const createSandbox = (scriptBody?: string) => {
   const root = mkdtempSync(join(tmpdir(), 'lunal-sigint-test-'))
   const binDir = join(root, 'bin')
   const workTmp = join(root, 'tmp')
+  const readyFile = join(root, 'ready')
 
   mkdirSync(binDir, { recursive: true })
   mkdirSync(workTmp, { recursive: true })
 
   const stubAgent = join(binDir, 'gemini')
-  writeFileSync(stubAgent, scriptBody ?? `#!/usr/bin/env node\nsetInterval(() => {}, 1000)\n`)
+  writeFileSync(
+    stubAgent,
+    scriptBody ??
+      `#!/usr/bin/env node
+import { writeFileSync } from 'node:fs'
+writeFileSync(process.env.STUB_READY_FILE, 'ready')
+setInterval(() => {}, 1000)
+`,
+  )
   chmodSync(stubAgent, 0o755)
 
   cleanups.push(() => rmSync(root, { recursive: true, force: true }))
 
   return {
     workTmp,
+    readyFile,
     env: {
       ...process.env,
       PATH: `${binDir}:${process.env.PATH ?? ''}`,
       TMPDIR: workTmp,
       TMP: workTmp,
       TEMP: workTmp,
+      STUB_READY_FILE: readyFile,
     },
   }
 }
 
-const waitForLoginDir = async (dir: string) => {
+const waitForReady = async (file: string) => {
   for (let i = 0; i < 60; i++) {
-    const matches = readdirSync(dir).filter((name) => name.startsWith('lunal-login-'))
-    if (matches.length > 0) return matches[0]
+    if (existsSync(file)) return
     await new Promise((r) => setTimeout(r, 50))
   }
-  throw new Error('Timed out waiting for lunal-login-* temp directory')
+  throw new Error('Timed out waiting for stub agent ready file')
 }
 
 const waitForClose = (child: ReturnType<typeof spawn>) =>
@@ -57,14 +67,14 @@ const waitForClose = (child: ReturnType<typeof spawn>) =>
 
 describe.skipIf(isWindows)('lunal-cli login signal cleanup', () => {
   it('single SIGINT exits 130 and removes temp directory', async () => {
-    const { workTmp, env } = createSandbox()
+    const { workTmp, readyFile, env } = createSandbox()
     const child = spawn(process.execPath, [CLI, 'login', 'gemini'], { env })
     let stderr = ''
     child.stderr?.on('data', (chunk) => {
       stderr += chunk.toString()
     })
 
-    await waitForLoginDir(workTmp)
+    await waitForReady(readyFile)
     child.kill('SIGINT')
 
     const { code } = await waitForClose(child)
@@ -74,12 +84,14 @@ describe.skipIf(isWindows)('lunal-cli login signal cleanup', () => {
   })
 
   it('double SIGINT during cleanup still exits 130 and removes temp directory', async () => {
-    const { workTmp, env } = createSandbox(`#!/usr/bin/env node
+    const { workTmp, readyFile, env } = createSandbox(`#!/usr/bin/env node
+import { writeFileSync } from 'node:fs'
 process.on('SIGTERM', () => setTimeout(() => process.exit(143), 200))
+writeFileSync(process.env.STUB_READY_FILE, 'ready')
 setInterval(() => {}, 1000)
 `)
     const child = spawn(process.execPath, [CLI, 'login', 'gemini'], { env })
-    await waitForLoginDir(workTmp)
+    await waitForReady(readyFile)
 
     child.kill('SIGINT')
     setTimeout(() => child.kill('SIGINT'), 20)
@@ -90,9 +102,9 @@ setInterval(() => {}, 1000)
   })
 
   it('SIGTERM exits 143 and removes temp directory', async () => {
-    const { workTmp, env } = createSandbox()
+    const { workTmp, readyFile, env } = createSandbox()
     const child = spawn(process.execPath, [CLI, 'login', 'gemini'], { env })
-    await waitForLoginDir(workTmp)
+    await waitForReady(readyFile)
     child.kill('SIGTERM')
 
     const { code } = await waitForClose(child)
@@ -125,8 +137,10 @@ setInterval(() => {}, 1000)
   })
 
   it('agent exiting on its own on SIGINT still exits 130 and removes temp directory', async () => {
-    const { workTmp, env } = createSandbox(`#!/usr/bin/env node
+    const { workTmp, readyFile, env } = createSandbox(`#!/usr/bin/env node
+import { writeFileSync } from 'node:fs'
 process.on('SIGINT', () => process.exit(130))
+writeFileSync(process.env.STUB_READY_FILE, 'ready')
 setInterval(() => {}, 1000)
 `)
     const child = spawn(process.execPath, [CLI, 'login', 'gemini'], { env, detached: true })
@@ -135,7 +149,7 @@ setInterval(() => {}, 1000)
       stderr += chunk.toString()
     })
 
-    await waitForLoginDir(workTmp)
+    await waitForReady(readyFile)
     process.kill(-child.pid!, 'SIGINT')
 
     const { code } = await waitForClose(child)
