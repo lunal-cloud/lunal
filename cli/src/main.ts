@@ -236,6 +236,8 @@ let running: ChildProcess | null = null
 let interrupted = false
 let exitCodeForSignal = 130
 let onInterruptCleanup: (() => Promise<void> | void) | null = null
+const isSignalInterrupt = (_code: number | null, signal: NodeJS.Signals | null) =>
+  interrupted || signal === 'SIGINT' || signal === 'SIGTERM'
 
 // Stopped: the agent first, so it can't write to the folder after it's gone.
 const triggerInterrupt = (signal?: NodeJS.Signals | null) => {
@@ -252,9 +254,6 @@ const triggerInterrupt = (signal?: NodeJS.Signals | null) => {
     }
   })()
 }
-
-const isSignalInterrupt = (code: number | null, signal: NodeJS.Signals | null) =>
-  interrupted || signal === 'SIGINT' || signal === 'SIGTERM' || (interrupted && (code === 130 || code === 143))
 
 /**
  * Runs it in this terminal (its sign-in talks to you), failing on a non-zero
