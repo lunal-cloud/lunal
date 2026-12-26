@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { FaGithub } from 'react-icons/fa'
 import { LuBraces } from 'react-icons/lu'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -84,6 +84,8 @@ type RepoRow = { fullName: string; branch: string }
 const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 /** Repos one environment can hold (the server's limit). */
 const MAX_REPOS = 10
+const REPO_PATTERN = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/
+const MAX_VISIBLE_REPOS = 100
 
 function EnvironmentForm({ environment, onDiscard }: { environment?: Environment; onDiscard?: () => void }) {
   const base = useEnvironmentsBase()
@@ -91,6 +93,10 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
   const github = useGithubStatus()
   const githubReady = github.data?.configured === true && github.data.connected && !github.data.needsReconnect
   const repos = useGithubRepos(githubReady)
+  const repoOptions = useMemo(
+    () => (repos.data ?? []).map((r) => ({ value: r.fullName, label: r.fullName, hint: r.canPush ? undefined : 'read-only' })),
+    [repos.data],
+  )
   const create = useCreateEnvironment()
   const update = useUpdateEnvironment(environment?.id ?? '')
   const remove = useDeleteEnvironment()
@@ -394,13 +400,23 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
                   icon={<FaGithub />}
                   value={row.fullName}
                   onChange={(next) => setRow(i, { fullName: next })}
-                  placeholder={githubReady ? 'Pick a repository' : 'Connect GitHub first'}
-                  searchable={(repos.data?.length ?? 0) > 6}
+                  placeholder={
+                    repos.isLoading
+                      ? 'Loading repositories…'
+                      : repos.isError
+                        ? 'Couldn’t load repositories'
+                        : githubReady
+                          ? 'Pick a repository'
+                          : 'Connect GitHub first'
+                  }
+                  searchable={repoOptions.length > 6 || repos.isError}
+                  maxVisible={MAX_VISIBLE_REPOS}
+                  loading={repos.isLoading}
+                  error={repos.isError ? 'Couldn’t load repositories. Type owner/name to use one.' : null}
+                  customOption={(q) => (REPO_PATTERN.test(q) ? { value: q, label: q, hint: 'custom' } : null)}
                   menuWidth="w-96"
                   // A repo is in the list once.
-                  options={(repos.data ?? [])
-                    .filter((r) => r.fullName === row.fullName || !repoRows.some((other) => other.fullName === r.fullName))
-                    .map((r) => ({ value: r.fullName, label: r.fullName, hint: r.canPush ? undefined : 'read-only' }))}
+                  options={repoOptions.filter((r) => r.value === row.fullName || !repoRows.some((other) => other.fullName === r.value))}
                 />
               </div>
               {/* The branch tasks start from: the repo's real branches, its default unless another is picked. */}

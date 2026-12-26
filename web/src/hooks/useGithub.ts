@@ -60,6 +60,7 @@ export const useGithubRepos = (enabled: boolean) =>
     queryKey: REPOS_KEY,
     queryFn: async () => (await api.get('/github/repos')).data.data as GithubRepo[],
     enabled,
+    staleTime: 60_000,
   })
 
 /** A repo's branches, its default first. */

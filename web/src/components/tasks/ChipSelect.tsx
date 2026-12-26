@@ -78,6 +78,10 @@ export default function ChipSelect<T extends string>({
   variant = 'chip',
   small = false,
   placeholder = 'Pick one',
+  maxVisible,
+  loading = false,
+  error = null,
+  customOption,
   actions,
 }: {
   /** What it picks, for screen readers and the tooltip. */
@@ -94,12 +98,22 @@ export default function ChipSelect<T extends string>({
   /** The field variant at 32px, beside small buttons. */
   small?: boolean
   placeholder?: string
+  /** Caps how many filtered options render at once so huge lists stay responsive. */
+  maxVisible?: number
+  loading?: boolean
+  error?: string | null
+  /** Optional fallback option when the user types a valid custom value (e.g. `owner/repo`). */
+  customOption?: (query: string) => ChipOption<T> | null
   /** Last rows that do something else, like "New environment". */
   actions?: { label: string; icon?: ReactNode; onSelect: () => void }[]
 }) {
   const [query, setQuery] = useState('')
   const current = options.find((option) => option.value === value)
-  const shown = query ? options.filter((option) => option.label.toLowerCase().includes(query.trim().toLowerCase())) : options
+  const trimmed = query.trim().toLowerCase()
+  const filtered = trimmed ? options.filter((option) => option.label.toLowerCase().includes(trimmed)) : options
+  const custom = query.trim() && !filtered.some((option) => option.value.toLowerCase() === trimmed) ? customOption?.(query.trim()) : null
+  const shown = custom ? [custom, ...filtered] : filtered
+  const visible = maxVisible && shown.length > maxVisible ? shown.slice(0, maxVisible) : shown
 
   return (
     // min-w-0: in a row (the task box's tray) it can shrink, its label truncated.
@@ -129,7 +143,7 @@ export default function ChipSelect<T extends string>({
         >
           {icon}
           <span className={cx('min-w-0 flex-1 truncate', mono && 'font-mono', !current && variant === 'field' && 'text-fg-subtle')}>
-            {current?.label ?? placeholder}
+            {current?.label ?? (value || placeholder)}
           </span>
           <IconChevronDown className="size-3! text-fg-subtle transition-transform duration-200 ease-soft group-aria-expanded/chip:rotate-180" />
         </button>
@@ -155,20 +169,33 @@ export default function ChipSelect<T extends string>({
         </div>
       )}
       <div className="-m-[5px] max-h-72 overflow-y-auto p-[5px]">
-        {shown.map((option) => (
-          <DetailRow key={option.value} detail={option.detail}>
-            <MenuItem
-              onSelect={() => onChange(option.value)}
-              disabled={option.disabled}
-              icon={option.icon}
-              hint={option.value === value ? <IconCheck className="size-3.5 text-foreground" /> : undefined}
-            >
-              <span className={mono ? 'font-mono text-[13px]' : undefined}>{option.label}</span>
-              {option.hint && <span className="ml-1.5 text-[12px] font-normal text-fg-subtle">{option.hint}</span>}
-            </MenuItem>
-          </DetailRow>
-        ))}
-        {shown.length === 0 && <p className="px-2.5 py-2 text-[13px] text-fg-subtle">Nothing matches.</p>}
+        {loading && visible.length === 0 ? (
+          <p className="px-2.5 py-2 text-[13px] text-fg-subtle">Loading…</p>
+        ) : error && visible.length === 0 ? (
+          <p className="px-2.5 py-2 text-[13px] text-danger">{error}</p>
+        ) : (
+          <>
+            {visible.map((option) => (
+              <DetailRow key={option.value} detail={option.detail}>
+                <MenuItem
+                  onSelect={() => onChange(option.value)}
+                  disabled={option.disabled}
+                  icon={option.icon}
+                  hint={option.value === value ? <IconCheck className="size-3.5 text-foreground" /> : undefined}
+                >
+                  <span className={mono ? 'font-mono text-[13px]' : undefined}>{option.label}</span>
+                  {option.hint && <span className="ml-1.5 text-[12px] font-normal text-fg-subtle">{option.hint}</span>}
+                </MenuItem>
+              </DetailRow>
+            ))}
+            {visible.length === 0 && <p className="px-2.5 py-2 text-[13px] text-fg-subtle">Nothing matches.</p>}
+            {maxVisible && shown.length > maxVisible && (
+              <p className="px-2.5 py-1.5 text-[12px] text-fg-subtle">
+                Showing {maxVisible} of {shown.length} — type to filter
+              </p>
+            )}
+          </>
+        )}
       </div>
       {actions && actions.length > 0 && (
         <>

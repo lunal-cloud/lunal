@@ -8,6 +8,8 @@ import {
   githubConfigured,
   GitHubError,
   githubRequest,
+  githubRequestWithHeaders,
+  hasNextLink,
   installUrl,
   refreshUserToken,
   revokeUserGrant,
@@ -85,35 +87,96 @@ interface GitHubInstallation {
 }
 
 const MAX_INSTALLATIONS = 500
-const MAX_REPOS_PER_INSTALLATION = 1_000
+const MAX_REPOS_PER_INSTALLATION = 5_000
+const PAGE_SIZE = 100
+const GITHUB_CONCURRENCY = 5
+const REPO_CACHE_TTL_MS = 60_000
+const REPO_CACHE_MAX_USERS = 500
 
-const paginate = async <T>(limit: number, fetchPage: (page: number) => Promise<{ items: T[]; totalCount?: number }>): Promise<T[]> => {
-  const all: T[] = []
-  for (let page = 1; all.length < limit; page++) {
-    const { items, totalCount } = await fetchPage(page)
-    all.push(...items)
-    if (items.length < 100 || (totalCount !== undefined && all.length >= totalCount)) break
+export interface RepoListItem {
+  fullName: string
+  private: boolean
+  defaultBranch: string
+  pushedAt: string | null
+  canPush: boolean
+}
+
+const repoCache = new Map<string, { repos: RepoListItem[]; expiresAt: number }>()
+
+/** Clears the short-lived per-user repo cache (used on connect/disconnect and tests). */
+export const clearRepoCache = (userId?: string) => {
+  if (userId) repoCache.delete(userId)
+  else repoCache.clear()
+}
+
+const mapWithConcurrency = async <T, R>(items: T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> => {
+  const results = Array.from<R>({ length: items.length })
+  let next = 0
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (next < items.length) {
+      const idx = next++
+      results[idx] = await fn(items[idx]!)
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
+
+const paginate = async <T>(
+  limit: number,
+  fetchPage: (page: number) => Promise<{ items: T[]; totalCount?: number; hasNext: boolean }>,
+): Promise<T[]> => {
+  const maxPages = Math.ceil(limit / PAGE_SIZE)
+  const first = await fetchPage(1)
+  const all = [...first.items]
+
+  if (first.totalCount !== undefined) {
+    const targetPages = Math.min(maxPages, Math.ceil(Math.min(first.totalCount, limit) / PAGE_SIZE))
+    if (targetPages > 1) {
+      const pageNumbers = Array.from({ length: targetPages - 1 }, (_, i) => i + 2)
+      const rest = await mapWithConcurrency(pageNumbers, GITHUB_CONCURRENCY, (page) => fetchPage(page))
+      for (const batch of rest) all.push(...batch.items)
+    }
+  } else {
+    let hasNext = first.hasNext
+    for (let page = 2; page <= maxPages && hasNext && all.length < limit; page++) {
+      const batch = await fetchPage(page)
+      all.push(...batch.items)
+      hasNext = batch.hasNext
+    }
   }
-  return all
+
+  return all.slice(0, limit)
 }
 
 const listInstallations = (token: string) =>
   paginate(MAX_INSTALLATIONS, async (page) => {
-    const { installations, total_count } = await github(() =>
-      githubRequest<{ installations: GitHubInstallation[]; total_count?: number }>(`/user/installations?per_page=100&page=${page}`, token),
+    const { data, link } = await github(() =>
+      githubRequestWithHeaders<{ installations: GitHubInstallation[]; total_count?: number }>(
+        `/user/installations?per_page=${PAGE_SIZE}&page=${page}`,
+        token,
+      ),
     )
-    return { items: installations, totalCount: total_count }
+    return {
+      items: data.installations,
+      totalCount: data.total_count,
+      hasNext: hasNextLink(link) || data.installations.length >= PAGE_SIZE,
+    }
   })
 
 const listInstallationRepos = (installationId: number, token: string) =>
   paginate(MAX_REPOS_PER_INSTALLATION, async (page) => {
-    const { repositories, total_count } = await github(() =>
-      githubRequest<{ repositories: GitHubRepo[]; total_count?: number }>(
-        `/user/installations/${installationId}/repositories?per_page=100&page=${page}`,
+    const { data, link } = await github(() =>
+      githubRequestWithHeaders<{ repositories: GitHubRepo[]; total_count?: number }>(
+        `/user/installations/${installationId}/repositories?per_page=${PAGE_SIZE}&page=${page}`,
         token,
       ),
     )
-    return { items: repositories, totalCount: total_count }
+    return {
+      items: data.repositories,
+      totalCount: data.total_count,
+      hasNext: hasNextLink(link) || data.repositories.length >= PAGE_SIZE,
+    }
   })
 
 export const getGitHubStatus = async (userId: string) => {
@@ -170,6 +233,7 @@ export const completeGitHubConnection = async (userId: string, code: string, sta
   }
   try {
     await prisma.gitHubConnection.upsert({ where: { userId }, create: { userId, ...data }, update: data })
+    clearRepoCache(userId)
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw conflict('github_account_in_use', `@${profile.login} is already connected to another account.`)
@@ -183,6 +247,7 @@ export const disconnectGitHub = async (userId: string) => {
   if (!connection) return
   await revokeUserGrant(readTokens(connection).accessToken)
   await prisma.gitHubConnection.delete({ where: { id: connection.id } })
+  clearRepoCache(userId)
 }
 
 interface GitHubRepo {
@@ -196,15 +261,42 @@ interface GitHubRepo {
 }
 
 /** Repos both the user and the app can reach, most recently pushed first. */
-export const listRepos = async (userId: string) => {
+export const listRepos = async (userId: string): Promise<RepoListItem[]> => {
+  const now = Date.now()
+  const cached = repoCache.get(userId)
+  if (cached && cached.expiresAt > now) return cached.repos
+
   const token = await userToken(userId)
   const installations = await listInstallations(token)
 
-  const pages = await Promise.all(installations.map((installation) => listInstallationRepos(installation.id, token)))
+  const settled = await mapWithConcurrency(installations, GITHUB_CONCURRENCY, async (installation) => {
+    try {
+      return { status: 'fulfilled' as const, value: await listInstallationRepos(installation.id, token) }
+    } catch (reason) {
+      return { status: 'rejected' as const, reason }
+    }
+  })
 
+  const collected: GitHubRepo[] = []
+  let firstError: unknown = null
+  for (const entry of settled) {
+    if (entry.status === 'fulfilled') {
+      collected.push(...entry.value)
+      continue
+    }
+    if (entry.reason instanceof HttpError && entry.reason.code === 'github_reconnect_required') {
+      throw entry.reason
+    }
+    firstError ??= entry.reason
+  }
+
+  if (installations.length > 0 && collected.length === 0 && firstError) {
+    throw firstError
+  }
+
+  // Defensive dedup in case overlapping installations ever return the same repo.
   const seen = new Set<string>()
-  return pages
-    .flat()
+  const repos = collected
     .filter((repo) => {
       if (seen.has(repo.full_name)) return false
       seen.add(repo.full_name)
@@ -218,6 +310,13 @@ export const listRepos = async (userId: string) => {
       pushedAt: repo.pushed_at,
       canPush: repo.permissions?.push ?? false,
     }))
+
+  if (repoCache.size >= REPO_CACHE_MAX_USERS) {
+    const oldestKey = repoCache.keys().next().value
+    if (oldestKey !== undefined) repoCache.delete(oldestKey)
+  }
+  repoCache.set(userId, { repos, expiresAt: now + REPO_CACHE_TTL_MS })
+  return repos
 }
 
 export const REPO_PATTERN = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/

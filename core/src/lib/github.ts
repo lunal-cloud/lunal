@@ -37,7 +37,13 @@ export class GitHubError extends Error {
   }
 }
 
-export const githubRequest = async <T>(path: string, token: string, options: { method?: string; body?: unknown } = {}): Promise<T> => {
+export const hasNextLink = (linkHeader: string | null): boolean => /<[^>]+>;\s*rel="next"/i.test(linkHeader ?? '')
+
+export const githubRequestWithHeaders = async <T>(
+  path: string,
+  token: string,
+  options: { method?: string; body?: unknown } = {},
+): Promise<{ data: T; link: string | null }> => {
   const response = await fetch(`${API}${path}`, {
     method: options.method ?? 'GET',
     headers: {
@@ -54,8 +60,12 @@ export const githubRequest = async <T>(path: string, token: string, options: { m
     const payload = (await response.json().catch(() => null)) as { message?: string } | null
     throw new GitHubError(response.status, payload?.message ?? response.statusText)
   }
-  return (response.status === 204 ? undefined : await response.json()) as T
+  const data = (response.status === 204 ? undefined : await response.json()) as T
+  return { data, link: response.headers.get('link') }
 }
+
+export const githubRequest = async <T>(path: string, token: string, options: { method?: string; body?: unknown } = {}): Promise<T> =>
+  (await githubRequestWithHeaders<T>(path, token, options)).data
 
 let signingKey: KeyObject | undefined
 

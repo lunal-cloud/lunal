@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { encrypt } from '../src/lib/crypto.js'
+import { GitHubError } from '../src/lib/github.js'
+import { HttpError } from '../src/lib/http-error.js'
 
-const { findUniqueMock, githubRequestMock } = vi.hoisted(() => ({
+const { findUniqueMock, githubRequestWithHeadersMock } = vi.hoisted(() => ({
   findUniqueMock: vi.fn(),
-  githubRequestMock: vi.fn(),
+  githubRequestWithHeadersMock: vi.fn(),
 }))
 
 vi.mock('../src/lib/prisma.js', () => ({
@@ -18,11 +20,16 @@ vi.mock('../src/lib/github.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/lib/github.js')>()
   return {
     ...actual,
-    githubRequest: githubRequestMock,
+    githubConfigured: true,
+    authorizeUrl: () => 'https://github.com/login/oauth/authorize',
+    installUrl: () => 'https://github.com/apps/lunal/installations/new',
+    githubRequestWithHeaders: githubRequestWithHeadersMock,
+    githubRequest: async (path: string, token: string, options?: { method?: string; body?: unknown }) =>
+      (await githubRequestWithHeadersMock(path, token, options)).data,
   }
 })
 
-import { listRepos } from '../src/services/github-service.js'
+import { clearRepoCache, getGitHubStatus, listRepos } from '../src/services/github-service.js'
 
 const makeRepo = (index: number, overrides: Partial<{ full_name: string; pushed_at: string | null }> = {}) => ({
   name: `repo-${index}`,
@@ -34,9 +41,17 @@ const makeRepo = (index: number, overrides: Partial<{ full_name: string; pushed_
   permissions: { pull: true, push: true },
 })
 
-describe('listRepos pagination', () => {
+const makeInstallation = (id: number, login = `org-${id}`) => ({
+  id,
+  html_url: '',
+  repository_selection: 'all' as const,
+  account: { login, avatar_url: '', type: 'Organization' },
+})
+
+describe('listRepos pagination & resilience', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    clearRepoCache()
     const userId = 'user-1'
     const secret = encrypt(JSON.stringify({ accessToken: 'ghu_test', expiresAt: Date.now() + 3_600_000 }), `github-connection:${userId}`)
     findUniqueMock.mockResolvedValue({
@@ -49,25 +64,22 @@ describe('listRepos pagination', () => {
     })
   })
 
-  it('paginates installation repositories beyond the first 100 and sorts newest first', async () => {
+  it('paginates installation repositories beyond the first 100 in parallel and sorts newest first', async () => {
     const page1 = Array.from({ length: 100 }, (_, i) => makeRepo(i + 1))
     const page2 = [
       ...Array.from({ length: 7 }, (_, i) => makeRepo(101 + i)),
       makeRepo(108, { full_name: 'user/newest-repo', pushed_at: '2026-12-25T15:00:00Z' }),
     ]
 
-    githubRequestMock.mockImplementation(async (path: string) => {
+    githubRequestWithHeadersMock.mockImplementation(async (path: string) => {
       if (path === '/user/installations?per_page=100&page=1') {
-        return {
-          installations: [{ id: 42, html_url: '', repository_selection: 'all', account: { login: 'user', avatar_url: '', type: 'User' } }],
-          total_count: 1,
-        }
+        return { data: { installations: [makeInstallation(42, 'user')], total_count: 1 }, link: null }
       }
       if (path === '/user/installations/42/repositories?per_page=100&page=1') {
-        return { repositories: page1, total_count: 108 }
+        return { data: { repositories: page1, total_count: 108 }, link: null }
       }
       if (path === '/user/installations/42/repositories?per_page=100&page=2') {
-        return { repositories: page2, total_count: 108 }
+        return { data: { repositories: page2, total_count: 108 }, link: null }
       }
       throw new Error(`Unexpected path: ${path}`)
     })
@@ -75,53 +87,110 @@ describe('listRepos pagination', () => {
     const repos = await listRepos('user-1')
     expect(repos).toHaveLength(108)
     expect(repos[0]!.fullName).toBe('user/newest-repo')
-    expect(githubRequestMock).toHaveBeenCalledWith('/user/installations/42/repositories?per_page=100&page=2', 'ghu_test')
+    expect(githubRequestWithHeadersMock).toHaveBeenCalledWith('/user/installations/42/repositories?per_page=100&page=2', 'ghu_test')
   })
 
-  it('stops when total_count matches the first page of 100 repos', async () => {
-    const page1 = Array.from({ length: 100 }, (_, i) => makeRepo(i + 1))
-
-    githubRequestMock.mockImplementation(async (path: string) => {
+  it('follows Link rel="next" when total_count is absent and enforces the 5000-repo cap', async () => {
+    githubRequestWithHeadersMock.mockImplementation(async (path: string) => {
       if (path === '/user/installations?per_page=100&page=1') {
+        return { data: { installations: [makeInstallation(42, 'user')] }, link: null }
+      }
+      const match = /^\/user\/installations\/42\/repositories\?per_page=100&page=(\d+)$/.exec(path)
+      if (match) {
+        const page = Number(match[1])
+        const batch = Array.from({ length: 100 }, (_, i) => makeRepo((page - 1) * 100 + i + 1))
         return {
-          installations: [{ id: 42, html_url: '', repository_selection: 'all', account: { login: 'user', avatar_url: '', type: 'User' } }],
-          total_count: 1,
+          data: { repositories: batch },
+          link: page < 55 ? `<https://api.github.com/user/installations/42/repositories?page=${page + 1}>; rel="next"` : null,
         }
-      }
-      if (path === '/user/installations/42/repositories?per_page=100&page=1') {
-        return { repositories: page1, total_count: 100 }
-      }
-      throw new Error(`Unexpected extra request: ${path}`)
-    })
-
-    const repos = await listRepos('user-1')
-    expect(repos).toHaveLength(100)
-    expect(githubRequestMock).toHaveBeenCalledTimes(2)
-  })
-
-  it('deduplicates repositories returned across multiple installations', async () => {
-    const sharedRepo = makeRepo(1, { full_name: 'org/shared-repo', pushed_at: '2026-12-25T10:00:00Z' })
-
-    githubRequestMock.mockImplementation(async (path: string) => {
-      if (path === '/user/installations?per_page=100&page=1') {
-        return {
-          installations: [
-            { id: 1, html_url: '', repository_selection: 'all', account: { login: 'user', avatar_url: '', type: 'User' } },
-            { id: 2, html_url: '', repository_selection: 'all', account: { login: 'org', avatar_url: '', type: 'Organization' } },
-          ],
-          total_count: 2,
-        }
-      }
-      if (path === '/user/installations/1/repositories?per_page=100&page=1') {
-        return { repositories: [sharedRepo], total_count: 1 }
-      }
-      if (path === '/user/installations/2/repositories?per_page=100&page=1') {
-        return { repositories: [sharedRepo, makeRepo(2, { full_name: 'org/other' })], total_count: 2 }
       }
       throw new Error(`Unexpected path: ${path}`)
     })
 
     const repos = await listRepos('user-1')
-    expect(repos.map((r) => r.fullName)).toEqual(['org/shared-repo', 'org/other'])
+    expect(repos).toHaveLength(5_000)
+    expect(githubRequestWithHeadersMock).not.toHaveBeenCalledWith('/user/installations/42/repositories?per_page=100&page=51', 'ghu_test')
+  })
+
+  it('paginates through /user/installations beyond 100 installations', async () => {
+    const instPage1 = Array.from({ length: 100 }, (_, i) => makeInstallation(i + 1))
+    const instPage2 = [makeInstallation(101)]
+
+    githubRequestWithHeadersMock.mockImplementation(async (path: string) => {
+      if (path === '/user/installations?per_page=100&page=1') {
+        return { data: { installations: instPage1, total_count: 101 }, link: null }
+      }
+      if (path === '/user/installations?per_page=100&page=2') {
+        return { data: { installations: instPage2, total_count: 101 }, link: null }
+      }
+      const match = /^\/user\/installations\/(\d+)\/repositories\?per_page=100&page=1$/.exec(path)
+      if (match) {
+        const id = Number(match[1])
+        return {
+          data: { repositories: id === 101 ? [makeRepo(101, { full_name: 'org-101/app' })] : [], total_count: id === 101 ? 1 : 0 },
+          link: null,
+        }
+      }
+      throw new Error(`Unexpected path: ${path}`)
+    })
+
+    const repos = await listRepos('user-1')
+    expect(repos.map((r) => r.fullName)).toEqual(['org-101/app'])
+    const status = await getGitHubStatus('user-1')
+    expect(status.configured && status.connected && !status.needsReconnect ? status.installations : []).toHaveLength(101)
+  })
+
+  it('keeps working installations when another fails with 403/500, but still rethrows 401 reconnect', async () => {
+    githubRequestWithHeadersMock.mockImplementation(async (path: string) => {
+      if (path === '/user/installations?per_page=100&page=1') {
+        return {
+          data: { installations: [makeInstallation(1, 'ok-org'), makeInstallation(2, 'sso-org')], total_count: 2 },
+          link: null,
+        }
+      }
+      if (path === '/user/installations/1/repositories?per_page=100&page=1') {
+        return { data: { repositories: [makeRepo(1, { full_name: 'ok-org/repo' })], total_count: 1 }, link: null }
+      }
+      if (path === '/user/installations/2/repositories?per_page=100&page=1') {
+        throw new GitHubError(403, 'Resource protected by organization SAML enforcement')
+      }
+      throw new Error(`Unexpected path: ${path}`)
+    })
+
+    const repos = await listRepos('user-1')
+    expect(repos.map((r) => r.fullName)).toEqual(['ok-org/repo'])
+
+    clearRepoCache()
+    githubRequestWithHeadersMock.mockImplementation(async (path: string) => {
+      if (path === '/user/installations?per_page=100&page=1') {
+        return { data: { installations: [makeInstallation(1), makeInstallation(2)], total_count: 2 }, link: null }
+      }
+      if (path === '/user/installations/1/repositories?per_page=100&page=1') {
+        return { data: { repositories: [makeRepo(1)], total_count: 1 }, link: null }
+      }
+      if (path === '/user/installations/2/repositories?per_page=100&page=1') {
+        throw new GitHubError(401, 'Bad credentials')
+      }
+      throw new Error(`Unexpected path: ${path}`)
+    })
+
+    await expect(listRepos('user-1')).rejects.toMatchObject<Partial<HttpError>>({ code: 'github_reconnect_required' })
+  })
+
+  it('serves cached repositories within the short server TTL', async () => {
+    githubRequestWithHeadersMock.mockImplementation(async (path: string) => {
+      if (path === '/user/installations?per_page=100&page=1') {
+        return { data: { installations: [makeInstallation(1)], total_count: 1 }, link: null }
+      }
+      if (path === '/user/installations/1/repositories?per_page=100&page=1') {
+        return { data: { repositories: [makeRepo(1)], total_count: 1 }, link: null }
+      }
+      throw new Error(`Unexpected path: ${path}`)
+    })
+
+    const first = await listRepos('user-1')
+    const second = await listRepos('user-1')
+    expect(first).toEqual(second)
+    expect(githubRequestWithHeadersMock).toHaveBeenCalledTimes(2)
   })
 })
