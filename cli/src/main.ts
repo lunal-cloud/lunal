@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import crossSpawn from 'cross-spawn'
 
-/**
+/*
  * `lunal-cli login <agent>`: signs a coding agent in with your own plan and
  * prints the login for you to paste into Lunal.
  *
@@ -242,10 +242,11 @@ const triggerInterrupt = (signal?: NodeJS.Signals | null) => {
   if (interrupted) return
   interrupted = true
   exitCodeForSignal = signal === 'SIGTERM' ? 143 : 130
+  const cleanup = onInterruptCleanup
   void (async () => {
     try {
       await stopChild(running)
-      await onInterruptCleanup?.()
+      await cleanup?.()
     } finally {
       process.exit(exitCodeForSignal)
     }
@@ -325,7 +326,7 @@ const run = (
       }
       if (isSignalInterrupt(code, signal)) {
         finish(() => {})
-        triggerInterrupt(signal)
+        triggerInterrupt(signal === 'SIGTERM' || code === 143 ? 'SIGTERM' : signal)
         return
       }
       finish(() => (code === 0 ? resolve() : reject(new Error(`Sign-in didn’t finish (exit ${code}).`))))
@@ -351,9 +352,16 @@ const runInTerminal = ([command, ...pre]: string[], args: string[]) =>
     let output = ''
     let settled = false
 
+    const onSigint = () => triggerInterrupt('SIGINT')
+    const onSigterm = () => triggerInterrupt('SIGTERM')
+    process.on('SIGINT', onSigint)
+    process.on('SIGTERM', onSigterm)
+
     const finish = (fn: () => void) => {
       if (settled) return
       settled = true
+      process.off('SIGINT', onSigint)
+      process.off('SIGTERM', onSigterm)
       if (running === child) running = null
       fn()
     }
@@ -373,7 +381,7 @@ const runInTerminal = ([command, ...pre]: string[], args: string[]) =>
     child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
       if (isSignalInterrupt(code, signal)) {
         finish(() => {})
-        triggerInterrupt(signal)
+        triggerInterrupt(signal === 'SIGTERM' || code === 143 ? 'SIGTERM' : signal)
         return
       }
       finish(() => (code === 0 ? resolve(output) : reject(new Error(`Sign-in didn’t finish (exit ${code}).`))))
