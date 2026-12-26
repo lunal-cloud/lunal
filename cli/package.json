@@ -2,35 +2,35 @@
   "name": "lunal-cli",
   "version": "0.1.3",
   "description": "Sign your coding agents in to Lunal with your own plans.",
-  "license": "FSL-1.1-MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/lunal-cloud/lunal.git",
     "directory": "cli"
   },
+  "type": "module",
+  "license": "FSL-1.1-MIT",
   "bin": {
-    "lunal": "dist/main.js",
-    "lunal-cli": "dist/main.js"
+    "lunal-cli": "dist/main.js",
+    "lunal": "dist/main.js"
   },
   "files": [
     "dist"
   ],
-  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "start": "node dist/main.js"
   },
-  "dependencies": {
-    "cross-spawn": "^7.0.6"
-  },
   "devDependencies": {
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^22.20.5",
     "typescript": "~7.0.2"
   },
-  "engines": {
-    "node": ">=20"
+  "dependencies": {
+    "cross-spawn": "^7.0.6"
   }
 }
