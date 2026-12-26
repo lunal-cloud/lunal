@@ -39,6 +39,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Long chats on web and mobile redraw less often while an agent types.
 - Signing out, or deleting your account, takes you to the website.
 - Blaxel sandboxes stay awake for as long as they were last asked to.
+- Large environment and sandbox setups save instead of failing, and oversized request bodies say what's too large.
 - Previews preserve the original size of cached pages and return exactly the bytes requested for part of a page.
 
 ## web 0.1.0-beta.33 - 2026-12-24

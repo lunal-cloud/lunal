@@ -7,6 +7,7 @@ import { clerkEnabled, env } from './config/env.js'
 import { clerk } from './lib/clerk.js'
 import { clerkPartiesFor, isAllowedOrigin } from './lib/origins.js'
 import { adminRoutes } from './admin/index.js'
+import { bodyLimitFor, CONFIG_LIMIT, FILE_LIMIT, JSON_LIMIT, PROMPT_LIMIT } from './middleware/body-limit.js'
 import { errorHandler, notFound } from './middleware/error.js'
 import { authRouter } from './routes/auth.js'
 import { catalogRouter } from './routes/catalog.js'
@@ -70,18 +71,19 @@ app.use(
 // Server-to-server (Svix), so it skips the API limiter and Clerk session auth.
 app.use('/api/webhooks', rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: 'draft-8', legacyHeaders: false }), webhooksRouter)
 
-const json = express.json({ limit: '100kb' })
-// Saving an edited file (up to 1 MB of text) is the one large body.
-const fileJson = express.json({ limit: '2mb' })
-const isFileSave = (req: express.Request) => req.method === 'PUT' && /^\/tasks\/[^/]+\/files\/content$/.test(req.path)
-// A prompt can carry files (10 MB, as base64).
-const promptJson = express.json({ limit: '15mb' })
-const isPrompt = (req: express.Request) => req.method === 'POST' && /^\/tasks(\/[^/]+\/messages)?\/?$/.test(req.path)
+const json = express.json({ limit: JSON_LIMIT })
+const fileJson = express.json({ limit: FILE_LIMIT })
+const promptJson = express.json({ limit: PROMPT_LIMIT })
+const configJson = express.json({ limit: CONFIG_LIMIT })
 
 app.use(
   '/api',
   rateLimit({ windowMs: 15 * 60_000, limit: 300, standardHeaders: 'draft-8', legacyHeaders: false }),
-  (req, res, next) => (isFileSave(req) ? fileJson : isPrompt(req) ? promptJson : json)(req, res, next),
+  (req, res, next) => {
+    const limit = bodyLimitFor(req)
+    const parse = limit === FILE_LIMIT ? fileJson : limit === PROMPT_LIMIT ? promptJson : limit === CONFIG_LIMIT ? configJson : json
+    parse(req, res, next)
+  },
   clerkEnabled
     ? clerkMiddleware((req) => ({
         clerkClient: clerk,
