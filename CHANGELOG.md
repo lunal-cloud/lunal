@@ -21,6 +21,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## web 0.1.0-beta.35 - 2026-12-25
 
+- `lunal-cli login claude` works on Windows instead of asking you to run `claude setup-token` by hand.
 - The Desktop view is smoother and uses less data: up to 60 frames a second, sent as video where the sandbox and your browser can.
 - The Desktop view and terminals connect straight to the sandbox on more providers, instead of going through Lunal's server.
 - Windows desktops open in the provider's viewer and move to Lunal's own once it's ready. The page says how it's connected and how the setup is going.
@@ -37,7 +38,6 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## web 0.1.0-beta.34 - 2026-12-25
 
-- `lunal-cli login claude` works on Windows instead of asking you to run `claude setup-token` by hand.
 - The sidebar can filter threads by environment: pick one or more from the filter button beside Threads. Grouped by environment, it's easier to read, with the environment you used last on top.
 - In a preview, a redirect like `?saved=1` keeps you on the current page instead of sending you back to the site’s root.
 - On sandboxes without curl, a snapshot file that’s too large to transfer now gives a size error instead of dropping the sandbox connection.

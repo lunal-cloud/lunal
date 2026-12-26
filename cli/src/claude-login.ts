@@ -19,7 +19,7 @@ export const claudeToken = (output: string): string | null => {
   // securely…") can run straight on from the token: cut where its words start, spaced or not.
   const joined = plain.slice(start).replace(/\s+/g, '')
   const end = joined.search(/Storethistoken/i)
-  return /^sk-ant-oat\d*-[\w-]{80,}/.exec(end < 0 ? joined : joined.slice(0, end))?.[0] ?? null
+  return /^sk-ant-oat\d*-[\w-]{95,}/.exec(end < 0 ? joined : joined.slice(0, end))?.[0] ?? null
 }
 
 /** Reads the Windows clipboard via PowerShell. */
@@ -37,8 +37,9 @@ export const readWindowsClipboard = (): string => {
  * EOF (`null`) cancels instead of falling back to the clipboard.
  */
 export const readWindowsTokenInput = async (
-  readLine: () => Promise<string | null>,
+  readLine: (timeoutMs?: number) => Promise<string | null>,
   readClipboard: () => string = readWindowsClipboard,
+  pasteSettleMs = 100,
 ): Promise<{ output: string; fromClipboard: boolean }> => {
   const first = await readLine()
   if (first === null) throw new CancelledError()
@@ -46,13 +47,17 @@ export const readWindowsTokenInput = async (
     return { output: readClipboard(), fromClipboard: true }
   }
   const lines = [first]
-  if (claudeToken(first) === null && !/Store\s*this\s*token/i.test(first)) {
+  if (!/Store\s*this\s*token/i.test(first)) {
     for (;;) {
-      const next = await readLine()
-      if (next === null) throw new CancelledError()
+      const hasToken = claudeToken(lines.join('\n')) !== null
+      const next = await readLine(hasToken ? pasteSettleMs : undefined)
+      if (next === null) {
+        if (hasToken) break
+        throw new CancelledError()
+      }
       if (next.trim() === '') break
       lines.push(next)
-      if (claudeToken(lines.join('\n')) !== null || /Store\s*this\s*token/i.test(next)) break
+      if (/Store\s*this\s*token/i.test(next)) break
     }
   }
   return { output: lines.join('\n'), fromClipboard: false }
@@ -62,6 +67,7 @@ export interface PromptWindowsOptions {
   input?: NodeJS.ReadableStream
   output?: NodeJS.WritableStream
   readClipboard?: () => string
+  pasteSettleMs?: number
 }
 
 /** Prompts on stderr using readline, supporting Ctrl+C cancel, multi-line paste, or Enter-to-read-clipboard. */
@@ -69,6 +75,7 @@ export const promptWindowsToken = async (options: PromptWindowsOptions = {}): Pr
   const input = options.input ?? process.stdin
   const output = options.output ?? process.stderr
   const readClipboard = options.readClipboard ?? readWindowsClipboard
+  const pasteSettleMs = options.pasteSettleMs ?? 100
 
   output.write('\nCopy the token Claude Code printed above, then press Enter (or paste it here): ')
   const rl = createInterface({ input, output })
@@ -116,18 +123,37 @@ export const promptWindowsToken = async (options: PromptWindowsOptions = {}): Pr
     }
   })
 
-  const nextLine = () => {
+  const nextLine = (timeoutMs?: number) => {
     if (cancelled) return Promise.reject(new CancelledError())
     if (queue.length > 0) return Promise.resolve(queue.shift()!)
     if (closed) return Promise.resolve(null)
     return new Promise<string | null>((resolve, reject) => {
-      waiting = resolve
-      rejectWaiting = reject
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const cleanup = () => {
+        if (timer) clearTimeout(timer)
+      }
+      waiting = (line) => {
+        cleanup()
+        resolve(line)
+      }
+      rejectWaiting = (err) => {
+        cleanup()
+        reject(err)
+      }
+      if (timeoutMs !== undefined) {
+        timer = setTimeout(() => {
+          if (waiting) {
+            waiting = null
+            rejectWaiting = null
+            resolve(null)
+          }
+        }, timeoutMs)
+      }
     })
   }
 
   try {
-    return await readWindowsTokenInput(nextLine, readClipboard)
+    return await readWindowsTokenInput(nextLine, readClipboard, pasteSettleMs)
   } finally {
     rl.close()
   }

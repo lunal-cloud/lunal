@@ -43,26 +43,26 @@ describe('readWindowsTokenInput', () => {
     expect(readClipboard).not.toHaveBeenCalled()
   })
 
-  it('finishes immediately on a single-line token paste without a second Enter', async () => {
-    const readLine = vi.fn(async () => VALID_TOKEN)
+  it('finishes after settle timeout on a single-line token paste without a second Enter', async () => {
+    const readLine = vi.fn().mockResolvedValueOnce(VALID_TOKEN).mockResolvedValueOnce(null)
     const readClipboard = vi.fn(() => 'unused')
 
-    const result = await readWindowsTokenInput(readLine, readClipboard)
-    expect(readLine).toHaveBeenCalledTimes(1)
+    const result = await readWindowsTokenInput(readLine, readClipboard, 10)
+    expect(readLine).toHaveBeenCalledTimes(2)
     expect(readClipboard).not.toHaveBeenCalled()
     expect(result.fromClipboard).toBe(false)
     expect(claudeToken(result.output)).toBe(VALID_TOKEN)
   })
 
-  it('joins multi-line pasted tokens and finishes as soon as the token is complete', async () => {
+  it('joins multi-line pasted tokens and finishes after settle timeout', async () => {
     const part1 = VALID_TOKEN.slice(0, 55)
     const part2 = VALID_TOKEN.slice(55)
     const lines = [part1, part2]
     const readLine = vi.fn(async () => lines.shift() ?? null)
     const readClipboard = vi.fn(() => 'unused')
 
-    const result = await readWindowsTokenInput(readLine, readClipboard)
-    expect(readLine).toHaveBeenCalledTimes(2)
+    const result = await readWindowsTokenInput(readLine, readClipboard, 10)
+    expect(readLine).toHaveBeenCalledTimes(3)
     expect(readClipboard).not.toHaveBeenCalled()
     expect(result.fromClipboard).toBe(false)
     expect(claudeToken(result.output)).toBe(VALID_TOKEN)
@@ -88,8 +88,24 @@ describe('promptWindowsToken (live stream)', () => {
     const output = new PassThrough()
     const readClipboard = vi.fn(() => 'unused')
 
-    const promise = promptWindowsToken({ input, output, readClipboard })
+    const promise = promptWindowsToken({ input, output, readClipboard, pasteSettleMs: 10 })
     input.write(`${VALID_TOKEN}\n`)
+
+    const result = await promise
+    expect(result.fromClipboard).toBe(false)
+    expect(claudeToken(result.output)).toBe(VALID_TOKEN)
+    expect(readClipboard).not.toHaveBeenCalled()
+  })
+
+  it('captures a 108-char token wrapped at 100 columns (100/8 split)', async () => {
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const readClipboard = vi.fn(() => 'unused')
+    const line1 = VALID_TOKEN.slice(0, 100)
+    const line2 = VALID_TOKEN.slice(100)
+
+    const promise = promptWindowsToken({ input, output, readClipboard, pasteSettleMs: 20 })
+    input.write(`${line1}\n${line2}\n`)
 
     const result = await promise
     expect(result.fromClipboard).toBe(false)
