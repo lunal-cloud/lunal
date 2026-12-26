@@ -46,8 +46,8 @@ const reason = (error: unknown) => (error instanceof HttpError ? error.message :
 
 /**
  * Saves the task's work (where R2 is set up) and deletes the sandbox. Throws
- * when the save fails, keeping the sandbox. Not deleted when a run started
- * meanwhile.
+ * when the save fails, keeping the sandbox. Not deleted when a run started or
+ * the sandbox was used while it was being saved.
  */
 const saveAndDelete = async (sandbox: Sandbox, task: Task | null) => {
   // What its terminals were doing, to open them again with the work.
@@ -56,10 +56,18 @@ const saveAndDelete = async (sandbox: Sandbox, task: Task | null) => {
   // Used while it saved (a file saved in the editor, a terminal): that would be lost, so it stays.
   if (isSandboxBusy(sandbox.id)) return { deleted: false, saved: false }
 
-  // Claim it only if no run started meanwhile; record the save in the same step.
+  // Claim it only if no run started and nothing used it (lastActiveAt is bumped by
+  // real file saves, terminal input and runs) while the snapshot was being taken.
   const claimed = await prisma.$transaction(async (tx) => {
+    // A call that started after the check above may not have bumped lastActiveAt yet.
+    if (isSandboxBusy(sandbox.id)) return false
     const { count } = await tx.sandbox.updateMany({
-      where: { id: sandbox.id, status: { in: [...ACTIVE_STATUSES] }, tasks: { none: { status: 'RUNNING' } } },
+      where: {
+        id: sandbox.id,
+        lastActiveAt: sandbox.lastActiveAt,
+        status: { in: [...ACTIVE_STATUSES] },
+        tasks: { none: { status: 'RUNNING' } },
+      },
       data: { status: 'TERMINATED', terminatedAt: new Date() },
     })
     if (count && task && snapshotId) {
@@ -97,9 +105,16 @@ export const retireIdleSandboxes = async () => {
   })
   for (const { user, ...sandbox } of candidates) {
     if (sandbox.lastActiveAt.getTime() > Date.now() - user.sandboxIdleMinutes * MINUTE_MS) continue
-    if (isSandboxBusy(sandbox.id)) continue
-    const provider = requireProvider(sandbox.provider)
     try {
+      // Re-check right before pausing: the list was read at the start of the sweep.
+      const fresh = await prisma.sandbox.findUnique({
+        where: { id: sandbox.id },
+        select: { lastActiveAt: true, status: true },
+      })
+      if (!fresh || fresh.status !== 'RUNNING' || fresh.lastActiveAt.getTime() !== sandbox.lastActiveAt.getTime()) continue
+      if (isSandboxBusy(sandbox.id)) continue
+      if (await prisma.task.count({ where: { sandboxId: sandbox.id, status: 'RUNNING' } })) continue
+      const provider = requireProvider(sandbox.provider)
       if (provider.pause) {
         await pauseOnProvider(sandbox.userId, sandbox)
         continue
@@ -109,8 +124,6 @@ export const retireIdleSandboxes = async () => {
       await saveAndDelete(sandbox, task)
     } catch (error) {
       console.warn('[sandbox] idle pause failed, keeping', sandbox.id, reason(error))
-      // Trying woke it; that isn't use, so the next pass tries again.
-      await prisma.sandbox.update({ where: { id: sandbox.id }, data: { lastActiveAt: sandbox.lastActiveAt } }).catch(() => {})
     }
   }
 }
@@ -192,8 +205,6 @@ export const deleteStaleSandboxes = async () => {
       if ((await saveAndDelete(sandbox, task)).deleted) deleted++
     } catch (error) {
       console.warn('[sandbox] save failed, keeping', sandbox.id, reason(error))
-      // Saving woke it; that isn't use, so the next sweep tries again.
-      await prisma.sandbox.update({ where: { id: sandbox.id }, data: { lastActiveAt: sandbox.lastActiveAt } })
     }
   }
   if (deleted) console.log(`[sandbox] deleted ${deleted} unused sandbox(es)`)
