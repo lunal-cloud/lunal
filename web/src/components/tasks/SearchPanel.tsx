@@ -72,13 +72,16 @@ export default function SearchPanel({
 
   const scope = locked || replaceAll.isPending ? null : replaceScope(params, settled, search, files)
   const canReplace = scope !== null
-  const confirming = useRef<typeof scope>(null)
-  // Ignore the answer if the search or its results changed while the dialog was open.
+  const confirming = useRef<{ stale: boolean } | null>(null)
+  // A refresh can invalidate a confirmation even if the search text stays the same.
+  useLayoutEffect(() => {
+    if (confirming.current) confirming.current.stale = true
+  }, [params, replace, dismissed, search.data, canReplace])
   useLayoutEffect(() => {
     return () => {
       confirming.current = null
     }
-  }, [task.id, params, replace, dismissed, search.data, canReplace])
+  }, [task.id])
 
   const doReplace = async (path?: string) => {
     if (!canReplace) return
@@ -88,16 +91,24 @@ export default function SearchPanel({
       return
     }
     const input = { ...scope, replace, paths }
-    confirming.current = input
+    const pending = { stale: false }
+    confirming.current = pending
+    const warning = search.data?.truncated
+      ? ' Only some results are shown. This replaces every match in the selected files and leaves other files alone.'
+      : ''
     const ok = await confirm({
       title: `Replace all matches in ${plural(paths.length, 'file')}?`,
-      description: `Replace "${input.query}" with "${replace}".`,
+      description: `Replace "${input.query}" with "${replace}".${warning}`,
       confirmLabel: 'Replace',
       danger: false,
     })
-    if (confirming.current !== input) return
+    if (confirming.current !== pending) return
     confirming.current = null
     if (!ok) return
+    if (pending.stale) {
+      toast.info('The search changed. Review the results and try again.')
+      return
+    }
     replaceAll.mutate(input, {
       onSuccess: (done) => {
         if (!done.failed?.length) toast.success(replacementCount(done))

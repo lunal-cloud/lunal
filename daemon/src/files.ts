@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
 import { access, lstat, mkdir, open, opendir, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
@@ -101,19 +101,33 @@ export const registerFiles = (rpc: Rpc) => {
       throw new MethodError('invalid_path', 'Expected a file under the repo root.')
     }
     const info = await lstat(path)
-    if (!info.isFile() || (await realpath(path)) !== join(await realpath(root), name)) {
+    if (!info.isFile() || info.nlink > 1 || (await realpath(path)) !== join(await realpath(root), name)) {
       throw new MethodError('invalid_path', 'Cannot replace through a link.')
     }
     await access(path, constants.W_OK)
+    // The file may have been edited while waiting for an earlier regex to finish.
+    const originalHash = p.string(params, 'originalHash', 64)
+    const hash = createHash('sha256')
+    for await (const chunk of createReadStream(path, { end: MAX_DAEMON_FILE_BYTES })) hash.update(chunk)
+    if (hash.digest('hex') !== originalHash) throw new MethodError('file_changed', 'The file changed since it was read.')
     const bytes = Buffer.from(p.string(params, 'base64', Math.ceil(MAX_DAEMON_FILE_BYTES / 3) * 4), 'base64')
     const temp = join(dirname(path), `.lunal-${randomUUID()}.tmp`)
     const file = await open(temp, 'wx', 0o600)
     try {
       try {
         await file.writeFile(bytes)
+        if (process.platform !== 'win32') {
+          const { uid, gid } = await file.stat()
+          if (uid !== info.uid || gid !== info.gid) await file.chown(info.uid, info.gid)
+        }
         await file.chmod(info.mode & 0o777)
+        await file.sync()
       } finally {
         await file.close()
+      }
+      const current = await lstat(path)
+      if (current.ino !== info.ino || current.ctimeMs !== info.ctimeMs || current.nlink > 1 || current.size !== info.size) {
+        throw new MethodError('file_changed', 'The file changed while saving.')
       }
       await rename(temp, path)
     } catch (error) {
