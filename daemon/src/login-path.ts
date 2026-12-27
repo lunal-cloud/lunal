@@ -1,7 +1,8 @@
 import { readdirSync } from 'node:fs'
 import { delimiter, isAbsolute, join } from 'node:path'
-import { configuredNpmPrefix, fileStamp, npmConfigKey } from './npm-config.ts'
-import { npmBinOf, WINDOWS } from './windows.ts'
+import { forgetGlobalRoot } from './agents/sdk.ts'
+import { configuredNpmPrefix, fileStamp, npmConfigKey, npmHome, npmPath } from './npm-config.ts'
+import { nativePath, npmBinOf, WINDOWS } from './windows.ts'
 
 /*
  * Agents start outside a login shell. They need its PATH plus the folders
@@ -11,19 +12,20 @@ import { npmBinOf, WINDOWS } from './windows.ts'
 
 const READ_TIMEOUT_MS = 10_000
 const RETRY_MS = 30_000
-type NpmLookup = { inputs: string; prefix: string }
+type NpmLookup = { inputs: string; prefix?: string; config: NodeJS.ProcessEnv; key: string }
 
 let stale = true
 let cached: { key: string; base: string; path: string; npm?: NpmLookup; retryAt?: number } | undefined
-let reading: { key: string; promise: Promise<void> } | undefined
+let reading: { key: string; promise: Promise<void>; controller: AbortController } | undefined
 
 /** A command may install a tool or edit a file sourced by a login profile. */
 export const markPathStale = () => {
   stale = true
+  forgetGlobalRoot()
 }
 
 const profileKey = (env: NodeJS.ProcessEnv) => {
-  const home = env.HOME
+  const home = npmHome(env)
   const files = ['/etc/profile', '/etc/profile.d']
   try {
     for (const file of readdirSync('/etc/profile.d').sort()) {
@@ -43,26 +45,28 @@ const profileKey = (env: NodeJS.ProcessEnv) => {
 const merge = (...paths: (string | undefined)[]) =>
   [...new Set(paths.flatMap((path) => path?.split(delimiter) ?? []).filter(Boolean))].join(delimiter)
 
-const readPath = async (env: NodeJS.ProcessEnv, previous?: NpmLookup) => {
+const readPath = async (env: NodeJS.ProcessEnv, controller: AbortController, previous?: NpmLookup) => {
   // Login profiles can print banners. Separate them from the values we need.
   const print = WINDOWS ? 'cygpath -wp "$PATH"' : 'printf "%s" "$PATH"'
   // A command invalidates PATH, but spawning npm again is expensive. Only reuse its
   // prefix when the login shell still sees the same tools and npm settings.
   const script = `
     printf '\\0'; ${print}; printf '\\0'
+    # Some profiles set nounset. The npm overrides below are optional.
+    set +u
+    inputs=''
     if command -v npm >/dev/null 2>&1; then
-      # Some profiles set nounset. The npm overrides below are optional.
-      set +u
       printf -v inputs '%q ' "$PATH" "$HOME" "$(command -v npm)" "$PREFIX" \\
         "$npm_config_prefix" "$NPM_CONFIG_PREFIX" "$npm_config_userconfig" "$NPM_CONFIG_USERCONFIG" \\
         "$npm_config_globalconfig" "$NPM_CONFIG_GLOBALCONFIG"
       if [ "$inputs" = "$LUNAL_NPM_INPUTS" ] && [ -n "$LUNAL_NPM_PREFIX" ]; then
         printf '%s' "$LUNAL_NPM_PREFIX"
-      else
-        npm prefix -g 2>/dev/null || exit 1
+      elif prefix=$(npm prefix -g 2>/dev/null); then
+        printf '%s' "$prefix"
       fi
-      printf '\\0%s' "$inputs"
-    fi`
+    fi
+    printf '\\0%s' "$inputs" "$HOME" "\${npm_config_userconfig:-$NPM_CONFIG_USERCONFIG}" \\
+      "\${npm_config_globalconfig:-$NPM_CONFIG_GLOBALCONFIG}" "\${npm_config_prefix:-$NPM_CONFIG_PREFIX}" ''`
   const proc = Bun.spawn(['bash', '-lc', script], {
     env: { ...env, LUNAL_NPM_INPUTS: previous?.inputs ?? '', LUNAL_NPM_PREFIX: previous?.prefix ?? '' },
     stdin: 'ignore',
@@ -70,24 +74,44 @@ const readPath = async (env: NodeJS.ProcessEnv, previous?: NpmLookup) => {
     stderr: 'ignore',
   })
   // A profile can start a background process that keeps stdout open after bash exits.
-  const abort = new AbortController()
-  const timer = setTimeout(() => {
-    abort.abort()
-    proc.kill('SIGKILL')
-  }, READ_TIMEOUT_MS)
+  const { signal } = controller
+  const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS)
+  const cancelled = new Promise<never>((_, reject) => {
+    signal.addEventListener(
+      'abort',
+      () => {
+        reject(signal.reason)
+        proc.kill('SIGKILL')
+      },
+      { once: true },
+    )
+  })
   try {
-    const output = proc.stdout.pipeThrough(new TransformStream(), { signal: abort.signal })
-    const [, path, prefix, inputs] = (await new Response(output).text()).split('\0')
-    if ((await proc.exited) !== 0 || !path) return
-    const configured = await configuredNpmPrefix(env)
-    const npm = prefix?.trim() || configured.prefix
+    const output = proc.stdout.pipeThrough(new TransformStream(), { signal })
+    const [text, code] = await Promise.race([Promise.all([new Response(output).text(), proc.exited]), cancelled])
+    const [, path, prefix, inputs, home, user, global, override] = text.split('\0')
+    if (code !== 0 || !path) return
+    // A profile may point npm at files the daemon's own environment doesn't mention.
+    const config = {
+      HOME: home ?? env.HOME,
+      USERPROFILE: env.USERPROFILE,
+      npm_config_userconfig: user,
+      npm_config_globalconfig: global,
+      npm_config_prefix: override,
+    }
+    const configured = await configuredNpmPrefix(config)
+    const npm = prefix?.trim() ? npmPath(prefix.trim(), config) : configured.prefix
+    const local = npmHome(config)
     return {
-      npm: inputs && npm && !configured.dynamic ? { inputs, prefix: npm } : undefined,
+      npm:
+        inputs === undefined
+          ? undefined
+          : { inputs, prefix: configured.dynamic ? undefined : prefix?.trim(), config, key: npmConfigKey(config) },
       path: merge(
         path.trimEnd(),
         npm && isAbsolute(npm) ? npmBinOf(npm) : undefined,
-        env.PNPM_HOME,
-        env.HOME && join(env.HOME, '.local/bin'),
+        env.PNPM_HOME && nativePath(env.PNPM_HOME),
+        local && join(local, '.local/bin'),
         env.PATH,
       ),
     }
@@ -105,22 +129,28 @@ export const withLoginPath = async () => {
   // Bash can expand variables and commands in BASH_ENV before it reads the file.
   const dynamic = env.BASH_ENV && (!isAbsolute(env.BASH_ENV) || /[$`]/.test(env.BASH_ENV))
   if (!stale && reading?.key === key) return reading.promise
-  if (!reading && cached?.key === key && current === cached.path) {
-    // Even a busy sandbox should only pay for a slow or broken profile once per retry window.
-    if (cached.retryAt ? Date.now() < cached.retryAt : !dynamic && !stale) return
+  const npm = cached?.npm
+  const changed = npm && npm.key !== npmConfigKey(npm.config)
+  if (!reading && !stale && !changed && cached?.key === key && current === cached.path) {
+    if (cached.retryAt ? Date.now() < cached.retryAt : !dynamic) return
   }
   stale = false
-  const promise: Promise<void> = readPath(env, !dynamic && cached?.key === key ? cached.npm : undefined)
+  const previous = reading
+  const controller = new AbortController()
+  const promise: Promise<void> = readPath(env, controller, !dynamic && !changed && cached?.key === key ? npm : undefined)
     .catch(() => undefined)
     .then((result) => {
       // A second start may have seen newer settings. Its PATH is the one both callers need.
       if (reading?.promise !== promise) return reading?.promise
-      process.env.PATH = result?.path ?? base
-      cached = result ? { key, base, ...result } : { key, base, path: base, retryAt: Date.now() + RETRY_MS }
+      // Leave a working PATH in place if the refresh failed. A command can fix
+      // the profile, in which case markPathStale bypasses the retry window.
+      if (result) process.env.PATH = result.path
+      cached = result ? { key, base, ...result } : { key, base, path: current, retryAt: Date.now() + RETRY_MS }
     })
     .finally(() => {
       if (reading?.promise === promise) reading = undefined
     })
-  reading = { key, promise }
+  reading = { key, promise, controller }
+  previous?.controller.abort()
   return promise
 }

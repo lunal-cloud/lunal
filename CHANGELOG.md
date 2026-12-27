@@ -8,6 +8,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## Unreleased
 
+- Agents pick up tools after an install and keep their working PATH if the next login shell fails.
 - A Self-host license granted by hand in admin stays when an old order is refunded.
 - Saved work comes back even if the base branch moved while the task slept, and a failed snapshot leaves no temporary commits behind.
 - Large environment and sandbox setups save instead of failing, and oversized request bodies say what's too large.
@@ -24,7 +25,6 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - The Desktop view is smoother and uses less data: up to 60 frames a second, sent as video where the sandbox and your browser can.
 - The Desktop view and terminals connect straight to the sandbox on more providers, instead of going through Lunal's server.
 - Windows desktops open in the provider's viewer and move to Lunal's own once it's ready. The page says how it's connected and how the setup is going.
-- Agents pick up newly installed tools after a command runs and reuse the npm package location when the settings stay the same.
 - Using the Desktop view keeps its sandbox awake, and a big paste no longer disconnects it.
 - Filter the sidebar's threads by environment, with a clearer By environment view.
 - Pick the region your Vercel and Modal sandboxes start in.

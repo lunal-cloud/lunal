@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
+import { nativePath } from './windows.ts'
 
 type Env = Record<string, string | undefined>
 
@@ -14,15 +15,34 @@ export const fileStamp = (path: string) => {
   }
 }
 
-const userConfig = (env: Env) => env.npm_config_userconfig || env.NPM_CONFIG_USERCONFIG || (env.HOME && join(env.HOME, '.npmrc'))
-const globalConfig = (env: Env) => env.npm_config_globalconfig || env.NPM_CONFIG_GLOBALCONFIG
+export const npmHome = (env: Env) => {
+  const home = env.HOME || env.USERPROFILE
+  return home && nativePath(home)
+}
+
+/** npm accepts ~/ paths, and Git Bash can report a drive as /c/... on Windows. */
+export const npmPath = (path: string, env: Env) => {
+  const home = npmHome(env)
+  if (home && /^~[\\/]/.test(path)) return join(home, path.slice(2))
+  return nativePath(path)
+}
+
+const userConfig = (env: Env) => {
+  const file = env.npm_config_userconfig || env.NPM_CONFIG_USERCONFIG
+  const home = npmHome(env)
+  return file ? npmPath(file, env) : home && join(home, '.npmrc')
+}
+const globalConfig = (env: Env) => {
+  const file = env.npm_config_globalconfig || env.NPM_CONFIG_GLOBALCONFIG
+  return file && npmPath(file, env)
+}
 
 /** Only inputs that affect npm's global install location belong in the cache key. */
 export const npmConfigKey = (env: Env) => {
   const user = userConfig(env)
   const global = globalConfig(env)
   return JSON.stringify([
-    env.HOME,
+    npmHome(env),
     env.PATH,
     env.PREFIX,
     env.npm_config_prefix,
@@ -48,6 +68,6 @@ export const configuredNpmPrefix = async (env: Env) => {
     }
   }
   if (!prefix || /[$#;]/.test(prefix)) return { prefix: null, dynamic: !!prefix?.includes('$') }
-  if (prefix.startsWith('~/') && env.HOME) prefix = join(env.HOME, prefix.slice(2))
+  prefix = npmPath(prefix, env)
   return { prefix: isAbsolute(prefix) ? prefix : null, dynamic: false }
 }

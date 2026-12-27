@@ -3,8 +3,8 @@ import { existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import { configuredNpmPrefix, npmConfigKey } from '../npm-config.ts'
-import { commandLine, npmRoot } from '../windows.ts'
+import { configuredNpmPrefix, npmConfigKey, npmPath } from '../npm-config.ts'
+import { commandLine, nativePath, npmRoot } from '../windows.ts'
 
 /*
  * Agents that run from an SDK installed in the sandbox with npm (Cursor, Pi).
@@ -17,20 +17,31 @@ const execFileAsync = promisify(execFile)
 const loaded = new Map<string, Promise<unknown>>()
 let globalRoot: { key: string; promise: Promise<string> } | undefined
 
+/** A command can replace npm or move globally installed packages without changing the daemon's environment. */
+export const forgetGlobalRoot = () => {
+  globalRoot = undefined
+}
+
 const readGlobalRoot = async (env: Record<string, string | undefined>) => {
   const [file, ...args] = commandLine(['npm', 'root', '-g'], env.PATH)
   const { stdout } = await execFileAsync(file!, args, { env, encoding: 'utf8', timeout: 10_000 })
-  const root = stdout.trim()
+  const root = npmPath(stdout.trim(), env)
   return isAbsolute(root) ? root : ''
 }
 
-const resolveGlobalRoot = async (env: Record<string, string | undefined>) => {
+const resolveGlobalRoot = async (env: Record<string, string | undefined>, path: string) => {
   const { prefix, dynamic } = await configuredNpmPrefix(env)
   if (prefix) return npmRoot(join(prefix, 'lib', 'node_modules'))
   // Two agents can expand the same npmrc to different directories.
   if (dynamic) return readGlobalRoot(env).catch(() => '')
   const key = npmConfigKey(env)
-  if (globalRoot?.key === key) return globalRoot.promise
+  const cached = globalRoot
+  if (cached?.key === key) {
+    const root = await cached.promise
+    if (!root || existsSync(join(root, path))) return root
+    // A missing package can mean npm moved. Share a single retry between waiters.
+    if (globalRoot !== cached && globalRoot?.key === key) return globalRoot.promise
+  }
   const promise = readGlobalRoot(env)
     .catch(() => '')
     .then((root) => {
@@ -42,10 +53,10 @@ const resolveGlobalRoot = async (env: Record<string, string | undefined>) => {
 }
 
 export const loadSdk = async <Sdk>(env: Record<string, string | undefined>, path: string, missing: string): Promise<Sdk> => {
-  const updated = env.LUNAL_SDK_ROOT && join(npmRoot(env.LUNAL_SDK_ROOT), path)
+  const updated = env.LUNAL_SDK_ROOT && join(npmRoot(nativePath(env.LUNAL_SDK_ROOT)), path)
   let entry = updated && existsSync(updated) ? updated : ''
   if (!entry) {
-    const root = await resolveGlobalRoot(env)
+    const root = await resolveGlobalRoot(env, path)
     entry = root && join(root, path)
     if (!entry || !existsSync(entry)) throw new Error(missing)
   }

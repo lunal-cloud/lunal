@@ -3,10 +3,40 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { loadSdk } from '../src/agents/sdk.ts'
+import { markPathStale } from '../src/login-path.ts'
 
 let dir: string
 beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), 'lunal-sdk-'))))
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+test.each(['.npmrc', 'custom.ini'])('uses USERPROFILE and expands home paths in %s', async (file) => {
+  const root = join(dir, 'install/lib/node_modules/thing')
+  mkdirSync(root, { recursive: true })
+  writeFileSync(join(dir, file), 'prefix=~/install\n')
+  writeFileSync(join(root, 'index.mjs'), 'export const version = 42')
+  const env = { USERPROFILE: dir, PATH: '', npm_config_userconfig: file === '.npmrc' ? undefined : '~/custom.ini' }
+  expect((await loadSdk<{ version: number }>(env, 'thing/index.mjs', 'Missing.')).version).toBe(42)
+})
+
+test('rechecks the global SDK root after a command or a missing cached entry', async () => {
+  const env = { HOME: dir, PATH: dir }
+  writeFileSync(join(dir, 'npm'), '#!/bin/sh\necho root >> "$HOME/calls"\nread -r root < "$HOME/current"\necho "$root"\n', { mode: 0o755 })
+  const put = (name: string, pkg: string) => {
+    const root = join(dir, name)
+    mkdirSync(join(root, pkg), { recursive: true })
+    writeFileSync(join(root, pkg, 'index.mjs'), 'export const version = ' + JSON.stringify(name))
+    writeFileSync(join(dir, 'current'), root + '\n')
+  }
+  const version = async (pkg: string) => (await loadSdk<{ version: string }>(env, pkg + '/index.mjs', 'Missing.')).version
+  put('one', 'first')
+  expect(await version('first')).toBe('one')
+  put('two', 'first')
+  markPathStale()
+  expect(await version('first')).toBe('two')
+  put('three', 'other')
+  expect(await Promise.all([version('other'), version('other')])).toEqual(['three', 'three'])
+  expect(readFileSync(join(dir, 'calls'), 'utf8')).toBe('root\nroot\nroot\n')
+})
 
 test('an updated SDK is loaded beside the one in use, and a missing update falls back to it', async () => {
   const put = (prefix: string, version: string) => {
