@@ -1,5 +1,5 @@
 ---
-// One platform's mark from data/platforms, sized by the caller's class.
+// One platform's mark from data/platforms, cropped to its drawing and sized by its own height.
 import { platforms } from '../data/platforms'
 
 interface Props {
@@ -8,10 +8,14 @@ interface Props {
 }
 
 const { platform, class: className } = Astro.props
+const [, , boxWidth, boxHeight] = platform.box
 ---
 
 <svg
-  viewBox="0 0 24 24"
+  viewBox={platform.box.join(' ')}
+  width={(platform.height * boxWidth) / boxHeight}
+  height={platform.height}
+  style={platform.lift ? `transform: translateY(-${platform.lift}px)` : undefined}
   aria-hidden="true"
   class={className}
   fill={platform.stroke ? 'none' : 'currentColor'}

@@ -29,8 +29,11 @@ for (const el of document.querySelectorAll<HTMLElement>('[data-conveyor]')) {
 
   const measure = () => {
     for (const b of belts) {
-      b.pitch = b.tiles[1]!.offsetLeft - b.tiles[0]!.offsetLeft
-      b.origin = (b.belt.clientWidth - b.tiles[0]!.offsetWidth) / 2
+      // Computed sizes keep fractions; offsetLeft rounds, and the error would add
+      // up over every tile before the lens (e.g. with a 14px browser font size).
+      const tile = parseFloat(getComputedStyle(b.tiles[0]!).width)
+      b.pitch = tile + parseFloat(getComputedStyle(b.track).columnGap)
+      b.origin = (parseFloat(getComputedStyle(b.belt).width) - tile) / 2
     }
   }
 

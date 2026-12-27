@@ -1,6 +1,7 @@
-import { Router } from 'express'
+import { json, Router } from 'express'
 import { z } from 'zod'
 import { requireAuth } from '../middleware/auth.js'
+import { SANDBOX_LIMIT } from '../middleware/body-limit.js'
 import { callDaemon, daemonStatus } from '../services/daemon-gateway.js'
 import {
   createSandbox,
@@ -16,6 +17,8 @@ import {
 
 export const sandboxesRouter = Router()
 sandboxesRouter.use(requireAuth)
+// Large env bodies are parsed after auth, without gzip inflation.
+const sandboxJson = json({ limit: SANDBOX_LIMIT, inflate: false })
 
 const idParam = z.object({ id: z.string().min(1).max(64) })
 const envVars = z
@@ -42,7 +45,7 @@ sandboxesRouter.post('/sync', async (req, res) => {
   res.json({ data: sandboxes.map(toListedSandboxDto) })
 })
 
-sandboxesRouter.post('/', async (req, res) => {
+sandboxesRouter.post('/', sandboxJson, async (req, res) => {
   const body = z
     .object({
       credentialId: z.string().min(1).max(64),

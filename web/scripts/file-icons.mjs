@@ -11,7 +11,7 @@ const { generateManifest } = require('material-icon-theme')
 const icons = join(dirname(require.resolve('material-icon-theme/package.json')), 'icons')
 const publicDir = new URL('../public/file-icons', import.meta.url)
 mkdirSync(publicDir, { recursive: true })
-cpSync(icons, publicDir.pathname, { recursive: true })
+cpSync(icons, publicDir, { recursive: true })
 const manifest = generateManifest()
 
 // Icon ids are file paths in the package; keep just the file's name.

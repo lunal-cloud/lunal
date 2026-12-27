@@ -82,6 +82,8 @@ const vmCopies = 3
     justify-content: center;
     gap: 0.625rem;
     scale: calc(0.92 + var(--p) * 0.22);
+    /* The glyph grows upward from its bottom edge; this recentres glyph and name in the corners. */
+    translate: 0 calc(var(--p) * var(--tile) * 0.042);
     opacity: calc(0.54 + var(--p) * 0.46);
   }
   .conveyor-tile :global(.conveyor-glyph) {

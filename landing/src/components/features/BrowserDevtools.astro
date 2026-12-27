@@ -31,8 +31,8 @@ const forward = jigg('arrowRight')
     </div>
 
     <div class="tool">
-      <span class="tb dim" aria-hidden="true"><svg class="back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" set:html={forward} /></span>
-      <span class="tb" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" set:html={forward} /></span>
+      <span class="tb nav dim" aria-hidden="true"><svg class="back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" set:html={forward} /></span>
+      <span class="tb nav" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" set:html={forward} /></span>
       <span class="tb" aria-hidden="true"><Glyph name="reload" size={16} /></span>
       <span class="omni">
         <span class="info" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.2M12 7.9v.1" /></svg></span>
@@ -82,66 +82,80 @@ const forward = jigg('arrowRight')
 </div>
 
 <style>
-  .bd { width: min(100%, 30rem); }
+  .bd { --pad: 10px; width: min(100%, 30rem); }
+  .bd .fx-bar { min-height: 0; padding: var(--pad); }
+  .bd .fx-tab { height: 28px; }
 
   /* The toolbar: h-11, the tray color, round 32px buttons and the pill. */
-  .tool { display: flex; align-items: center; gap: 1px; height: 42px; padding: 0 6px; background: var(--tray); box-shadow: inset 0 -0.5px 0 var(--border); }
+  .tool { display: flex; align-items: center; gap: 1px; padding: var(--pad); background: var(--tray); box-shadow: inset 0 -0.5px 0 var(--border); }
   .tb { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 50%; color: var(--muted); }
+  .tool > .tb:first-child { margin-left: -5px; }
+  .tool > .tb:last-child { margin-right: -5px; }
   .tb svg { width: 18px; height: 18px; }
   .tb.dim { color: var(--faint); }
   .tb.on { background: var(--fx-wash-strong); color: var(--ink); }
   .back { transform: rotate(180deg); }
-  .omni { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 28px; margin: 0 5px; padding: 0 12px 0 3px; border-radius: 999px; background: var(--fx-wash); font-size: 1.04em; }
+  .omni { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 28px; margin: 0 6px; padding: 0 12px 0 4px; border-radius: 999px; background: var(--fx-wash); font-size: 1.04em; }
   .omni .ink { color: var(--ink); }
   .info { display: grid; place-items: center; width: 22px; height: 22px; flex: none; color: var(--muted); }
   .info svg { width: 16px; height: 16px; }
 
-  .split { display: flex; height: 15rem; }
+  .split { display: flex; }
   .divider { width: 4px; flex: none; background: var(--border); }
 
   /* The page: a site of its own, so it keeps its own colors. */
-  .page { flex: 1; min-width: 0; padding: 12px 14px; overflow: hidden; background: light-dark(#fbfaf7, #16161a); }
-  .shop { font-weight: 700; color: var(--ink); letter-spacing: -0.01em; }
+  .page { flex: 1; min-width: 0; padding: var(--pad); overflow: hidden; background: light-dark(#fbfaf7, #16161a); }
+  .shop { line-height: 1.2; font-weight: 700; color: var(--ink); letter-spacing: -0.01em; }
   .shop span { font-weight: 400; color: var(--muted); }
-  .order { margin-top: 8px; padding: 3px 10px; border-radius: 10px; background: var(--surface); box-shadow: 0 0 0 0.5px var(--border); }
-  .line { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-variant-numeric: tabular-nums; }
+  .order { margin-top: var(--pad); padding: var(--pad); border-radius: 10px; background: var(--surface); box-shadow: 0 0 0 0.5px var(--border); }
+  .line { display: flex; align-items: center; gap: 8px; min-height: 20px; box-sizing: content-box; padding: var(--pad) 0; font-variant-numeric: tabular-nums; }
+  .line:first-child { padding-top: 0; }
+  .line:last-child { padding-bottom: 0; }
   .line + .line { box-shadow: inset 0 0.5px 0 var(--border); }
   .thumb { width: 20px; height: 20px; flex: none; border-radius: 6px; background: linear-gradient(135deg, #e9d8b8, #c9a978); }
   .thumb.two { background: linear-gradient(135deg, #b9cfd9, #6e92a6); }
   .err { color: var(--fx-del); font-weight: 500; white-space: nowrap; }
-  .pay { display: block; margin-top: 10px; padding: 6px; border-radius: 8px; background: #1f1f24; color: #fff; text-align: center; font-weight: 550; }
+  .pay { display: block; margin-top: var(--pad); padding: 7px var(--pad); border-radius: 8px; background: #1f1f24; color: #fff; text-align: center; font-weight: 550; }
 
   /* DevTools (Chii, Chrome's): small type, a tab strip, the network log. */
-  .devtools { width: 44%; flex: none; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--surface); font-size: 11px; }
-  .dt-bar { display: flex; align-items: stretch; height: 28px; flex: none; overflow: hidden; box-shadow: inset 0 -0.5px 0 var(--border); color: var(--muted); }
-  .dt-ico { display: grid; place-items: center; width: 24px; flex: none; }
+  .devtools { width: 46%; flex: none; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--surface); font-size: 11px; }
+  .dt-bar { display: flex; align-items: stretch; height: 30px; padding: 0 3px; flex: none; overflow: hidden; box-shadow: inset 0 -0.5px 0 var(--border); color: var(--muted); }
+  .dt-ico, .dt-sep { display: none; }
+  .dt-ico { place-items: center; width: 24px; flex: none; }
   .dt-ico svg { width: 14px; height: 14px; }
   .dt-sep { width: 1px; margin: 7px 3px; flex: none; background: var(--border-strong); }
   .dt-tab { display: flex; align-items: center; padding: 0 7px; white-space: nowrap; }
   .dt-tab.on { color: var(--ink); box-shadow: inset 0 -2px 0 var(--fx-info); }
   .dt-tab.more { padding: 0 6px; color: var(--faint); }
 
-  .dt-head, .dt-row { display: flex; align-items: center; gap: 4px; padding: 0 8px; height: 22px; }
+  .dt-head, .dt-row { display: flex; align-items: center; gap: 8px; padding: 0 var(--pad); height: 24px; }
   .dt-head { flex: none; color: var(--muted); box-shadow: inset 0 -0.5px 0 var(--border); background: var(--fx-wash); }
   .dt-row { font-variant-numeric: tabular-nums; color: var(--ink); }
   .dt-row:nth-child(even) { background: var(--fx-wash); }
   .dt-row.bad { background: color-mix(in srgb, var(--fx-del) 11%, transparent); color: var(--fx-del); }
   .c-name { flex: 1; min-width: 0; }
   .c-status { width: 3.2em; flex: none; }
-  .c-time { width: 3.6em; flex: none; text-align: right; }
-  .dt-head .c-time { text-align: right; }
+  .c-time { width: 4em; flex: none; text-align: right; white-space: nowrap; }
   .dt-file { display: inline-block; width: 8px; height: 9px; margin-right: 6px; border-radius: 1.5px; background: var(--fx-info); opacity: 0.8; vertical-align: -1px; }
   .dt-file.bad { background: var(--fx-del); opacity: 1; }
-  .dt-foot { margin-top: auto; padding: 4px 8px; flex: none; color: var(--muted); box-shadow: inset 0 0.5px 0 var(--border); }
+  .dt-foot { margin-top: auto; padding: 6px var(--pad); flex: none; color: var(--muted); box-shadow: inset 0 0.5px 0 var(--border); }
 
   /* Narrow: DevTools docks at the bottom (its ⋮ › Dock side menu offers it). */
   @container stage (max-width: 30rem) {
-    .split { flex-direction: column; height: 21rem; }
-    .page { flex: none; height: 9.5rem; padding: 10px 12px; }
+    .split { flex-direction: column; }
+    .page { flex: none; }
     .divider { width: auto; height: 4px; }
-    .devtools { width: auto; flex: 1; min-height: 0; }
+    .devtools { width: auto; }
+    .dt-ico { display: grid; }
+    .dt-sep { display: block; }
     .dt-foot { display: none; }
     .shop { display: none; }
     .order { margin-top: 0; }
+  }
+
+  @container stage (max-width: 24rem) {
+    .tb.nav { display: none; }
+    .tool > .tb.nav + .tb:not(.nav) { margin-left: -5px; }
+    .omni { margin-left: 2px; }
   }
 </style>

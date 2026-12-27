@@ -1,6 +1,7 @@
-import { Router } from 'express'
+import { json, Router } from 'express'
 import { z } from 'zod'
 import { requireAuth } from '../middleware/auth.js'
+import { ENVIRONMENT_LIMIT } from '../middleware/body-limit.js'
 import { BRANCH_PATTERN, REPO_PATTERN } from '../services/github-service.js'
 import {
   createEnvironment,
@@ -19,9 +20,13 @@ import {
 
 export const environmentsRouter = Router()
 environmentsRouter.use(requireAuth)
+// Large config bodies are parsed after auth, without gzip inflation.
+const configJson = json({ limit: ENVIRONMENT_LIMIT, inflate: false })
 
 const idParam = z.object({ id: z.string().min(1).max(64) })
 const script = z.string().max(50_000)
+const envVarName = z.string().regex(ENV_VAR_NAME, 'Invalid variable name.').max(128)
+const repoKey = (valid: (key: string) => boolean, message: string) => z.string().max(512).refine(valid, message)
 const fields = {
   name: z.string().trim().max(80),
   repos: z
@@ -38,20 +43,23 @@ const fields = {
   startScript: script,
   newBranchPerTask: z.boolean(),
   /** Each repo's own scripts: "owner/name" at its root, "owner/name#core" in that folder. */
-  repoScripts: z.record(
-    z.string().refine((key) => splitRepoFolderKey(key) !== null, 'Use owner/name, or owner/name#folder inside it.'),
-    z.object({ setup: script.optional(), update: script.optional(), start: script.optional() }),
-  ),
+  repoScripts: z
+    .record(
+      repoKey((key) => splitRepoFolderKey(key) !== null, 'Use owner/name, or owner/name#folder inside it.'),
+      z.object({ setup: script.optional(), update: script.optional(), start: script.optional() }),
+    )
+    .refine((scripts) => Object.keys(scripts).length <= 100, 'Up to 100 repo script sets.'),
   /** null keeps a variable's saved value. */
   envVars: z
-    .record(z.string().regex(ENV_VAR_NAME, 'Invalid variable name.'), z.string().max(32_000).nullable())
+    .record(envVarName, z.string().max(32_000).nullable())
     .refine((vars) => Object.keys(vars).length <= 100, 'Up to 100 variables.'),
   /** Each repo's own variables, by "owner/name" (its root .env) or "owner/name#path/.env"; null keeps a saved value. */
   repoEnvVars: z
     .record(
-      z.string().refine((key) => splitRepoEnvKey(key) !== null, 'Use owner/name, or owner/name#path/to/.env inside it.'),
-      z.record(z.string().regex(ENV_VAR_NAME, 'Invalid variable name.'), z.string().max(32_000).nullable()),
+      repoKey((key) => splitRepoEnvKey(key) !== null, 'Use owner/name, or owner/name#path/to/.env inside it.'),
+      z.record(envVarName, z.string().max(32_000).nullable()),
     )
+    .refine((byRepo) => Object.keys(byRepo).length <= 100, 'Up to 100 repo variable sets.')
     .refine((byRepo) => Object.values(byRepo).reduce((n, vars) => n + Object.keys(vars).length, 0) <= 200, 'Up to 200 repo variables.'),
 }
 
@@ -59,7 +67,7 @@ environmentsRouter.get('/', async (req, res) => {
   res.json({ data: (await listEnvironments(req.user!.id)).map(toEnvironmentDto) })
 })
 
-environmentsRouter.post('/', async (req, res) => {
+environmentsRouter.post('/', configJson, async (req, res) => {
   const body = z
     .object({
       repos: fields.repos,
@@ -89,7 +97,7 @@ environmentsRouter.get('/:id/env-vars', async (req, res) => {
   res.json({ data: { shared: environmentVars(environment), repos: repoEnvironmentVars(environment) } })
 })
 
-environmentsRouter.patch('/:id', async (req, res) => {
+environmentsRouter.patch('/:id', configJson, async (req, res) => {
   const { id } = idParam.parse(req.params)
   const body = z
     .object({

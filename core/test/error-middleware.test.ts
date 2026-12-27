@@ -29,4 +29,30 @@ describe('errorHandler', () => {
   test.each([400, 404, 409, 422, 503])('a %i keeps its status', (status) => {
     expect(sentFor(new HttpError(status, 'code', 'Message.')).status).toBe(status)
   })
+
+  test('a body over the size limit is 413 payload_too_large', () => {
+    expect(sentFor(Object.assign(new Error('too large'), { type: 'entity.too.large' }))).toEqual({
+      status: 413,
+      body: { error: { code: 'payload_too_large', message: 'Request body is too large.' } },
+    })
+  })
+
+  test.each([
+    ['request.aborted', 400, 'request aborted'],
+    ['encoding.unsupported', 415, 'unsupported encoding'],
+    ['charset.unsupported', 415, 'unsupported charset'],
+    ['request.size.invalid', 400, 'request size did not match content length'],
+  ])('body-parser client error %s keeps its 4xx status', (type, status, message) => {
+    expect(sentFor(Object.assign(new Error(message), { type, status, expose: true }))).toEqual({
+      status,
+      body: { error: { code: 'bad_request', message } },
+    })
+  })
+
+  test('a corrupt gzip body reported by body-parser is a 400, not 500', () => {
+    expect(sentFor(Object.assign(new Error('incorrect header check'), { status: 400, expose: true }))).toEqual({
+      status: 400,
+      body: { error: { code: 'bad_request', message: 'incorrect header check' } },
+    })
+  })
 })

@@ -59,6 +59,10 @@ const patchedLookup = (hostname: string, optionsOrCallback: unknown, maybeCallba
     )
   })
 }
+// Node's promisify metadata keeps lookup's address and family together.
+for (const symbol of Object.getOwnPropertySymbols(originalLookup)) {
+  Object.defineProperty(patchedLookup, symbol, Object.getOwnPropertyDescriptor(originalLookup, symbol)!)
+}
 ;(dns as { lookup: unknown }).lookup = patchedLookup
 
 const originalPromiseLookup = dns.promises.lookup

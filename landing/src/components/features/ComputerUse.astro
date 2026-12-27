@@ -35,14 +35,15 @@ const log = [
           <p class="fx-ink">Coupon code</p>
           <div class="app-row">
             <span class="input fx-mono">SAVE10</span>
-            <span class="apply">Apply coupon</span>
+            <span class="apply">Apply coupon
+              <span class="cursor" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.8L9.8 19z" fill="#D97757" stroke="#fff" stroke-width="1.4" stroke-linejoin="round" /></svg>
+                <span class="tag"><AgentMark mark={claude} size={11} />Claude Code</span>
+              </span>
+            </span>
           </div>
           <p class="fx-muted small">Total $43.20</p>
         </div>
-      </div>
-      <div class="cursor" aria-hidden="true">
-        <svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.8L9.8 19z" fill="#D97757" stroke="#fff" stroke-width="1.4" stroke-linejoin="round" /></svg>
-        <span class="tag"><AgentMark mark={claude} size={11} />Claude Code</span>
       </div>
       <div class="dock" aria-hidden="true"><i /><i class="on" /><i /><i /></div>
     </div>
@@ -63,41 +64,45 @@ const log = [
 </div>
 
 <style>
-  .cu { width: min(100%, 30rem); padding: 0 0 3.5rem; }
+  .cu { --pad: 10px; --inset: 20px; width: min(100%, 30rem); padding: 0 0 3.5rem; }
+  .cu .fx-bar { min-height: 0; gap: var(--pad); padding: var(--pad); }
   .live { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--fx-live) 12%, transparent); color: var(--fx-live); font-weight: 600; font-size: 0.92em; }
-  .viewers { display: inline-flex; align-items: center; gap: 5px; margin-left: 4px; font-size: 0.92em; white-space: nowrap; }
+  .viewers { display: inline-flex; align-items: center; gap: 5px; font-size: 0.92em; white-space: nowrap; }
 
   .screen { position: relative; height: 15.5rem; overflow: hidden; background: linear-gradient(150deg, light-dark(#f7d7e3, #3a1f2c), light-dark(#d8e0f6, #1d2745) 60%, light-dark(#e9d9f2, #2b2140)); }
-  .app { position: absolute; top: 1.75rem; left: 2rem; width: 62%; border-radius: 10px; background: var(--surface); box-shadow: 0 0 0 0.5px var(--border-strong), 0 16px 30px -14px rgb(0 0 0 / 0.35); overflow: hidden; }
-  .app-bar { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; box-shadow: inset 0 -0.5px 0 var(--border); }
+  .app { position: absolute; top: var(--inset); left: var(--inset); width: 62%; border-radius: 10px; background: var(--surface); box-shadow: 0 0 0 0.5px var(--border-strong), 0 16px 30px -14px rgb(0 0 0 / 0.35); }
+  .app-bar { display: flex; align-items: center; gap: 5px; height: 28px; padding: 0 var(--pad); box-shadow: inset 0 -0.5px 0 var(--border); }
   .app-bar i { width: 7px; height: 7px; border-radius: 50%; background: var(--fx-wash-strong); }
-  .app-url { margin-left: 8px; font-size: 0.86em; }
-  .app-body { padding: 12px 14px 14px; }
-  .app-row { display: flex; gap: 8px; margin-top: 7px; }
-  .input { flex: 1; min-width: 0; padding: 6px 9px; border-radius: 8px; box-shadow: 0 0 0 0.5px var(--border-strong); color: var(--ink); }
-  .apply { padding: 6px 11px; border-radius: 8px; background: var(--ink); color: var(--surface); font-weight: 550; white-space: nowrap; }
-  .small { margin-top: 9px; font-size: 0.92em; }
+  .app-url { margin-left: 5px; font-size: 0.86em; }
+  .app-body { display: grid; gap: var(--pad); padding: var(--pad); }
+  .app-row { display: flex; gap: var(--pad); }
+  .input { flex: 1; min-width: 0; padding: 6px var(--pad); border-radius: 8px; box-shadow: 0 0 0 0.5px var(--border-strong); color: var(--ink); }
+  .apply { position: relative; padding: 6px var(--pad); border-radius: 8px; background: var(--ink); color: var(--surface); font-weight: 550; white-space: nowrap; }
+  .small { font-size: 0.92em; }
 
-  .cursor { position: absolute; top: 7rem; left: 19.2rem; animation: cu-move 3.2s ease-in-out infinite; }
+  .cursor { position: absolute; z-index: 1; top: calc(100% - 4px); left: calc(100% - 14px); width: 18px; height: 18px; animation: cu-move 3.2s ease-in-out infinite; }
   .tag { position: absolute; top: 15px; left: 13px; display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px 0 6px; border-radius: 6px; background: #D97757; color: #fff; font-size: 0.88em; font-weight: 600; white-space: nowrap; }
   .tag :global(svg) { color: #fff !important; }
   @keyframes cu-move { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(-7px, 5px); } }
   @media (prefers-reduced-motion: reduce) { .cursor { animation: none; } }
 
-  .dock { position: absolute; left: 1.25rem; bottom: 0.7rem; display: flex; gap: 7px; padding: 6px 9px; border-radius: 13px; background: color-mix(in srgb, var(--surface) 55%, transparent); }
+  .dock { position: absolute; left: var(--inset); bottom: var(--inset); display: flex; gap: 6px; padding: 6px; border-radius: 12px; background: color-mix(in srgb, var(--surface) 55%, transparent); }
   .dock i { width: 20px; height: 20px; border-radius: 6px; background: color-mix(in srgb, var(--ink) 18%, transparent); }
   .dock i.on { background: var(--brand); }
 
-  .log { right: 1rem; bottom: 0; width: min(13.5rem, 52%); padding: 8px 11px 10px; }
-  .head { padding-bottom: 5px; font-size: 0.9em; font-weight: 550; }
-  .log ul { display: grid; gap: 4px; }
+  .log { right: var(--inset); bottom: 0; display: grid; gap: var(--pad); width: min(13.5rem, 52%); padding: var(--pad); }
+  .head { font-size: 0.9em; font-weight: 550; }
+  .log ul { display: grid; gap: 6px; }
   .log li { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .log li > :global(svg) { flex: none; margin-left: -2px; }
   .log li.last { color: var(--ink); }
 
   @container stage (max-width: 30rem) {
     .viewers { display: none; }
-    .app { left: 1rem; width: 78%; }
-    .cursor { left: 12.2rem; top: 7rem; }
-    .screen { height: 14rem; }
+    .cu { --inset: 0.75rem; }
+    .app { right: var(--inset); width: auto; }
+    .tag { right: -4px; left: auto; top: 17px; }
+    .dock { bottom: calc(var(--inset) + 1.25rem); }
+    .screen { height: 13.5rem; }
   }
 </style>

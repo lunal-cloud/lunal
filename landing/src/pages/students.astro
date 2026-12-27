@@ -1,92 +1,204 @@
 ---
-// Lunal for students: the Self-host plan free for a year. The app checks who's
-// a student (Settings → Plan), so the button goes there, through sign-in.
+// Lunal for students: the Self-host plan free for a year. One plain page read
+// top to bottom: each row has its heading on the left and the answer on the
+// right. The app checks who's a student (Settings → Plan), so the button goes
+// there, through sign-in. The rules are core's (student-service.ts): keep them in step.
 import Base from '../layouts/Base.astro'
 import Button from '../components/Button.astro'
 import JiggIcon from '../components/JiggIcon.astro'
-import Faq from '../components/sections/Faq.astro'
 import { pricing, privacy, selfHostPerks, studentUrl } from '../data/site'
 
-const steps = [
-  { title: 'Sign in to Lunal', body: 'Make a free account, or use the one you have.' },
-  { title: 'Show you’re a student', body: 'Enter the code we send to your school email. No school email? Upload a student ID or enrollment letter.' },
-  { title: 'Start your first task', body: 'A school email works right away. We check documents by hand, and the answer shows up in Settings → Plan.' },
-]
 // What paying adds over a free year.
 const paidOnly = new Set(['Pay once', 'Free lifetime updates'])
 const perks = selfHostPerks.filter((perk) => !paidOnly.has(perk))
 
-const faq = [
+const bring = [
+  { title: 'A coding agent', body: 'A subscription or API key for one, such as Claude Code, Codex or Gemini.' },
+  { title: 'A sandbox provider', body: 'An account with one. It’s the cloud computer your agent works on.' },
+  { title: 'GitHub', body: 'So agents can clone your repos and open pull requests. You choose which repos.' },
+]
+
+const steps = [
+  { title: 'Sign in to Lunal', body: 'Press Get it free, then make an account or use the one you have.' },
+  { title: 'Verify you’re a student', body: 'Press Verify I’m a student and use one of the two ways below.' },
+  { title: 'Start your first task', body: 'Lunal helps you connect the three accounts above. Then tell the agent what to do.' },
+]
+
+const ways = [
   {
-    q: 'Who can get it?',
-    a: 'Anyone aged 16 or over who is studying at a school, college or university.',
+    title: 'School email',
+    note: 'Fastest',
+    facts: [
+      { label: 'You need', value: 'An email address from your school' },
+      { label: 'What to do', value: 'Enter the 6-digit code we send to it' },
+      { label: 'How long', value: 'Right away' },
+      { label: 'Works for', value: 'Your first year' },
+    ],
   },
   {
-    q: 'What if my school email isn’t recognized?',
-    a: 'Upload a student ID or enrollment letter instead. Your name, the school and a current date must be readable. PNG, JPEG, WebP and PDF work, up to 10 MB.',
-  },
-  {
-    q: 'What happens after a year?',
-    a: 'Still studying? Send a current student ID or enrollment letter for another free year, from 30 days before yours ends. If not, you can buy the plan once and keep it.',
-  },
-  {
-    q: 'Do I still pay for my agent and sandbox?',
-    a: 'Yes, directly to them. Lunal runs your agents on your own subscriptions and API keys, in your own sandbox accounts.',
+    title: 'Student ID or enrollment letter',
+    note: 'No school email needed',
+    facts: [
+      { label: 'You need', value: 'A photo or PDF, up to 10 MB, where your name, the school and a current date are readable' },
+      { label: 'What to do', value: 'Enter your school’s name and upload it' },
+      { label: 'How long', value: 'We check it by hand. The answer shows up in Settings → Plan' },
+      { label: 'Works for', value: 'Your first year and every renewal' },
+    ],
   },
 ]
+
+const problems = [
+  {
+    q: 'My school email isn’t recognized',
+    a: 'We don’t know every school’s address yet. Upload your student ID or enrollment letter instead.',
+  },
+  {
+    q: 'My document was turned down',
+    a: 'The reason is shown in Settings → Plan. Fix it and send another one there.',
+  },
+  {
+    q: 'It says my school email was already used',
+    a: 'Each school email gives one account a free year. Sign in to the account you used it on.',
+  },
+]
+
+const link = 'text-ink underline decoration-border-strong underline-offset-[3px] hover:decoration-ink'
+const row = 'grid grid-cols-[minmax(0,1fr)_minmax(0,2.4fr)] gap-x-16 gap-y-5 border-t border-border py-12 max-tablet:grid-cols-[minmax(0,1fr)] max-mobile:py-9'
+const heading = 'text-[20px] leading-7 font-semibold tracking-[-0.02em] text-balance'
+const text = 'text-[15px] leading-6 text-pretty text-body'
+const term = 'text-[15px] leading-6 font-medium text-ink'
 ---
 
-<Base title="Lunal for students: free for a year · Lunal" description="Students get Lunal's Self-host plan free for a year. Verify with your school email or a student ID, and renew while you're still studying.">
-  <section class="px-6 pt-24 pb-8 max-mobile:px-4 max-mobile:pt-14" data-reveal-group="load">
-    <div class="mx-auto max-w-[72rem]">
-      <h1 class="text-[clamp(2rem,4.2vw,2.75rem)] leading-[1.1] font-semibold tracking-[-0.03em] text-balance" data-reveal style="--rise: 16px; --blur: 6px; --dur: 900ms">
-        Free for students
-      </h1>
-      <p class="mt-4 max-w-[36rem] text-[16px] text-pretty text-body" data-reveal style="--rise: 10px; --blur: 4px; --dur: 900ms; --delay: 100ms">
-        Get the Self-host plan free for a year, and renew it while you’re still studying.
+<Base title="Lunal for students: free for a year · Lunal" description="Students get Lunal's Self-host plan free for a year. Who can get it, what you need, and how to verify with a school email or student ID." community={false}>
+  <div class="mx-auto max-w-[75rem] px-6 pt-24 pb-8 max-mobile:px-4 max-mobile:pt-14">
+    <header class="max-w-[42rem] pb-16 max-mobile:pb-12">
+      <h1 class="text-[clamp(2rem,4.2vw,2.75rem)] leading-[1.1] font-semibold tracking-[-0.03em] text-balance">Lunal is free for students</h1>
+      <p class="mt-4 text-[16px] leading-[1.6] text-pretty text-body">
+        Lunal runs coding agents like Claude Code, Codex and Gemini in the cloud, so they keep working after you close your laptop. Students get the Self-host
+        plan free for a year, and can renew it while they study.
       </p>
-      <div class="mt-7" data-reveal style="--rise: 10px; --dur: 900ms; --delay: 160ms">
-        <Button href={studentUrl} variant="primary" arrow>Get it free</Button>
+      <div class="mt-7 flex flex-wrap items-center gap-x-4 gap-y-3">
+        <Button href={studentUrl} variant="primary">Get it free</Button>
+        <p class="text-[14px] text-muted">No payment needed.</p>
       </div>
+    </header>
 
-      <div class="mt-16 grid grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] items-start gap-x-16 gap-y-12 max-tablet:grid-cols-[minmax(0,1fr)] max-mobile:mt-12" data-reveal style="--rise: 24px; --blur: 6px; --dur: 1000ms; --delay: 200ms">
-        <div>
-          <h2 class="text-[17px] font-semibold tracking-[-0.01em]">How it works</h2>
-          <ol class="mt-4 border-b border-border">
-            {
-              steps.map((step, i) => (
-                <li class="flex gap-5 border-t border-border py-6">
-                  <span class="w-4 shrink-0 text-[15px] leading-6 font-medium text-brand tabular-nums">{i + 1}</span>
-                  <div>
-                    <h3 class="text-[15px] leading-6 font-medium text-ink">{step.title}</h3>
-                    <p class="mt-1 text-[15px] leading-6 text-pretty text-body">{step.body}</p>
-                  </div>
-                </li>
-              ))
-            }
-          </ol>
-          <p class="mt-4 text-[14px] leading-6 text-muted">
-            We use what you send only to check that you’re a student. See the <a class="text-ink underline decoration-border-strong underline-offset-[3px] hover:decoration-ink" href={privacy}>Privacy Policy</a>.
-          </p>
-        </div>
-        <div>
-          <h2 class="text-[17px] font-semibold tracking-[-0.01em]">What you get</h2>
-          <ul class="mt-6 grid gap-y-3">
-            {
-              perks.map((perk) => (
-                <li class="flex items-start gap-2.5 text-[14px] leading-5 text-body">
-                  <JiggIcon name="checkmark" class="mt-px size-4 shrink-0 text-brand" />
-                  {perk}
-                </li>
-              ))
-            }
-          </ul>
-          <p class="mt-6 text-[14px] text-muted">
-            Not a student? <a class="text-ink underline decoration-border-strong underline-offset-[3px] hover:decoration-ink" href={pricing}>See pricing</a>.
-          </p>
-        </div>
+    <section class={row} aria-labelledby="who">
+      <h2 id="who" class={heading}>Who can get it</h2>
+      <p class={text}>
+        Anyone aged 16 or over who is studying at a school, college or university. Not studying right now? <a class={link} href={pricing}>See pricing</a>.
+      </p>
+    </section>
+
+    <section class={row} aria-labelledby="get">
+      <h2 id="get" class={heading}>What’s free</h2>
+      <div>
+        <p class={text}>Everything you need from Lunal to start tasks:</p>
+        <ul class="mt-4 grid grid-cols-2 gap-x-10 gap-y-3 max-mobile:grid-cols-1">
+          {
+            perks.map((perk) => (
+              <li class="flex items-start gap-2.5 text-[15px] leading-6 text-body">
+                <JiggIcon name="checkmark" class="mt-1 size-4 shrink-0 text-brand" />
+                {perk}
+              </li>
+            ))
+          }
+        </ul>
       </div>
+    </section>
+
+    <section class={row} aria-labelledby="bring">
+      <h2 id="bring" class={heading}>What you bring</h2>
+      <div>
+        <p class={text}>Lunal works with your own accounts. If your agent or sandbox provider charges, you pay them directly.</p>
+        <dl class="mt-5 grid grid-cols-3 gap-x-10 gap-y-5 max-mobile:grid-cols-1">
+          {
+            bring.map((item) => (
+              <div>
+                <dt class={term}>{item.title}</dt>
+                <dd class={`mt-1 ${text}`}>{item.body}</dd>
+              </div>
+            ))
+          }
+        </dl>
+      </div>
+    </section>
+
+    <section class={row} aria-labelledby="how">
+      <h2 id="how" class={heading}>How to get it</h2>
+      <ol class="grid gap-y-5">
+        {
+          steps.map((step, i) => (
+            <li class="flex gap-4">
+              <span class="w-4 shrink-0 text-[15px] leading-6 font-medium text-brand tabular-nums" aria-hidden="true">{i + 1}</span>
+              <div>
+                <h3 class={term}>{step.title}</h3>
+                <p class={`mt-0.5 ${text}`}>{step.body}</p>
+              </div>
+            </li>
+          ))
+        }
+      </ol>
+    </section>
+
+    <section class={row} aria-labelledby="verify">
+      <h2 id="verify" class={heading}>Two ways to verify</h2>
+      <div>
+        <div class="grid grid-cols-2 gap-x-10 gap-y-10 max-mobile:grid-cols-1">
+          {
+            ways.map((way) => (
+              <div>
+                <h3 class="text-[16px] leading-6 font-semibold tracking-[-0.01em]">{way.title}</h3>
+                <p class="text-[14px] leading-6 text-muted">{way.note}</p>
+                <dl class="mt-4 grid gap-y-4">
+                  {way.facts.map((fact) => (
+                    <div>
+                      <dt class="text-[13px] leading-5 text-muted">{fact.label}</dt>
+                      <dd class="text-[15px] leading-6 text-pretty text-ink">{fact.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            ))
+          }
+        </div>
+        <p class="mt-8 text-[14px] leading-6 text-pretty text-muted">
+          We use what you send only to check that you’re a student. See the <a class={link} href={privacy}>Privacy Policy</a>.
+        </p>
+      </div>
+    </section>
+
+    <section class={row} aria-labelledby="after">
+      <h2 id="after" class={heading}>After your free year</h2>
+      <dl class="grid grid-cols-2 gap-x-10 gap-y-5 max-mobile:grid-cols-1">
+        <div>
+          <dt class={term}>Still studying</dt>
+          <dd class={`mt-1 ${text}`}>Send a current student ID or enrollment letter for another free year. You can do it from 30 days before yours ends, and you won’t lose the days left.</dd>
+        </div>
+        <div>
+          <dt class={term}>Finished studying</dt>
+          <dd class={`mt-1 ${text}`}>Nothing is charged. To start new tasks or continue old ones, <a class={link} href={pricing}>buy the plan</a> once and it’s yours.</dd>
+        </div>
+      </dl>
+    </section>
+
+    <section class={row} aria-labelledby="problems">
+      <h2 id="problems" class={heading}>If something goes wrong</h2>
+      <dl class="grid gap-y-5">
+        {
+          problems.map((item) => (
+            <div>
+              <dt class={term}>{item.q}</dt>
+              <dd class={`mt-1 ${text}`}>{item.a}</dd>
+            </div>
+          ))
+        }
+      </dl>
+    </section>
+
+    <div class="flex flex-wrap items-center justify-between gap-x-10 gap-y-5 border-t border-border pt-12 max-mobile:pt-9">
+      <p class={heading}>Ready? Have your school email or student ID with you.</p>
+      <Button href={studentUrl} variant="primary">Get it free</Button>
     </div>
-  </section>
-  <Faq id="questions" items={faq} title="Student questions" sub="Who gets it, and how it works." class="pt-24 pb-8 scroll-mt-8 max-mobile:pt-16" />
+  </div>
 </Base>

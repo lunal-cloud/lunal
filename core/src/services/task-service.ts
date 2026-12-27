@@ -864,6 +864,41 @@ export const taskSandbox = async (userId: string, taskId: string, options: { wai
   throw conflict('sandbox_waking', 'Waking your sandbox…')
 }
 
+/**
+ * Session and prompt for the sandbox actually used. When setUp() replaced the
+ * sandbox, re-read the chat so a restored session or the history fallback is
+ * decided from the replacement, not from what the chat had before setUp().
+ */
+export const prepareSend = async (input: {
+  used: Sandbox
+  quick: Sandbox | null
+  chat: TaskChat
+  taskId: string
+  chatId: string
+  messageId: string
+  promptMessage: { id: string; content: string }
+  missed: { id: string; content: string }[]
+}) => {
+  const { used, quick, chat, taskId, chatId, messageId, promptMessage, missed } = input
+  const sessionId = used === quick ? chat.agentSessionId : (await findChat(taskId, chatId)).agentSessionId
+  // No session for a chat that has talked before (its account changed, or its work
+  // was cloned afresh): the agent starts a new one, with the conversation so far as text.
+  const earlier = sessionId ? undefined : await chatHistory(chatId, [messageId, promptMessage.id, ...missed.map((message) => message.id)])
+  const conversation = earlier
+    ? `This chat continues a conversation whose earlier session couldn't come along (the account changed, or the sandbox was replaced). Here it is, for context; carry on from it.\n\n<conversation>\n${earlier}\n</conversation>\n\n`
+    : ''
+  // Earlier messages that never reached the agent (missed) go with this one, so "try again" knows what to try.
+  const prompt = promptMessage.content
+  const asked = missed.length
+    ? `${conversation}Earlier messages in this chat didn't reach you (the sandbox failed to start), oldest first:\n\n${missed
+        .map((message) => `<earlier-message>\n${message.content}\n</earlier-message>`)
+        .join('\n\n')}\n\nThe new message:\n\n${prompt}`
+    : conversation
+      ? `${conversation}The new message:\n\n${prompt}`
+      : prompt
+  return { sessionId, asked }
+}
+
 const runSetup = async (
   userId: string,
   taskId: string,
@@ -883,11 +918,6 @@ const runSetup = async (
       readySandbox(userId, taskId),
     ])
     timeMark(messageId, ready ? 'reads(ready)' : 'reads')
-    // No session for a chat that has talked before (its account changed, or its work was cloned afresh):
-    // the agent starts a new one, with the conversation so far as text.
-    const earlier = chat.agentSessionId
-      ? undefined
-      : await chatHistory(chatId, [messageId, promptMessage.id, ...missed.map((message) => message.id)])
     // A follow-up in a sandbox that's up and set up goes straight to the agent; anything else
     // (or that send failing) gets the sandbox ready first, as a first message does.
     const quick = ready && chat.agentSessionId ? ready : null
@@ -901,19 +931,9 @@ const runSetup = async (
     const nameChat = !chat.title || (!chat.agentSessionId && chat.title === autoTitle)
     if (!chat.title) void prisma.taskChat.update({ where: { id: chatId }, data: { title: autoTitle } }).catch(() => {})
     const nameIt = nameTask || nameChat
-    // Earlier messages that never reached the agent (missed) go with this one, so "try again" knows what to try.
-    const conversation = earlier
-      ? `This chat continues a conversation whose earlier session couldn't come along (the account changed, or the sandbox was replaced). Here it is, for context; carry on from it.\n\n<conversation>\n${earlier}\n</conversation>\n\n`
-      : ''
-    const asked = missed.length
-      ? `${conversation}Earlier messages in this chat didn't reach you (the sandbox failed to start), oldest first:\n\n${missed
-          .map((message) => `<earlier-message>\n${message.content}\n</earlier-message>`)
-          .join('\n\n')}\n\nThe new message:\n\n${prompt}`
-      : conversation
-        ? `${conversation}The new message:\n\n${prompt}`
-        : prompt
-    const send = (sandbox: Sandbox) =>
-      startAgentRun({
+    const send = async (sandbox: Sandbox) => {
+      const { sessionId, asked } = await prepareSend({ used: sandbox, quick, chat, taskId, chatId, messageId, promptMessage, missed })
+      return startAgentRun({
         userId,
         taskId,
         chatId,
@@ -922,7 +942,7 @@ const runSetup = async (
         setup: setupOf(sandbox),
         cwd: sandbox.repoPath ?? '/home/user',
         agentCredentialId,
-        sessionId: chat.agentSessionId,
+        sessionId,
         // Their files are written into the sandbox while the agent is readied.
         message: Promise.all(
           [...missed, promptMessage].map((sent) => promptFiles(userId, sandbox.id, { messageId: sent.id }, sent.id)),
@@ -949,6 +969,7 @@ const runSetup = async (
               : { status: 'FAILED', error: outcome.error ?? 'The agent couldn’t finish.', content: outcome.content },
           ),
       })
+    }
     let sandbox: Sandbox
     if (quick) {
       sandbox = quick

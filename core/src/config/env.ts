@@ -16,6 +16,8 @@ const schema = z
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().positive().default(4000),
     DATABASE_URL: z.string().min(1),
+    /** Maximum connections in the Postgres pool. Defaults to pg's default (10), or 1 for local `prisma dev`. */
+    DATABASE_POOL_MAX: z.coerce.number().int().positive().optional(),
 
     /** Clerk keys. Optional: without both, the server still runs (health) and signed-in routes answer 503. */
     CLERK_SECRET_KEY: z.string().trim().startsWith('sk_').optional(),

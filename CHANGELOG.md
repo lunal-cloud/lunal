@@ -6,6 +6,19 @@ Each product has its own version and tag: `web-vX.Y.Z` (web app + core) and `cli
 
 The landing page's changelog (`/changelog`) is built from this file: each release is a `## web 0.1.0 - YYYY-MM-DD` (or `cli`) heading, an optional paragraph, then `- ` bullets.
 
+## Unreleased
+
+- A Self-host license granted by hand in admin stays when an old order is refunded.
+- Saved work comes back even if the base branch moved while the task slept, and a failed snapshot leaves no temporary commits behind.
+- Large environment and sandbox setups save instead of failing, and oversized request bodies say what's too large.
+
+## web 0.1.0-beta.36 - 2026-12-26
+
+- The students page at lunal.cloud/students is easier to follow: who can get the free year, what you need, two ways to verify, and how to renew.
+- Searching old threads for a word in a message is faster on large histories.
+- Self-hosted Postgres on localhost can use more than one connection. The built-in development database still uses one.
+- Cleaning up old snapshots takes fewer requests to R2.
+
 ## web 0.1.0-beta.35 - 2026-12-25
 
 - The Desktop view is smoother and uses less data: up to 60 frames a second, sent as video where the sandbox and your browser can.
@@ -38,6 +51,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Signing out, or deleting your account, takes you to the website.
 - Blaxel sandboxes stay awake for as long as they were last asked to.
 - Previews preserve the original size of cached pages and return exactly the bytes requested for part of a page.
+- Git in a sandbox without `curl` can log in to GitHub repos whose path has a space or other special character.
 
 ## web 0.1.0-beta.33 - 2026-12-24
 
