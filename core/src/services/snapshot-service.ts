@@ -464,7 +464,13 @@ export const snapshotSandbox = async (userId: string, task: Task, sandbox: Sandb
     }
     await putObject(`${prefix}manifest.json`, Buffer.from(JSON.stringify(manifest, null, 2)), 'application/json')
   } catch (error) {
-    await deletePrefix(prefix).catch(() => {})
+    await deletePrefix(prefix).catch((cleanupError: unknown) =>
+      console.warn(
+        '[snapshot] couldn’t remove incomplete snapshot for',
+        task.id,
+        cleanupError instanceof Error ? cleanupError.message : cleanupError,
+      ),
+    )
     throw error
   } finally {
     await exec(userId, sandbox.id, `rm -rf ${quote(dir)}`, 30_000).catch(() => {})
@@ -615,12 +621,18 @@ export const restoreSnapshot = async (userId: string, task: Task, sandboxId: str
 
 /** Deletes all but the task's newest snapshots. */
 export const pruneSnapshots = async (userId: string, taskId: string) => {
-  const keys = await listKeys(`${taskPrefix(userId, taskId)}snapshots/`)
-  const idOf = (key: string) => key.split('/').at(-2)!
-  const ids = [...new Set(keys.map(idOf))].sort().reverse()
-  const stale = new Set(ids.slice(KEEP_SNAPSHOTS))
-  const toDelete = keys.filter((key) => stale.has(idOf(key)))
-  if (toDelete.length) await deleteObjects(toDelete)
+  try {
+    const keys = await listKeys(`${taskPrefix(userId, taskId)}snapshots/`)
+    const idOf = (key: string) => key.split('/').at(-2)!
+    const ids = [...new Set(keys.map(idOf))].sort().reverse()
+    const stale = new Set(ids.slice(KEEP_SNAPSHOTS))
+    const toDelete = keys.filter((key) => stale.has(idOf(key)))
+    if (toDelete.length) await deleteObjects(toDelete)
+  } catch (error) {
+    // Cleanup callers ignore a failed prune because the new snapshot is already saved.
+    console.warn('[snapshot] couldn’t prune snapshots for', taskId, error instanceof Error ? error.message : error)
+    throw error
+  }
 }
 
 /** Deletes every snapshot of a task. */
