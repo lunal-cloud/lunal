@@ -9,6 +9,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 ## Unreleased
 
 - A Self-host license granted by hand in admin stays when an old order is refunded.
+- Self-hosted Postgres connections through a local TLS tunnel keep their hostname and connection pool.
 - Saved work comes back even if the base branch moved while the task slept, and a failed snapshot leaves no temporary commits behind.
 - Large environment and sandbox setups save instead of failing, and oversized request bodies say what's too large.
 
