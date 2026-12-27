@@ -143,59 +143,196 @@ const jsPattern = (query: SearchQuery) => {
   }
 }
 
+/** Keep this self-contained. The sandbox and the fallback run the same replacement code. */
+const replaceText = (text: string, pattern: RegExp, replacement: string, regex: boolean) => {
+  let hits = 0
+  // Regex mode expands $$, $& and numbered captures ($1–$99). Other tokens stay literal.
+  // Plain text mode inserts the entire replacement as typed.
+  const next = text.replace(pattern, (match, ...args) => {
+    hits++
+    if (!regex) return replacement
+    // After the captures, JS passes the offset, the entire file and, for named groups, a groups object.
+    const count = args.length - (typeof args.at(-1) === 'object' ? 3 : 2)
+    return replacement.replace(/\$(\$|&|\d{1,2})/g, (token, ref: string) => {
+      if (ref === '$') return '$'
+      if (ref === '&') return match
+      const index = Number(ref)
+      if (index > 0 && index <= count) return args[index - 1] ?? ''
+      // With just one capture, $10 means $1 followed by a literal 0.
+      const first = Number(ref[0])
+      if (ref.length === 2 && first > 0 && first <= count) return (args[first - 1] ?? '') + ref[1]
+      return token
+    })
+  })
+  return { hits, next }
+}
+
+const REPLACE_MARKER = '__LUNAL_REPLACE__'
+
+/**
+ * Runs inside the sandbox (node or bun) so Replace All touches disk locally
+ * instead of round-tripping up to 500 files over the daemon WebSocket.
+ * Inputs arrive via env vars and stdin (never interpolated into code).
+ */
+export const IN_SANDBOX_REPLACE_SCRIPT = `
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.resolve(process.env.LUNAL_ROOT || '.');
+const source = process.env.LUNAL_SOURCE || '';
+const flags = process.env.LUNAL_FLAGS || 'gm';
+const isRegex = process.env.LUNAL_REGEX === '1';
+const replacement = process.env.LUNAL_REPLACE ?? '';
+const maxBytes = Number(process.env.LUNAL_MAX_BYTES || 1048576);
+const maxFiles = Number(process.env.LUNAL_MAX_FILES || 500);
+const paths = process.env.LUNAL_PATHS
+  ? JSON.parse(process.env.LUNAL_PATHS)
+  : fs.readFileSync(0, 'utf8').split('\\0').filter(Boolean);
+if (paths.length > maxFiles) {
+  console.error('TOO_MANY_FILES');
+  process.exit(4);
+}
+const pattern = new RegExp(source, flags);
+const replaceText = ${replaceText.toString()};
+let files = 0;
+let replaced = 0;
+for (const rel of paths) {
+  const clean = path.posix.normalize('/' + rel).replace(/^\\/+|\\/+$/g, '');
+  if (!clean) continue;
+  const full = path.resolve(root, clean);
+  if (full !== root && !full.startsWith(root + path.sep)) continue;
+  let st;
+  try { st = fs.statSync(full); } catch { continue; }
+  if (!st.isFile() || st.size > maxBytes) continue;
+  let buf;
+  try { buf = fs.readFileSync(full); } catch { continue; }
+  if (buf.length > maxBytes || buf.subarray(0, 8000).includes(0)) continue;
+  const text = buf.toString('utf8');
+  const { hits, next } = replaceText(text, pattern, replacement, isRegex);
+  if (!hits) continue;
+  fs.writeFileSync(full, next, 'utf8');
+  files++;
+  replaced += hits;
+}
+process.stdout.write('${REPLACE_MARKER}' + JSON.stringify({ files, replaced }) + '\\n');
+`
+
+const replaceFallback = async (
+  userId: string,
+  sandboxId: string,
+  root: string,
+  paths: string[],
+  pattern: RegExp,
+  input: { regex: boolean; replace: string },
+) => {
+  let files = 0
+  let replaced = 0
+  const CONCURRENCY = 16
+  for (let i = 0; i < paths.length; i += CONCURRENCY) {
+    const batch = paths.slice(i, i + CONCURRENCY)
+    await Promise.all(
+      batch.map(async (path) => {
+        const read = (await callSandbox(userId, sandboxId, 'fs.read', { path: absolute(root, path), maxBytes: MAX_FILE_BYTES })) as {
+          type: string
+          base64?: string | null
+        }
+        if (read.type !== 'file' || !read.base64) return
+        const buffer = Buffer.from(read.base64, 'base64')
+        if (buffer.subarray(0, 8000).includes(0)) return
+        const text = buffer.toString('utf8')
+        const filePattern = new RegExp(pattern.source, pattern.flags)
+        const { hits, next } = replaceText(text, filePattern, input.replace, input.regex)
+        if (!hits) return
+        await callSandbox(userId, sandboxId, 'fs.write', { path: absolute(root, path), base64: Buffer.from(next).toString('base64') })
+        files++
+        replaced += hits
+      }),
+    )
+  }
+  return { files, replaced }
+}
+
+// Collect the whole list before writing anything. rg exits 1 when there are no matches.
+const listMatches = (root: string, input: SearchQuery) => `
+cd ${quote(root)} || exit 2
+set -o pipefail
+{ rg -l --null ${rgFlags(input)} -e "$Q" . || [ "$?" = 1 ]; } | (
+  count=0
+  while IFS= read -r -d '' file; do
+    (( ++count <= ${MAX_REPLACE_FILES} )) || exit 4
+    printf '%s\\0' "$file" || exit 2
+  done
+)`
+
+const replaceResult = z.object({
+  files: z.number().int().min(0).max(MAX_REPLACE_FILES),
+  replaced: z.number().int().min(0),
+})
+
+const readReplaceResult = (stdout: string) => {
+  const line = stdout.split('\n').findLast((entry) => entry.startsWith(REPLACE_MARKER))
+  try {
+    if (line) return replaceResult.parse(JSON.parse(line.slice(REPLACE_MARKER.length)))
+  } catch {
+    // An invalid response doesn't tell us whether any files were already written.
+  }
+  throw new HttpError(502, 'replace_failed', 'Invalid replacement result from the sandbox.')
+}
+
+const tooManyFiles = () => badRequest('too_many_files', `Replace in at most ${MAX_REPLACE_FILES} files at once.`)
+
 /** Replaces every match in the matching files (or just `paths`): Replace All. */
 export const replaceInFiles = async (userId: string, taskId: string, input: SearchQuery & { replace: string; paths?: string[] }) => {
   const { sandboxId, root } = await repoOf(userId, taskId, { forWrite: true })
   const pattern = jsPattern(input)
-  let paths = input.paths?.map(cleanPath).filter(Boolean)
-  if (!paths) {
-    const listed = await exec(
-      userId,
-      sandboxId,
-      `cd ${quote(root)} && rg -l ${rgFlags(input)} -e "$Q" 2>/dev/null | head -n ${MAX_REPLACE_FILES}`,
-      {
-        Q: input.query,
-      },
-    )
-    paths = listed.stdout.split('\n').filter(Boolean).map(cleanPath)
-  }
-  if (paths.length > MAX_REPLACE_FILES) throw badRequest('too_many_files', `Replace in at most ${MAX_REPLACE_FILES} files at once.`)
+  const explicitPaths = input.paths && [...new Set(input.paths.map(cleanPath).filter(Boolean))]
+  if (explicitPaths && explicitPaths.length > MAX_REPLACE_FILES) throw tooManyFiles()
 
-  let files = 0
-  let replaced = 0
-  for (const path of paths) {
-    const read = (await callSandbox(userId, sandboxId, 'fs.read', { path: absolute(root, path), maxBytes: MAX_FILE_BYTES })) as {
-      type: string
-      base64?: string | null
-    }
-    if (read.type !== 'file' || !read.base64) continue
-    const buffer = Buffer.from(read.base64, 'base64')
-    if (buffer.subarray(0, 8000).includes(0)) continue
-    const text = buffer.toString('utf8')
-    let hits = 0
-    // Regex mode expands $$, $& and numbered captures ($1–$99). Other tokens stay literal.
-    // Plain text mode inserts the entire replacement as typed.
-    const next = text.replace(pattern, (match, ...args) => {
-      hits++
-      if (!input.regex) return input.replace
-      // After the captures, JS passes the offset, the entire file and, for named groups, a groups object.
-      const count = args.length - (typeof args.at(-1) === 'object' ? 3 : 2)
-      return input.replace.replace(/\$(\$|&|\d{1,2})/g, (token, ref: string) => {
-        if (ref === '$') return '$'
-        if (ref === '&') return match
-        const index = Number(ref)
-        if (index > 0 && index <= count) return args[index - 1] ?? ''
-        // With just one capture, $10 means $1 followed by a literal 0.
-        const first = Number(ref[0])
-        if (ref.length === 2 && first > 0 && first <= count) return (args[first - 1] ?? '') + ref[1]
-        return token
-      })
-    })
-    if (!hits) continue
-    await callSandbox(userId, sandboxId, 'fs.write', { path: absolute(root, path), base64: Buffer.from(next).toString('base64') })
-    files++
-    replaced += hits
+  const env = {
+    LUNAL_ROOT: root,
+    LUNAL_SOURCE: pattern.source,
+    LUNAL_FLAGS: pattern.flags,
+    LUNAL_REGEX: input.regex ? '1' : '0',
+    LUNAL_REPLACE: input.replace,
+    LUNAL_MAX_BYTES: String(MAX_FILE_BYTES),
+    LUNAL_MAX_FILES: String(MAX_REPLACE_FILES),
+    // A confirmed path can itself contain spaces, tabs or a newline.
+    LUNAL_PATHS: explicitPaths ? JSON.stringify(explicitPaths) : '',
+    Q: input.query,
   }
-  if (!files && input.paths) throw new HttpError(409, 'nothing_replaced', 'No matches left to replace.')
-  return { files, replaced }
+  const runJs = `if command -v node >/dev/null 2>&1; then JS=node; elif command -v bun >/dev/null 2>&1; then JS=bun; else exit 127; fi`
+  const script = `"$JS" -e ${quote(IN_SANDBOX_REPLACE_SCRIPT)}`
+  const command = explicitPaths
+    ? `${runJs}\n${script}`
+    : `${runJs}
+list=$(mktemp) || exit 2
+trap 'rm -f "$list"' EXIT
+(${listMatches(root, input)}) > "$list" || exit $?
+${script} < "$list"`
+
+  // A single environment variable is limited to 128 KiB on typical Linux sandboxes.
+  const result = Buffer.byteLength(env.LUNAL_PATHS) < 120 * 1024 ? await exec(userId, sandboxId, command, env) : null
+  let counts
+  if (!result || result.exitCode === 127) {
+    // Fallback for long path lists or minimal images without node or bun.
+    let paths = explicitPaths
+    if (!paths) {
+      const listed = await exec(userId, sandboxId, listMatches(root, input), { Q: input.query })
+      if (listed.exitCode === 4) throw tooManyFiles()
+      if (listed.exitCode !== 0 || (listed.stdout && !listed.stdout.endsWith('\0'))) {
+        throw new HttpError(502, 'replace_failed', 'Could not list all matching files.')
+      }
+      paths = listed.stdout.split('\0').filter(Boolean).map(cleanPath)
+    }
+    if (paths.length > MAX_REPLACE_FILES) throw tooManyFiles()
+    counts = await replaceFallback(userId, sandboxId, root, paths, pattern, input)
+  } else if (result.exitCode === 4) {
+    throw tooManyFiles()
+  } else if (result.exitCode !== 0) {
+    throw new HttpError(502, 'replace_failed', tail(result.stderr || result.stdout) || 'Replace failed.')
+  } else {
+    counts = readReplaceResult(result.stdout)
+  }
+
+  if (!counts.files && input.paths) throw new HttpError(409, 'nothing_replaced', 'No matches left to replace.')
+  return counts
 }

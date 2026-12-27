@@ -896,7 +896,7 @@ export const useFileSearch = (taskId: string, params: SearchParams | null) =>
 export const useReplaceInFiles = (taskId: string) => {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async (input: SearchParams & { replace: string; paths?: string[] }) =>
+    mutationFn: async (input: SearchParams & { replace: string; paths: string[] }) =>
       (await api.post(`/tasks/${taskId}/files/replace`, input, SLOW)).data.data as { files: number; replaced: number },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: taskFilesKey(taskId) })
