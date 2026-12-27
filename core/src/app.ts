@@ -8,6 +8,7 @@ import { clerk } from './lib/clerk.js'
 import { clerkPartiesFor, isAllowedOrigin } from './lib/origins.js'
 import { adminRoutes } from './admin/index.js'
 import { errorHandler, notFound } from './middleware/error.js'
+import { limitByAccount, limitByAddress } from './middleware/rate-limit.js'
 import { authRouter } from './routes/auth.js'
 import { catalogRouter } from './routes/catalog.js'
 import { credentialsRouter } from './routes/credentials.js'
@@ -77,11 +78,11 @@ const isFileSave = (req: express.Request) => req.method === 'PUT' && /^\/tasks\/
 // A prompt can carry files (10 MB, as base64).
 const promptJson = express.json({ limit: '15mb' })
 const isPrompt = (req: express.Request) => req.method === 'POST' && /^\/tasks(\/[^/]+\/messages)?\/?$/.test(req.path)
+const readBody: express.RequestHandler = (req, res, next) => (isFileSave(req) ? fileJson : isPrompt(req) ? promptJson : json)(req, res, next)
 
 app.use(
   '/api',
-  rateLimit({ windowMs: 15 * 60_000, limit: 300, standardHeaders: 'draft-8', legacyHeaders: false }),
-  (req, res, next) => (isFileSave(req) ? fileJson : isPrompt(req) ? promptJson : json)(req, res, next),
+  limitByAddress(),
   clerkEnabled
     ? clerkMiddleware((req) => ({
         clerkClient: clerk,
@@ -93,6 +94,9 @@ app.use(
       (_req: express.Request, res: express.Response) => {
         res.status(503).json({ error: { code: 'auth_unavailable', message: 'Sign-in is not configured on this server.' } })
       },
+  limitByAccount(),
+  // Bodies last: up to 15 MB of JSON, only read for a request within its limits.
+  readBody,
 )
 
 app.use('/api/auth', authRouter)
