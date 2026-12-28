@@ -130,6 +130,9 @@ const isBusy = (error: unknown) => error instanceof ProviderHttpError && error.c
 
 const isNotRunning = (error: unknown) => error instanceof ProviderHttpError && error.code === 'machine_not_running'
 
+/** Shutting down or booting, though it may still say it's running. */
+const isBetweenStates = (error: unknown) => isNotRunning(error) || (error instanceof ProviderHttpError && error.code === 'host_unavailable')
+
 /** A call that may work if made again: no answer, or one from a server in trouble. */
 const isPassing = (error: unknown) =>
   !(error instanceof ProviderHttpError) || error.status === 408 || error.status === 429 || error.status >= 500
@@ -186,18 +189,21 @@ const settle = async (credentials: Credentials, operation: Operation, timeoutMs 
   return current
 }
 
-/** Retries a call while another operation on the sandbox is still running. */
-const whenFree = async <T>(fn: () => Promise<T>, timeoutMs = 2 * 60_000): Promise<T> => {
+/** Makes a call again, every 2 s, while its error is one that passes. */
+const retryWhile = async <T>(passes: (error: unknown) => boolean, fn: () => Promise<T>, timeoutMs = 2 * 60_000): Promise<T> => {
   const deadline = Date.now() + timeoutMs
   for (;;) {
     try {
       return await fn()
     } catch (error) {
-      if (!isBusy(error) || Date.now() > deadline) throw error
+      if (!passes(error) || Date.now() > deadline) throw error
       await new Promise((resolve) => setTimeout(resolve, 2_000))
     }
   }
 }
+
+/** Retries a call while another operation on the sandbox is still running. */
+const whenFree = <T>(fn: () => Promise<T>) => retryWhile(isBusy, fn)
 
 const getMachine = (credentials: Credentials, id: string) => api(credentials)<Machine>('GET', machinePath(id))
 
@@ -220,19 +226,24 @@ const ensureRunning = async (credentials: Credentials, id: string) => {
 /** A single-quoted shell word. */
 const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
 
-/** Variables Instabox refuses at create, besides INSTABOX_* and SSH_*. The last line is refused on Macs only. */
+/** Variables Instabox refuses at create, besides INSTABOX_* and SSH_*. */
 const RESERVED_VARS = new Set(
-  `PATH ENV BASH_ENV HOSTNAME USER LOGNAME SSL_CERT_FILE SSL_CERT_DIR REQUESTS_CA_BUNDLE CURL_CA_BUNDLE NODE_EXTRA_CA_CERTS
-  status path options HISTSIZE USERNAME ZDOTDIR`.split(/\s+/),
+  `PATH ENV BASH_ENV HOSTNAME USER LOGNAME SSL_CERT_FILE SSL_CERT_DIR REQUESTS_CA_BUNDLE CURL_CA_BUNDLE
+  NODE_EXTRA_CA_CERTS`.split(/\s+/),
 )
+/** Refused on Macs only: zsh's own. */
+const MAC_RESERVED_VARS = new Set('status path options HISTSIZE USERNAME ZDOTDIR'.split(' '))
 /** Refused too, and the shell's or the session's own: set to something else, they'd break it. */
 const SHELL_VARS = new Set(
   `HOME IFS OLDPWD PWD SHELL SHLVL BASHOPTS BASH_VERSINFO EUID PPID SHELLOPTS UID TERM XDG_RUNTIME_DIR
   DBUS_SESSION_BUS_ADDRESS`.split(/\s+/),
 )
-/** What a create takes: this much, names and values together, in this many variables. */
+/** What a create takes: this much in all, in this many variables. */
 const MAX_CREATE_VARS_BYTES = 32 * 1024
 const MAX_CREATE_VARS = 128
+
+/** Windows' names are the same in any case: its PATH is often written Path. */
+const nameOn = (os: 'macos' | 'windows' | undefined, name: string) => (os === 'windows' ? name.toUpperCase() : name)
 
 /** Splits variables into those a create takes and those only the sandbox's profile can set. */
 const splitVars = (env: Record<string, string>, os: 'macos' | 'windows' | undefined) => {
@@ -240,25 +251,30 @@ const splitVars = (env: Record<string, string>, os: 'macos' | 'windows' | undefi
   const inProfile: Record<string, string> = {}
   let bytes = 0
   let count = 0
-  for (const [name, value] of Object.entries(env)) {
-    if (SHELL_VARS.has(name)) {
-      console.warn(`[sandbox:${ID}] ${name} is the shell's own variable: not set`)
+  for (const [given, value] of Object.entries(env)) {
+    const known = nameOn(os, given)
+    if (SHELL_VARS.has(known)) {
+      console.warn(`[sandbox:${ID}] ${given} is the shell's own variable: not set`)
       continue
     }
-    const size = Buffer.byteLength(name) + Buffer.byteLength(value)
+    // As JSON, which is never less than what Instabox counts.
+    const size = Buffer.byteLength(JSON.stringify({ [given]: value }))
     const refused =
-      os === 'windows' ||
-      RESERVED_VARS.has(name) ||
-      /^(INSTABOX|SSH)_/.test(name) ||
+      RESERVED_VARS.has(known) ||
+      (os === 'macos' && MAC_RESERVED_VARS.has(known)) ||
+      /^(INSTABOX|SSH)_/.test(known) ||
       count >= MAX_CREATE_VARS ||
       bytes + size > MAX_CREATE_VARS_BYTES
-    if (refused) {
-      inProfile[name] = value
-      continue
+    if (!refused) {
+      atCreate[given] = value
+      bytes += size
+      count++
+    } else if (os === 'macos') {
+      // The profile below is bash's; a Mac's own shell is zsh.
+      console.warn(`[sandbox:${ID}] a Mac doesn't take the variable ${given}: not set`)
+    } else {
+      inProfile[known === 'PATH' ? known : given] = value
     }
-    atCreate[name] = value
-    bytes += size
-    count++
   }
   return { atCreate, inProfile }
 }
@@ -266,32 +282,56 @@ const splitVars = (env: Record<string, string>, os: 'macos' | 'windows' | undefi
 /** An exec's stdin holds 1 MiB. */
 const MAX_STDIN_BYTES = 1024 * 1024
 
+/** Variables every session starts with, and how to tell that one still has the system's value. */
+const SYSTEM_VALUES: Record<string, string> = { USER: 'id -un', LOGNAME: 'id -un', USERNAME: 'id -un', HOSTNAME: 'hostname' }
+
 /**
- * Sets variables a create doesn't take (any, on Windows) in a file the login
- * profile reads. Exec's shells are login ones, so the daemon and agents get
- * them. Bash reads only the first of its profiles there is.
+ * The profile's line for a variable. Only a default: a shell given another
+ * value (one changed since the sandbox was made, or emptied) keeps it.
+ */
+const profileLine = (name: string, value: string) => {
+  if (name === 'PATH') {
+    // Before the system's folders, not instead: without those nothing would run. An empty entry would be the current folder.
+    const folders = value.split(':').filter(Boolean).join(':')
+    return folders && `export PATH=${shellQuote(folders)}:"$PATH"\n`
+  }
+  const system = SYSTEM_VALUES[name]
+  const isOwn = system ? `[ -n "\${${name}+x}" ] && [ "$${name}" != "$(${system})" ]` : `[ -n "\${${name}+x}" ]`
+  return `${isOwn} || export ${name}=${shellQuote(value)}\n`
+}
+
+/**
+ * Sets variables a create doesn't take in a file the login profile reads.
+ * Exec's shells are login ones, so the daemon and agents get them. The file is
+ * replaced whole, and removed when there are none: a snapshot brings the one
+ * of the sandbox it was saved from.
  */
 const writeProfileVars = async (credentials: Credentials, id: string, env: Record<string, string>) => {
   const parts: string[] = []
   for (const [name, value] of Object.entries(env)) {
-    // Before the system's folders, not instead: without those nothing would run.
-    const line = `export ${name}=${shellQuote(value)}${name === 'PATH' ? ':"$PATH"' : ''}\n`
+    const line = profileLine(name, value)
+    if (!line) continue
     const last = parts.at(-1)
     if (last !== undefined && Buffer.byteLength(last) + Buffer.byteLength(line) <= MAX_STDIN_BYTES) parts[parts.length - 1] = last + line
     else parts.push(line)
   }
-  for (const [i, stdin] of parts.entries()) {
-    const cmd = [
-      'set -e',
-      'umask 077',
-      'mkdir -p "$HOME/.lunal"',
-      `cat ${i === 0 ? '>' : '>>'} "$HOME/.lunal/env"`,
-      'PROFILE="$HOME/.bash_profile"',
-      'for FILE in .bash_profile .bash_login .profile; do if [ -f "$HOME/$FILE" ]; then PROFILE="$HOME/$FILE"; break; fi; done',
-      `grep -qsF .lunal/env "$PROFILE" || printf '\\n%s\\n' 'if [ -f "$HOME/.lunal/env" ]; then . "$HOME/.lunal/env"; fi' >> "$PROFILE"`,
-    ].join('\n')
+  const profile = [
+    // Bash reads only the first of its profiles there is. A new one hides ~/.bashrc from Lunal's terminals, so it loads it.
+    'PROFILE=',
+    'for FILE in .bash_profile .bash_login .profile; do if [ -f "$HOME/$FILE" ]; then PROFILE="$HOME/$FILE"; break; fi; done',
+    'if [ -z "$PROFILE" ]; then',
+    '  PROFILE="$HOME/.profile"',
+    `  printf '%s\\n' 'if [ -n "$BASH_VERSION" ] && [ -f "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi' > "$PROFILE"`,
+    'fi',
+    `grep -qsF .lunal/env "$PROFILE" || printf '\\n%s\\n' 'if [ -f "$HOME/.lunal/env" ]; then . "$HOME/.lunal/env"; fi' >> "$PROFILE"`,
+  ]
+  const steps = parts.map((stdin, i) => ({
+    lines: ['umask 077', 'mkdir -p "$HOME/.lunal"', `cat ${i ? '>>' : '>'} "$HOME/.lunal/env"`, ...(i === parts.length - 1 ? profile : [])],
+    stdin,
+  }))
+  for (const { lines, stdin } of steps.length ? steps : [{ lines: ['rm -f "$HOME/.lunal/env"'], stdin: undefined }]) {
     const result = await api(credentials)<{ exitCode: number; stderr?: string }>('POST', `${machinePath(id)}/exec`, {
-      body: { cmd, stdin, timeoutSeconds: 60 },
+      body: { cmd: ['set -e', ...lines].join('\n'), stdin, timeoutSeconds: 60 },
       timeoutMs: 90_000,
     })
     if (result.exitCode !== 0) throw new Error(`Couldn't set the sandbox's variables: ${(result.stderr ?? '').trim().slice(-300)}`)
@@ -306,15 +346,50 @@ const removeMachine = async (credentials: Credentials, id: string) => {
   }
 }
 
+/** Marks which create made a sandbox, to find one whose id never reached us. */
+const CREATE_LABEL = 'lunal-create'
+/** How long to go on trying to delete a failed create's sandbox: a create still running holds it off. */
+const CLEANUP_TIMEOUT_MS = 60 * 60_000
+
+/**
+ * Deletes what a failed create left, whose id its caller never learns. Waits
+ * for that a little while; past it, goes on trying in the background.
+ */
+const cleanUpCreate = async (credentials: Credentials, createId: string, externalId: string | undefined) => {
+  let id = externalId
+  const remove = async () => {
+    id ??= (await api(credentials)<{ machines: Machine[] }>('GET', '/machines', { query: { metadata: `${CREATE_LABEL}:${createId}` } }))
+      .machines[0]?.id
+    if (id) await removeMachine(credentials, id)
+  }
+  const passes = (error: unknown) => isBusy(error) || isPassing(error)
+  try {
+    await retryWhile(passes, remove)
+  } catch {
+    void retryWhile(passes, remove, CLEANUP_TIMEOUT_MS).catch((error: unknown) =>
+      console.warn(`[sandbox:${ID}] left behind`, id ?? `${CREATE_LABEL}:${createId}`, error instanceof Error ? error.message : error),
+    )
+  }
+}
+
 /** The idle pause to ask for: whole minutes, within what Instabox takes. Leases hold off a longer one. */
 const idlePauseS = (timeoutMs: number) => Math.min(IDLE_PAUSE_S, Math.max(MIN_IDLE_PAUSE_S, Math.ceil(timeoutMs / 60_000) * 60))
 
-/** Output with a note where it was cut: Instabox keeps the first 1 MiB, and only says so in `truncated`. */
-const outputOf = (text = '', truncated = false) =>
-  // A character cut in half at the end may leave it a few bytes short.
-  truncated && Buffer.byteLength(text) > MAX_OUTPUT_BYTES - 4 && Buffer.byteLength(text) <= MAX_OUTPUT_BYTES
-    ? `${text}\n[output truncated at ${MAX_OUTPUT_BYTES} bytes]`
-    : truncateOutput(text)
+/**
+ * Output with a note where it was cut. Instabox keeps the first 1 MiB of each
+ * stream and says only that one was cut: it's the one that long (a character
+ * cut in half may leave it a little short), else the longer.
+ */
+const outputsOf = ({ stdout = '', stderr = '', truncated = false }: { stdout?: string; stderr?: string; truncated?: boolean }) => {
+  const sizes = [stdout, stderr].map((text) => Buffer.byteLength(text))
+  const full = Math.min(MAX_OUTPUT_BYTES - 4, Math.max(...sizes))
+  const [out, err] = [stdout, stderr].map((text, i) =>
+    truncated && sizes[i]! >= full && sizes[i]! <= MAX_OUTPUT_BYTES
+      ? `${text}\n[output truncated at ${MAX_OUTPUT_BYTES} bytes]`
+      : truncateOutput(text),
+  )
+  return { stdout: out!, stderr: err! }
+}
 
 export const instaboxProvider: SandboxProvider = {
   info: {
@@ -367,6 +442,7 @@ export const instaboxProvider: SandboxProvider = {
       // A Mac has one size; Windows only some, each the same machine as Linux's.
       const spec = os === 'macos' ? SIZES.small : SIZES[input.size ?? 'small']
       const lifetimeS = Math.ceil(input.timeoutMs / 1000)
+      const createId = randomUUID()
       const { atCreate, inProfile } = splitVars(input.env ?? {}, os)
       const idleS = input.pauseWhenIdle && os !== 'macos' ? idlePauseS(input.timeoutMs) : IDLE_PAUSE_S
       const start = (pause: { autoSuspendAfterSeconds?: number }) =>
@@ -385,30 +461,31 @@ export const instaboxProvider: SandboxProvider = {
             ...(os === 'macos' && { acceptMinimumLease: true }),
             ...(Object.keys(atCreate).length > 0 && { env: atCreate }),
             ...pause,
-            metadata: input.labels,
+            metadata: { ...input.labels, [CREATE_LABEL]: createId },
             // One with a fixed lifetime is deleted at its end; one that pauses, or a Mac, lives until Lunal deletes it.
             ...(!input.pauseWhenIdle && !os && lifetimeS <= 86_400 && { deleteAfterSeconds: Math.max(60, lifetimeS) }),
           },
           timeoutMs: 60_000,
         })
-      const operation = await start(idleS === IDLE_PAUSE_S ? {} : { autoSuspendAfterSeconds: idleS }).catch((error: unknown) => {
-        // The free plan's idle pause is fixed. (A size over the plan has the same code: asked again, it's refused again.)
-        if (idleS === IDLE_PAUSE_S || !(error instanceof ProviderHttpError) || error.code !== 'spec_not_allowed') throw error
-        return start({})
-      })
-      let externalId = operation.machineId
+      let operation: Operation | undefined
+      let externalId: string | undefined
       try {
+        operation = await start(idleS === IDLE_PAUSE_S ? {} : { autoSuspendAfterSeconds: idleS }).catch((error: unknown) => {
+          // The free plan's idle pause is fixed. (A size over the plan has the same code: asked again, it's refused again.)
+          if (idleS === IDLE_PAUSE_S || !(error instanceof ProviderHttpError) || error.code !== 'spec_not_allowed') throw error
+          return start({})
+        })
+        externalId = operation.machineId
         const done = await settle(credentials, operation, os === 'macos' ? MAC_READY_TIMEOUT_MS : READY_TIMEOUT_MS)
         externalId = done.machineId ?? externalId
         if (!externalId) throw new Error('Instabox made no sandbox.')
-        if (Object.keys(inProfile).length) await writeProfileVars(credentials, externalId, inProfile)
+        // A snapshot, or a template saved from a sandbox, may hold another's variables.
+        const mayHoldVars = os !== 'macos' && (input.snapshot || (!os && input.template && input.template !== TEMPLATE))
+        if (Object.keys(inProfile).length || mayHoldVars) await writeProfileVars(credentials, externalId, inProfile)
       } catch (error) {
-        // The caller never learns its id, so it would be left behind, running.
-        if (externalId) {
-          await removeMachine(credentials, externalId).catch((failure: unknown) =>
-            console.warn(`[sandbox:${ID}] left behind`, externalId, failure instanceof Error ? failure.message : failure),
-          )
-        }
+        // A create that was refused made nothing; one whose answer was lost may have.
+        const refused = !operation && (!isPassing(error) || (error instanceof ProviderHttpError && error.status === 429))
+        if (!refused) await cleanUpCreate(credentials, createId, externalId)
         throw error
       }
       return { externalId, state: 'RUNNING' as const }
@@ -442,30 +519,26 @@ export const instaboxProvider: SandboxProvider = {
       )
       return {
         exitCode: result.exitCode,
-        stdout: outputOf(result.stdout, result.truncated),
-        stderr: outputOf(result.stderr, result.truncated),
+        ...outputsOf(result),
       }
     }),
 
   // Instabox pauses a full idle period after the lease ends, so the lease is that much shorter than the time asked for.
-  // One being paused or stopped still says it's running for a moment, and refuses the lease: then it's looked at again.
+  // One being paused, stopped or started refuses the lease, sometimes while it says it's running: then it's looked at again.
   keepAwake: (credentials, externalId, timeoutMs) =>
     call(async () => {
+      let state: MachineStatus | undefined
       const hold = async () => {
         const machine = await ensureRunning(credentials, externalId)
-        // A Mac is never paused, so there's nothing to hold off.
-        if (machine.suspendable === false) return
+        state = machine.state
         const idleS = machine.autoSuspendAfterSeconds ?? IDLE_PAUSE_S
+        // One that's never paused, as a Mac, has nothing to hold off.
+        if (machine.suspendable === false || idleS === 0) return
         const ttlSeconds = Math.min(3600, Math.max(30, Math.ceil(timeoutMs / 1000) - idleS))
         await api(credentials)('PUT', `${machinePath(externalId)}/activity-leases/${LEASE}`, { body: { ttlSeconds } })
       }
-      await whenFree(() =>
-        hold().catch((error: unknown) => {
-          // Paused or stopped since it was looked at.
-          if (isNotRunning(error)) return hold()
-          throw error
-        }),
-      )
+      const willRun = () => state !== 'error' && state !== 'deleting' && state !== 'deleted'
+      await retryWhile((error) => isBusy(error) || (isBetweenStates(error) && willRun()), hold)
     }),
 
   // Saved stopped: quick, and doesn't depend on live snapshots. Memory isn't saved either way.
