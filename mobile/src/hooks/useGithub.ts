@@ -46,12 +46,13 @@ export const useGithubStatus = () =>
 export const useRefreshGithub = () => {
   const queryClient = useQueryClient()
   return async () => {
-    void queryClient.invalidateQueries({ queryKey: REPOS_KEY })
-    return queryClient.fetchQuery({
+    const status = await queryClient.fetchQuery({
       queryKey: STATUS_KEY,
-      queryFn: () => api.get<GithubStatus>('/github'),
+      queryFn: () => api.get<GithubStatus>('/github?refresh=1'),
       staleTime: 0,
     })
+    void queryClient.invalidateQueries({ queryKey: REPOS_KEY })
+    return status
   }
 }
 
@@ -60,6 +61,7 @@ export const useGithubRepos = (enabled: boolean) =>
     queryKey: REPOS_KEY,
     queryFn: () => api.get<GithubRepo[]>('/github/repos'),
     enabled,
+    staleTime: 60_000,
   })
 
 /** A repo's branches, its default first. */

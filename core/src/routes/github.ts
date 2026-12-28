@@ -1,13 +1,21 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { requireAuth } from '../middleware/auth.js'
-import { completeGitHubConnection, disconnectGitHub, getGitHubStatus, listBranches, listRepos } from '../services/github-service.js'
+import {
+  clearRepoCache,
+  completeGitHubConnection,
+  disconnectGitHub,
+  getGitHubStatus,
+  listBranches,
+  listRepos,
+} from '../services/github-service.js'
 
 export const githubRouter = Router()
 githubRouter.use(requireAuth)
 
 /** Connection state, installations, and fresh connect/install URLs (each with a signed state). */
 githubRouter.get('/', async (req, res) => {
+  if (req.query.refresh === '1' || req.query.refresh === 'true') clearRepoCache(req.user!.id)
   res.json({ data: await getGitHubStatus(req.user!.id) })
 })
 
@@ -27,7 +35,9 @@ githubRouter.delete('/', async (req, res) => {
 })
 
 githubRouter.get('/repos', async (req, res) => {
-  res.json({ data: await listRepos(req.user!.id) })
+  const refresh = req.query.refresh === '1' || req.query.refresh === 'true'
+  const result = await listRepos(req.user!.id, { refresh })
+  res.json({ data: result.repos, meta: { partial: result.partial, truncated: result.truncated } })
 })
 
 /** A repo's branches, its default first: ?repo=owner/name. */
