@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { spawnSync, type ChildProcess } from 'node:child_process'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createInterface } from 'node:readline/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import crossSpawn from 'cross-spawn'
+import { CancelledError, claudeToken, runClaudeInTerminal } from './claude-login.js'
 
 /*
  * `lunal-cli login <agent>`: signs a coding agent in with your own plan and
@@ -21,8 +22,8 @@ interface Agent {
   name: string
   /** The plan it signs in with. */
   plan: string
-  /** Signs in and returns the login to paste. */
-  login(options: { device: boolean }): Promise<string>
+  /** Signs in and returns the login to paste (or `{ value, copied }` if already on the clipboard). */
+  login(options: { device: boolean }): Promise<string | { value: string; copied: boolean }>
 }
 
 const AGENTS: Record<string, Agent> = {
@@ -31,10 +32,17 @@ const AGENTS: Record<string, Agent> = {
     plan: 'Claude subscription',
     // Claude Code's own long-lived token (about a year): read from what `claude setup-token` prints.
     login: async () => {
-      const output = await runInTerminal(tool('claude', '@anthropic-ai/claude-code'), ['setup-token'])
+      const { output, fromClipboard } = await runInTerminal(tool('claude', '@anthropic-ai/claude-code'), ['setup-token'])
       const token = claudeToken(output)
-      if (!token) throw new Error('Claude Code didn’t print a token. Sign in with your Claude subscription when it asks.')
-      return token
+      if (!token) {
+        throw new Error(
+          process.platform === 'win32'
+            ? 'That isn’t a Claude Code token. Copy the whole `sk-ant-oat…` line it printed.'
+            : 'Claude Code didn’t print a token. Sign in with your Claude subscription when it asks.',
+        )
+      }
+      // Only skip copying if the clipboard already holds the exact cleaned token (no extra text/newlines).
+      return { value: token, copied: fromClipboard && output.trim() === token }
     },
   },
   codex: {
@@ -240,11 +248,11 @@ const run = (
   [command, ...pre]: string[],
   args: string[],
   env: Record<string, string>,
-  options: { cwd?: string; until?: () => Promise<boolean> } = {},
+  options: { cwd?: string; until?: () => Promise<boolean>; stdoutToStderr?: boolean } = {},
 ) =>
   new Promise<void>((resolve, reject) => {
     const child = crossSpawn(command!, [...pre, ...args], {
-      stdio: 'inherit',
+      stdio: options.stdoutToStderr ? ['inherit', 2, 2] : 'inherit',
       env: { ...process.env, ...env },
       cwd: options.cwd,
     })
@@ -301,54 +309,18 @@ const run = (
 
 /**
  * Runs it in a terminal of its own (its sign-in screen needs one), showing
- * everything here, and returns what it printed. Through `script`, which every
- * macOS and Linux has.
+ * everything here, and returns what it printed.
  */
-const runInTerminal = ([command, ...pre]: string[], args: string[]) =>
-  new Promise<string>((resolve, reject) => {
-    if (process.platform === 'win32') {
-      return reject(new Error(`On Windows, run \`${[command, ...pre, ...args].join(' ')}\` yourself and paste the token it prints.`))
-    }
-    const full = [command!, ...pre, ...args]
-    const quoted = full.map((part) => `'${part.replace(/'/g, `'\\''`)}'`).join(' ')
-    const [bin, scriptArgs] =
-      process.platform === 'darwin' ? ['script', ['-q', '/dev/null', ...full]] : ['script', ['-q', '-e', '-c', quoted, '/dev/null']]
-    const child = spawn(bin, scriptArgs as string[], { stdio: ['inherit', 'pipe', 'inherit'] })
-    running = child
-    let output = ''
-    let settled = false
-
-    const finish = (fn: () => void) => {
-      if (settled) return
-      settled = true
+const runInTerminal = (cmd: string[], args: string[]) =>
+  runClaudeInTerminal(cmd, args, {
+    runInteractive: (c, a) => run(c, a, {}, { stdoutToStderr: true }),
+    onChildStart: (child) => {
+      running = child
+    },
+    onChildEnd: (child) => {
       if (running === child) running = null
-      fn()
-    }
-
-    child.stdout!.on('data', (chunk: Buffer) => {
-      process.stderr.write(chunk)
-      output += chunk.toString('utf8')
-    })
-    child.on('error', (err) => {
-      finish(() => reject(err))
-    })
-    child.on('close', (code) => {
-      finish(() => (code === 0 ? resolve(output) : reject(new Error(`Sign-in didn’t finish (exit ${code}).`))))
-    })
+    },
   })
-
-/** The token in what `claude setup-token` printed: its screen's colors and line wraps taken out. */
-const claudeToken = (output: string) => {
-  // eslint-disable-next-line no-control-regex
-  const plain = output.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g, '')
-  const start = plain.lastIndexOf('sk-ant-oat')
-  if (start < 0) return null
-  // Spaces may come as cursor moves (taken out above), so the next line ("Store this token
-  // securely…") can run straight on from the token: cut where its words start, spaced or not.
-  const joined = plain.slice(start).replace(/\s+/g, '')
-  const end = joined.search(/Storethistoken/i)
-  return /^sk-ant-oat\d*-[\w-]{20,}/.exec(end < 0 ? joined : joined.slice(0, end))?.[0] ?? null
-}
 
 const readJson = async (file: string, missing: string) => {
   const text = await readFile(file, 'utf8').catch(() => {
@@ -449,8 +421,10 @@ const main = async () => {
   say(
     `Signing ${agent.name} in with your ${agent.plan}. This makes a new login just for Lunal: ${agent.name} on this machine stays as it is.\n`,
   )
-  const login = await agent.login({ device: values.device })
-  const copied = !values['no-copy'] && copy(login)
+  const result = await agent.login({ device: values.device })
+  const login = typeof result === 'string' ? result : result.value
+  const alreadyCopied = typeof result !== 'string' && result.copied
+  const copied = alreadyCopied || (!values['no-copy'] && copy(login))
   // Piped (lunal-cli login claude | …): just the login on stdout, nothing around it.
   if (!process.stdout.isTTY) {
     say(
@@ -474,6 +448,9 @@ const main = async () => {
 const paint = (code: string, text: string) => (process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b[${code}m${text}\x1b[0m` : text)
 
 main().catch((error: unknown) => {
+  if (error instanceof CancelledError) {
+    process.exit(error.exitCode)
+  }
   say(`\n${error instanceof Error ? error.message : String(error)}`)
   process.exit(1)
 })

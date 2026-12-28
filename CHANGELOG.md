@@ -12,6 +12,10 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Saved work comes back even if the base branch moved while the task slept, and a failed snapshot leaves no temporary commits behind.
 - Large environment and sandbox setups save instead of failing, and oversized request bodies say what's too large.
 
+## cli 0.1.0 - 2026-12-28
+
+- `lunal-cli login claude` works on Windows instead of asking you to run `claude setup-token` by hand.
+
 ## web 0.1.0-beta.36 - 2026-12-26
 
 - The students page at lunal.cloud/students is easier to follow: who can get the free year, what you need, two ways to verify, and how to renew.
