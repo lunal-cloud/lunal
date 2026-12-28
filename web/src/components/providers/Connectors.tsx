@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { IconAdd, IconArrowUpRight, IconDelete, IconEye, IconKey, IconMore, IconSync } from '@/icons'
+import { IconAdd, IconArrowUpRight, IconDelete, IconEye, IconKey, IconLink, IconMore, IconSync } from '@/icons'
 import CopyButton from '@/components/ui/CopyButton'
 import Dialog from '@/components/ui/Dialog'
 import api from '@/lib/api'
@@ -12,6 +12,7 @@ import ProviderMark from '@/components/providers/ProviderMark'
 import {
   useDeleteCredential,
   useDestroySandbox,
+  machineLabel,
   useVerifyCredential,
   type ConnectorInfo,
   type Credential,
@@ -21,6 +22,7 @@ import {
   type Sandbox,
 } from '@/hooks/useProviders'
 import { apiErrorCode, apiErrorMessage } from '@/lib/apiError'
+import { machineState } from '@/lib/machines'
 import { shortAge } from '@/lib/time'
 import { toast } from '@/lib/toast'
 import AgentLimits, { limitsAge, planName } from '@/components/agents/AgentLimits'
@@ -99,6 +101,7 @@ function ConnectorRow({
   sandboxes: Sandbox[]
   onOpen: (dialog: DialogState) => void
 }) {
+  const pairs = connector.connect === 'pairing'
   return (
     <li>
       <div className="flex items-center gap-3 py-3">
@@ -122,12 +125,18 @@ function ConnectorRow({
           </p>
         </div>
         {keys.length > 0 ? (
-          <Button size="sm" variant="ghost" icon={<IconAdd />} aria-label="Add key" onClick={() => onOpen({ kind, connector })}>
-            <PhoneText phone="Key">Add key</PhoneText>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<IconAdd />}
+            aria-label={pairs ? 'Add machine' : 'Add key'}
+            onClick={() => onOpen({ kind, connector })}
+          >
+            <PhoneText phone={pairs ? 'Machine' : 'Key'}>{pairs ? 'Add machine' : 'Add key'}</PhoneText>
           </Button>
         ) : (
           <Button size="sm" onClick={() => onOpen({ kind, connector })}>
-            Connect
+            {pairs ? 'Add machine' : 'Connect'}
           </Button>
         )}
       </div>
@@ -172,17 +181,19 @@ function KeyRow({
   const remove = useDeleteCredential()
   const valid = credential.status === 'VALID'
   const limits = credential.limits
+  /** The user's own machine: paired, with no key to show or replace. */
+  const machine = credential.machine
 
   const onVerify = async () => {
     try {
       const result = await verify.mutateAsync(credential.id)
-      if (result.status === 'VALID') toast.success(`${name} key works`)
+      if (result.status === 'VALID') toast.success(machine ? `${credential.label} is online` : `${name} key works`)
       else
         toast.error(`${name} rejected this key`, {
           description: 'Update it with a new key.',
         })
     } catch (error) {
-      toast.error(`Couldn't check ${name}`, {
+      toast.error(machine ? `Couldn't reach ${credential.label}` : `Couldn't check ${name}`, {
         description: apiErrorMessage(error),
       })
     }
@@ -204,10 +215,13 @@ function KeyRow({
   const onRemove = async () => {
     const ok = await confirm({
       title: `Remove “${credential.label}”?`,
-      description:
-        activeSandboxes > 0
-          ? `This also stops ${activeSandboxes} running sandbox${activeSandboxes === 1 ? '' : 'es'} on ${name}. Tasks using this key won't start until you add another.`
-          : `Tasks using this ${name} key won't start until you add another.`,
+      description: machine ? (
+        <RemoveMachineNote online={machine.online} />
+      ) : activeSandboxes > 0 ? (
+        `This also stops ${activeSandboxes} running sandbox${activeSandboxes === 1 ? '' : 'es'} on ${name}. Tasks using this key won't start until you add another.`
+      ) : (
+        `Tasks using this ${name} key won't start until you add another.`
+      ),
       confirmLabel: 'Remove',
     })
     if (!ok) return
@@ -227,12 +241,18 @@ function KeyRow({
   return (
     <li className="border-t border-border py-2.5 first:border-t-0">
       <div className="flex items-center gap-2">
-        <Dot className={valid ? 'text-success' : 'text-danger'} />
+        <Dot className={!valid ? 'text-danger' : machine?.online === false ? 'text-fg-faint' : 'text-success'} />
         <div className="min-w-0 flex-1">
           <p className="flex min-w-0 items-center gap-2 text-[13px]">
             <span className="truncate font-medium">{credential.label}</span>
-            {/* Not on a phone: the label needs its room. */}
-            <span className="shrink-0 font-mono text-[12px] text-fg-subtle max-sm:hidden">••••{credential.hint}</span>
+            {machine ? (
+              <span className="truncate text-[12px] text-fg-subtle">
+                {machineLabel(machine)} · {machineState(machine)}
+              </span>
+            ) : (
+              // Not on a phone: the label needs its room.
+              <span className="shrink-0 font-mono text-[12px] text-fg-subtle max-sm:hidden">••••{credential.hint}</span>
+            )}
             {isSandbox && activeSandboxes > 0 && (
               <span className="shrink-0 rounded-[5px] bg-success-soft px-1.5 py-px text-[11.5px] font-medium text-success tabular-nums">
                 {activeSandboxes} running
@@ -260,7 +280,7 @@ function KeyRow({
         )}
         {!valid && (
           <Button size="sm" onClick={onReplace}>
-            Update key
+            {machine ? 'Pair again' : 'Update key'}
           </Button>
         )}
         <Menu
@@ -271,13 +291,15 @@ function KeyRow({
           )}
         >
           <MenuItem icon={<IconSync />} onSelect={onVerify}>
-            {credential.kind === 'AGENT' ? 'Check key and usage' : 'Check key'}
+            {machine ? 'Check connection' : credential.kind === 'AGENT' ? 'Check key and usage' : 'Check key'}
           </MenuItem>
-          <MenuItem icon={<IconEye />} onSelect={() => void onShow()}>
-            Show key
-          </MenuItem>
-          <MenuItem icon={<IconKey />} onSelect={onReplace}>
-            Replace key
+          {!machine && (
+            <MenuItem icon={<IconEye />} onSelect={() => void onShow()}>
+              Show key
+            </MenuItem>
+          )}
+          <MenuItem icon={machine ? <IconLink /> : <IconKey />} onSelect={onReplace}>
+            {machine ? 'Pair again' : 'Replace key'}
           </MenuItem>
           <MenuSeparator />
           <MenuItem icon={<IconDelete />} danger onSelect={onRemove}>
@@ -308,6 +330,18 @@ function KeyRow({
         </div>
       </Dialog>
     </li>
+  )
+}
+
+/** What happens to a removed machine's containers: an offline one keeps them until they're deleted there. */
+function RemoveMachineNote({ online }: { online: boolean }) {
+  if (online) return <>Its containers are deleted, with any work in them that wasn’t pushed.</>
+  return (
+    <>
+      It’s offline, so its containers stay on it, and its tasks can’t use them any more. They’re stopped when its worker is back. To delete
+      them, run <code className="font-mono text-[12px] text-foreground">npx lunal-cli@latest worker remove</code> on it. To keep its tasks,
+      use Pair again instead.
+    </>
   )
 }
 

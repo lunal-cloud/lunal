@@ -12,6 +12,8 @@ import { errorHandler, notFound } from './middleware/error.js'
 import { authRouter } from './routes/auth.js'
 import { catalogRouter } from './routes/catalog.js'
 import { credentialsRouter } from './routes/credentials.js'
+import { machinesRouter } from './routes/machines.js'
+import { workerRouter } from './routes/worker.js'
 import { githubRouter } from './routes/github.js'
 import { slackRouter } from './routes/slack.js'
 import { sandboxesRouter } from './routes/sandboxes.js'
@@ -57,6 +59,9 @@ app.use('/daemon', rateLimit({ windowMs: 60_000, limit: 300, standardHeaders: 'd
 // git's GitHub logins for a sandbox, behind its own token: no CORS, no session.
 app.use('/sandbox-git', rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: 'draft-8', legacyHeaders: false }), sandboxGitRouter)
 
+// A user's own machine pairing itself, behind a one-time code or its token: no CORS, no session.
+app.use('/worker', rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false }), workerRouter)
+
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok' })
 })
@@ -101,6 +106,7 @@ app.use(
 app.use('/api/auth', authRouter)
 app.use('/api', catalogRouter)
 app.use('/api/credentials', credentialsRouter)
+app.use('/api/machines', machinesRouter)
 app.use('/api/github', githubRouter)
 app.use('/api/slack', slackRouter)
 app.use('/api/sandboxes', sandboxesRouter)

@@ -17,6 +17,7 @@ describe('toHttpError', () => {
     ['dns', 503, 'provider_dns_failed'],
     ['timeout', 504, 'provider_timeout'],
     ['unavailable', 503, 'provider_unavailable'],
+    ['offline', 503, 'machine_offline'],
     ['unknown', 502, 'provider_error'],
   ] as const)('%s → %i %s', (kind, status, code) => {
     vi.spyOn(console, 'error').mockImplementation(() => {})

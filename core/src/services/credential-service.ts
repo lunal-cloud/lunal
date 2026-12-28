@@ -11,6 +11,8 @@ import { prisma } from '../lib/prisma.js'
 import { toHttpError } from '../sandbox/errors.js'
 import { getProvider } from '../sandbox/registry.js'
 import { errorReason } from '../lib/error-reason.js'
+import { disconnectMachine } from './machine-gateway.js'
+import type { MachineStatus } from './machine-service.js'
 import { discovering } from './model-discovery-state.js'
 import {
   ProviderError,
@@ -24,13 +26,18 @@ import {
   type SizeOption,
 } from '../sandbox/types.js'
 
-const MAX_CREDENTIALS_PER_USER = 20
+export const MAX_CREDENTIALS_PER_USER = 20
 const ACTIVE_STATUSES = ['STARTING', 'RUNNING', 'STOPPED'] as const
 
-const isUniqueViolation = (error: unknown) => typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002'
+export const isUniqueViolation = (error: unknown) =>
+  typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002'
 
 /** AAD for the encrypted secret: a row's ciphertext only decrypts for its own user + provider. */
 const secretContext = (userId: string, provider: string) => `provider-credential:${userId}:${provider}`
+
+/** The credential fields as stored: encrypted, for this user and provider only. */
+export const sealCredentials = (userId: string, provider: string, credentials: Credentials) =>
+  encrypt(JSON.stringify(credentials), secretContext(userId, provider))
 
 export const requireProvider = (id: string): SandboxProvider => {
   const provider = getProvider(id)
@@ -114,6 +121,13 @@ const parseFields = (provider: Connector, fields: unknown): Credentials => {
   return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => !!entry[1]))
 }
 
+/** A machine is paired, not given a key: there's none to enter, show or replace. */
+const requireKeyed = (provider: Connector) => {
+  if (provider.info.connect === 'pairing') {
+    throw badRequest('pairing_required', `${provider.info.name} is connected by pairing it, not with a key.`)
+  }
+}
+
 const hintFor = (provider: Connector, credentials: Credentials) =>
   provider.hint?.(credentials) ?? (credentials[provider.info.primaryField] ?? '').slice(-4)
 
@@ -134,7 +148,7 @@ const verifyWithProvider = async (provider: Connector, credentials: Credentials)
   }
 }
 
-export const toCredentialDto = (credential: ProviderCredential) => ({
+export const toCredentialDto = (credential: ProviderCredential, machine: MachineStatus | null = null) => ({
   id: credential.id,
   kind: credential.kind,
   provider: credential.provider,
@@ -154,6 +168,8 @@ export const toCredentialDto = (credential: ProviderCredential) => ({
    * short-lived sandbox. Set as the read starts, so the listing that started it already says so.
    */
   modelsDiscovering: modelReads.has(credential.id) || discovering.has(credential.id),
+  /** Your own machine: what it has, and whether its worker is connected. */
+  machine,
   createdAt: credential.createdAt,
 })
 
@@ -173,6 +189,14 @@ export const getCredential = async (userId: string, id: string, kind?: Credentia
 /** Decrypts a stored credential. Only call right before a provider request. */
 export const revealCredentials = (credential: ProviderCredential): Credentials =>
   JSON.parse(decrypt(credential.secret, secretContext(credential.userId, credential.provider)))
+
+/** The key's saved fields, for its owner to see. */
+export const showCredential = async (userId: string, id: string) => {
+  const credential = await getCredential(userId, id)
+  const connector = credential.kind === 'SANDBOX' ? getProvider(credential.provider) : undefined
+  if (connector) requireKeyed(connector)
+  return revealCredentials(credential)
+}
 
 const labelTaken = () => conflict('label_taken', 'You already have a credential with that name.')
 
@@ -297,6 +321,7 @@ export const createCredential = async (
   input: { kind: CredentialKind; provider: string; label?: string; fields: unknown },
 ) => {
   const provider = requireConnector(input.kind, input.provider)
+  requireKeyed(provider)
   const credentials = parseFields(provider, input.fields)
 
   const count = await prisma.providerCredential.count({ where: { userId } })
@@ -315,7 +340,7 @@ export const createCredential = async (
         kind: input.kind,
         provider: provider.info.id,
         label: input.label?.trim() || provider.info.name,
-        secret: encrypt(JSON.stringify(credentials), secretContext(userId, provider.info.id)),
+        secret: sealCredentials(userId, provider.info.id, credentials),
         hint: hintFor(provider, credentials),
         status: 'VALID',
         lastVerifiedAt: new Date(),
@@ -340,10 +365,11 @@ export const updateCredential = async (userId: string, id: string, input: { labe
 
   let secretUpdate = {}
   if (input.fields !== undefined) {
+    requireKeyed(provider)
     const credentials = parseFields(provider, input.fields)
     await verifyWithProvider(provider, credentials)
     secretUpdate = {
-      secret: encrypt(JSON.stringify(credentials), secretContext(userId, provider.info.id)),
+      secret: sealCredentials(userId, provider.info.id, credentials),
       hint: hintFor(provider, credentials),
       status: 'VALID' as const,
       lastVerifiedAt: new Date(),
@@ -466,6 +492,7 @@ export const deleteCredential = async (
   options: { destroySandboxes: boolean },
 ) => {
   const credential = await getCredential(userId, id)
+  const machine = await prisma.machine.findUnique({ where: { credentialId: id }, select: { id: true } })
   const active = await prisma.sandbox.findMany({
     where: { credentialId: id, status: { in: [...ACTIVE_STATUSES] } },
     select: { id: true },
@@ -483,6 +510,8 @@ export const deleteCredential = async (
   }
 
   await prisma.providerCredential.delete({ where: { id: credential.id } })
+  // Its worker's token went with it.
+  if (machine) disconnectMachine(machine.id, 'machine removed')
 }
 
 /** An account's limits change rarely: asked at most this often. */
@@ -508,7 +537,7 @@ const LIMIT_WORDS = /(limit|quota|exceed|maximum|\bmax\b|too (large|big|many)|no
  * The smallest size is never locked this way: failing that is something else.
  */
 export const noteSizeRejected = async (credentialId: string, size: SizeOption, error: unknown) => {
-  if (!(error instanceof ProviderError) || ['auth', 'not_found', 'rate_limited', 'timeout', 'dns'].includes(error.kind)) return
+  if (!(error instanceof ProviderError) || ['auth', 'not_found', 'rate_limited', 'timeout', 'dns', 'offline'].includes(error.kind)) return
   const reason = errorReason(error.cause ?? error)
   if (!RESOURCE_WORDS.test(reason) || !LIMIT_WORDS.test(reason)) return
   const credential = await prisma.providerCredential.findUnique({ where: { id: credentialId } })

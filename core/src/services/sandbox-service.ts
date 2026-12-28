@@ -233,7 +233,7 @@ export const createSandbox = async (userId: string, input: CreateSandboxRequest)
   if (option && platform?.sizes && !platform.sizes.includes(option.id)) {
     throw badRequest('size_unavailable', `${osName(platform.os)} on ${provider.info.name} doesn’t come in this size. Pick another.`)
   }
-  if (option?.unavailable) {
+  if (option?.unavailable && !provider.clampsSize) {
     const cap = credential.sizeCap as { reason?: string } | null
     const why = option.unavailable === OVER_ACCOUNT_LIMIT && cap?.reason ? `${provider.info.name}: ${cap.reason}` : option.unavailable
     throw badRequest('size_unavailable', `${why}. Pick a smaller size.`)

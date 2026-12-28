@@ -32,6 +32,7 @@ export const CONNECTOR_TAGLINES: Record<string, string> = {
   islo: 'Persistent sandboxes',
   koyeb: 'Scales to zero when idle',
   langsmith: 'Persistent microVMs',
+  machine: 'Docker on your Linux box',
   maritime: 'Linux, billed per second',
   modal: 'Containers, GPUs too',
   morph: 'VMs that branch quickly',

@@ -29,13 +29,22 @@ importers:
       cross-spawn:
         specifier: ^7.0.6
         version: 7.0.6
+      ws:
+        specifier: 8.18.3
+        version: 8.18.3(bufferutil@4.2.0)(utf-8-validate@6.1.0)
     devDependencies:
+      '@lunal/shared':
+        specifier: workspace:*
+        version: link:../shared
       '@types/cross-spawn':
         specifier: ^6.0.6
         version: 6.0.6
       '@types/node':
         specifier: ^22.20.5
         version: 22.20.5
+      '@types/ws':
+        specifier: 8.18.1
+        version: 8.18.1
       typescript:
         specifier: ~7.0.2
         version: 7.0.2
@@ -10699,7 +10708,7 @@ snapshots:
       ignore: 7.0.17
       strip-ansi: 7.2.0
       typescript: 7.0.2
-      ws: 8.22.2(bufferutil@4.2.0)(utf-8-validate@6.1.0)
+      ws: 8.23.1(bufferutil@4.2.0)(utf-8-validate@6.1.0)
       yazl: 3.3.1
     transitivePeerDependencies:
       - bufferutil
@@ -13871,7 +13880,7 @@ snapshots:
 
   '@tensorlakeai/tensorlake@0.6.2(bufferutil@4.2.0)(utf-8-validate@6.1.0)':
     dependencies:
-      ws: 8.22.2(bufferutil@4.2.0)(utf-8-validate@6.1.0)
+      ws: 8.23.1(bufferutil@4.2.0)(utf-8-validate@6.1.0)
     optionalDependencies:
       '@tensorlakeai/native-darwin-arm64': 0.6.2
       '@tensorlakeai/native-linux-arm64-gnu': 0.6.2
@@ -14206,7 +14215,7 @@ snapshots:
 
   '@upstash/box@0.8.3(bufferutil@4.2.0)(utf-8-validate@6.1.0)(zod@4.6.7)':
     dependencies:
-      ws: 8.22.2(bufferutil@4.2.0)(utf-8-validate@6.1.0)
+      ws: 8.23.1(bufferutil@4.2.0)(utf-8-validate@6.1.0)
       zod: 4.6.7
       zod-to-json-schema: 3.25.2(zod@4.6.7)
     transitivePeerDependencies:

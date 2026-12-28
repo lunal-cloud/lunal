@@ -80,6 +80,7 @@ model User {
   slackAuditActions        SlackAdminAuditEvent[]  @relation("SlackAuditActor")
   slackAuditTargets        SlackAdminAuditEvent[]  @relation("SlackAuditTarget")
   slackTaskBindings       SlackTaskBinding[]
+  machinePairings          MachinePairing[]
 
   @@index([email])
 }
@@ -145,9 +146,45 @@ model ProviderCredential {
 
   sandboxes            Sandbox[]
   environmentSnapshots EnvironmentSnapshot[]
+  machine              Machine?
+  machinePairings      MachinePairing[]
 
   @@unique([userId, label])
   @@index([userId, kind, provider])
+}
+
+/// A machine the user owns, paired as a sandbox provider: its worker (`lunal-cli worker`)
+/// connects with a token and runs each sandbox in a Docker container.
+model Machine {
+  id            String             @id
+  credentialId  String             @unique
+  credential    ProviderCredential @relation(fields: [credentialId], references: [id], onDelete: Cascade)
+  /// SHA-256 of the worker's token. Replaced when it's paired again.
+  tokenHash     String
+  hostname      String
+  cpus          Int
+  memoryGB      Int
+  workerVersion String
+  /// When its worker was last connected, to about a minute.
+  lastSeenAt    DateTime           @default(now())
+  createdAt     DateTime           @default(now())
+}
+
+/// A code that pairs a machine: short-lived and used once.
+model MachinePairing {
+  id           String              @id @default(cuid())
+  userId       String
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// SHA-256 of the code.
+  codeHash     String              @unique
+  /// The machine to pair again; for a new one, null until the code is used.
+  credentialId String?
+  credential   ProviderCredential? @relation(fields: [credentialId], references: [id], onDelete: Cascade)
+  expiresAt    DateTime
+  usedAt       DateTime?
+  createdAt    DateTime            @default(now())
+
+  @@index([userId])
 }
 
 enum SandboxStatus {

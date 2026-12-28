@@ -7,6 +7,7 @@ import { ensureAgentInstalled } from './agent-run-service.js'
 import { agentSetup, keepRefreshedLogin } from './credential-service.js'
 import { followDaemon } from './daemon-gateway.js'
 import { callSandbox } from './daemon-service.js'
+import { MACHINE_PROVIDER, machineStatuses } from './machine-service.js'
 import { discovering } from './model-discovery-state.js'
 import { createSandbox, destroySandbox } from './sandbox-service.js'
 
@@ -48,9 +49,12 @@ const sandboxKeyFor = async (userId: string) => {
   const keys = await prisma.providerCredential.findMany({
     where: { userId, kind: 'SANDBOX', status: 'VALID' },
     orderBy: { createdAt: 'asc' },
-    select: { id: true },
+    select: { id: true, provider: true },
   })
-  return keys.find((key) => key.id === user?.defaultSandboxCredentialId)?.id ?? keys[0]?.id ?? null
+  // Not on a machine of the user's own that's off.
+  const machines = await machineStatuses(keys.filter((key) => key.provider === MACHINE_PROVIDER).map((key) => key.id))
+  const usable = keys.filter((key) => machines.get(key.id)?.online !== false)
+  return usable.find((key) => key.id === user?.defaultSandboxCredentialId)?.id ?? usable[0]?.id ?? null
 }
 
 const discover = async (credential: ProviderCredential) => {

@@ -34,6 +34,8 @@ export interface ConnectorInfo {
   fields: CredentialField[]
   /** The secret field whose last 4 chars are shown as the credential hint. */
   primaryField: string
+  /** Connects by pairing a machine (machine-service.ts), not with a key: its credential has no fields to fill in, show or replace. */
+  connect?: 'pairing'
 }
 
 export interface Connector {
@@ -59,6 +61,8 @@ export interface SizeLimits {
   allowed?: Machine[]
   /** Operating systems the provider runs but this account's plan doesn't, each with why, short ("Needs Pro plan"). */
   lockedPlatforms?: Partial<Record<Exclude<SandboxOs, 'linux'>, string>>
+  /** What sets these limits, as a locked size says it ("Plan max …"); the account's plan when left out. */
+  source?: 'Plan' | 'Machine'
 }
 
 /** Machine sizes users pick per task, smallest first; each provider maps them to its own resources. */
@@ -116,7 +120,7 @@ export const withinLimits = (sizes: SizeOption[], limits: SizeLimits): SizeOptio
       .filter(Boolean)
       .join(' / ')
     // Short: it's shown as a badge beside the size.
-    return { ...size, unavailable: `Plan max ${max}` }
+    return { ...size, unavailable: `${limits.source ?? 'Plan'} max ${max}` }
   })
 
 /** The smallest size a provider turned down as too big for an account, and its words for why. */
@@ -251,6 +255,10 @@ export interface BrowserUrl {
 
 export interface SandboxProvider extends Connector {
   info: ProviderInfo
+  /** For the user's own machine, which can be off: whether it can be reached now. Absent: always. */
+  online?(credentials: Credentials): boolean
+  /** Starts a size past the limits as the biggest it can, instead of failing: a paired machine can be replaced by a smaller one. */
+  clampsSize?: true
   create(credentials: Credentials, input: CreateSandboxInput): Promise<CreatedSandbox>
   getState(credentials: Credentials, externalId: string): Promise<SandboxState>
   /** Runs one command and waits for it. Only for starting the daemon: everything else goes through it. */
@@ -310,6 +318,8 @@ export type ProviderErrorKind =
   | 'dns'
   /** The account's sandboxes can't reach the internet, which Lunal's daemon needs to connect. */
   | 'network_limited'
+  /** The user's own machine isn't connected. Its sandboxes are as they were, only out of reach. */
+  | 'offline'
   | 'unknown'
 
 /** Normalized error every adapter throws, whatever its SDK throws. */

@@ -9,6 +9,7 @@ const calls: string[] = []
 const db = {
   user: { findUnique: vi.fn() },
   providerCredential: { findMany: vi.fn(), update: vi.fn() },
+  machine: { findMany: vi.fn() },
 }
 const callSandbox = vi.fn()
 const createSandbox = vi.fn()
@@ -35,6 +36,9 @@ vi.mock('../src/services/sandbox-service.js', () => ({
 }))
 
 const key = (id: string, provider = 'claude-code') => ({ id, userId: 'u1', kind: 'AGENT', status: 'VALID', provider }) as never
+
+const isMachineOnline = vi.fn()
+vi.mock('../src/services/machine-gateway.js', () => ({ isMachineOnline: (id: string) => isMachineOnline(id), disconnectMachine: vi.fn() }))
 
 const load = async () => {
   vi.resetModules()
@@ -68,6 +72,20 @@ describe('discoverModels', () => {
       where: { id: 'k1' },
       data: { models: [{ id: 'opus', label: 'Opus 5.5' }], commands: [{ name: 'init' }] },
     })
+  })
+
+  test('skips a machine that’s off, even as the default', async () => {
+    db.providerCredential.findMany.mockResolvedValue([
+      { id: 'sb1', provider: 'modal' },
+      { id: 'sb2', provider: 'machine' },
+    ])
+    db.machine.findMany.mockResolvedValue([{ id: 'm1', credentialId: 'sb2' }])
+    isMachineOnline.mockReturnValue(false)
+    await (await load()).discoverModels(key('k1'))
+    expect(createSandbox.mock.calls[0]![1]).toMatchObject({ credentialId: 'sb1' })
+    isMachineOnline.mockReturnValue(true)
+    await (await load()).discoverModels(key('k1'))
+    expect(createSandbox.mock.calls[1]![1]).toMatchObject({ credentialId: 'sb2' })
   })
 
   test('ends the sandbox when the agent fails, and keeps the old list', async () => {

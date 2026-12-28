@@ -1,7 +1,7 @@
 {
   "name": "lunal-cli",
-  "version": "0.1.3",
-  "description": "Sign your coding agents in to Lunal with your own plans.",
+  "version": "0.2.0",
+  "description": "Sign your coding agents in to Lunal with your own plans, and run tasks on your own machine.",
   "repository": {
     "type": "git",
     "url": "https://github.com/lunal-cloud/lunal.git",
@@ -25,11 +25,14 @@
     "start": "node dist/main.js"
   },
   "devDependencies": {
+    "@lunal/shared": "workspace:*",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^22.20.5",
+    "@types/ws": "8.18.1",
     "typescript": "~7.0.2"
   },
   "dependencies": {
-    "cross-spawn": "^7.0.6"
+    "cross-spawn": "^7.0.6",
+    "ws": "8.18.3"
   }
 }

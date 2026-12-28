@@ -19,6 +19,7 @@ import {
   useActiveSandboxes,
   useAgentCatalog,
   useCredentials,
+  machineLabel,
   useDeleteCredential,
   useProviderCatalog,
   useVerifyCredential,
@@ -26,6 +27,7 @@ import {
 import { useRefresh } from '@/hooks/useRefresh'
 import { apiErrorCode, apiErrorMessage } from '@/lib/api'
 import { confirmDestructive, haptics, notify } from '@/lib/feedback'
+import { machineState } from '@/lib/machines'
 import { monoFont, useColors } from '@/lib/theme'
 
 /** The key form (app/connect.tsx): a new key, or one in place of `credential`. */
@@ -52,6 +54,7 @@ export default function Connector() {
     )
   }
   const keys = credentials.data.filter((key) => key.kind === kind && key.provider === provider)
+  const pairs = connector.connect === 'pairing'
   return (
     <>
       <Stack.Screen options={{ title: connector.name }} />
@@ -61,7 +64,7 @@ export default function Connector() {
           <Text style={[styles.about, { color: c.fgMuted }]}>{connector.description}</Text>
         </View>
         {keys.length > 0 && (
-          <Section title={keys.length > 1 ? 'Keys' : 'Key'}>
+          <Section title={`${pairs ? 'Machine' : 'Key'}${keys.length > 1 ? 's' : ''}`}>
             {keys.map((key, i) => (
               <Key
                 key={key.id}
@@ -75,7 +78,7 @@ export default function Connector() {
         )}
         <Button
           variant={keys.length ? 'secondary' : 'primary'}
-          label={keys.length ? 'Add another key' : 'Connect'}
+          label={pairs ? 'Add machine' : keys.length ? 'Add another key' : 'Connect'}
           icon={keys.length ? <Icon ios="plus" md="add" size={16} color={c.foreground} /> : undefined}
           onPress={() => openForm(kind, provider)}
         />
@@ -94,7 +97,7 @@ export default function Connector() {
   )
 }
 
-/** A key: how it is, what its account has left, and (⋯) what can be done with it. */
+/** A key, or a machine of the user's own: how it is, what its account has left, and (⋯) what can be done with it. */
 function Key({
   credential,
   connector,
@@ -112,6 +115,8 @@ function Key({
   const valid = credential.status === 'VALID'
   const agent = credential.kind === 'AGENT'
   const limits = credential.limits
+  /** Paired, with no key to show or replace. */
+  const machine = credential.machine
   const replace = () => openForm(credential.kind, connector.id, credential.id)
 
   const check = async () => {
@@ -122,7 +127,7 @@ function Key({
       notify(`${connector.name} rejected this key`, 'Replace it with a new one.')
     } catch (error) {
       haptics.error()
-      notify(`Couldn't check ${connector.name}`, apiErrorMessage(error))
+      notify(machine ? `Couldn't reach ${credential.label}` : `Couldn't check ${connector.name}`, apiErrorMessage(error))
     }
   }
   const destroy = async () => {
@@ -130,7 +135,11 @@ function Key({
     if (
       !(await confirmDestructive(
         `Remove “${credential.label}”?`,
-        `${stops}Tasks using this ${connector.name} key won't start until you add another.`,
+        machine
+          ? machine.online
+            ? 'Its containers are deleted, with any work in them that wasn’t pushed.'
+            : 'It’s offline, so its containers stay on it, and its tasks can’t use them any more. They’re stopped when its worker is back. To delete them, run `npx lunal-cli@latest worker remove` on it. To keep its tasks, use Pair again instead.'
+          : `${stops}Tasks using this ${connector.name} key won't start until you add another.`,
         'Remove',
       ))
     )
@@ -151,16 +160,20 @@ function Key({
   const options = () =>
     showActions(credential.label, [
       {
-        label: agent ? 'Check key and usage' : 'Check key',
+        label: machine ? 'Check connection' : agent ? 'Check key and usage' : 'Check key',
         icon: <Icon ios="arrow.clockwise" md="refresh" color={c.fgMuted} />,
         onPress: () => void check(),
       },
-      {
-        label: 'Show key',
-        icon: <Icon ios="eye" md="visibility" color={c.fgMuted} />,
-        onPress: () => router.push({ pathname: '/reveal', params: { id: credential.id } }),
-      },
-      { label: 'Replace key', icon: <Icon ios="key" md="key" color={c.fgMuted} />, onPress: replace },
+      ...(machine
+        ? [{ label: 'Pair again', icon: <Icon ios="link" md="link" color={c.fgMuted} />, onPress: replace }]
+        : [
+            {
+              label: 'Show key',
+              icon: <Icon ios="eye" md="visibility" color={c.fgMuted} />,
+              onPress: () => router.push({ pathname: '/reveal', params: { id: credential.id } }),
+            },
+            { label: 'Replace key', icon: <Icon ios="key" md="key" color={c.fgMuted} />, onPress: replace },
+          ]),
       {
         label: 'Remove',
         icon: <Icon ios="trash" md="delete" color={c.danger} />,
@@ -171,6 +184,8 @@ function Key({
     ])
 
   const facts = [
+    machine && machineLabel(machine),
+    machine && machineState(machine),
     limits?.plan && `${planName(limits.plan)} plan`,
     running > 0 && `${running} sandbox${running === 1 ? '' : 'es'}`,
     limits && `Updated ${limitsAge(limits)}`,
@@ -180,11 +195,11 @@ function Key({
   return (
     <View style={[styles.key, !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border }]}>
       <View style={styles.top}>
-        <View style={[styles.dot, { backgroundColor: valid ? c.success : c.danger }]} />
+        <View style={[styles.dot, { backgroundColor: !valid ? c.danger : machine?.online === false ? c.fgFaint : c.success }]} />
         <Text numberOfLines={1} style={[styles.label, { color: c.foreground }]}>
           {credential.label}
         </Text>
-        <Text style={[styles.hint, { color: c.fgSubtle }]}>••••{credential.hint}</Text>
+        {!machine && <Text style={[styles.hint, { color: c.fgSubtle }]}>••••{credential.hint}</Text>}
         <IconButton label={`${credential.label} options`} ios="ellipsis" md="more_horiz" loading={verify.isPending} onPress={options} />
       </View>
       {valid ? (
@@ -195,7 +210,7 @@ function Key({
         <>
           <Text style={[styles.line, { color: c.danger }]}>{credential.lastError || 'This key stopped working.'}</Text>
           <View style={styles.fix}>
-            <Button small label="Replace key" onPress={replace} />
+            <Button small label={machine ? 'Pair again' : 'Replace key'} onPress={replace} />
           </View>
         </>
       )}

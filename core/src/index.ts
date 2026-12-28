@@ -8,6 +8,7 @@ import { refreshModelList } from './agents/model-list.js'
 import { env } from './config/env.js'
 import { prisma } from './lib/prisma.js'
 import { closeDaemonConnections, handleDaemonUpgrade } from './services/daemon-gateway.js'
+import { closeMachineConnections, handleWorkerUpgrade } from './services/machine-gateway.js'
 import { serveAgentDesktops } from './services/desktop-service.js'
 import { loadLegacyTokenCutoff } from './services/sandbox-tokens.js'
 import { startSandboxSweeper } from './services/sandbox-cleanup.js'
@@ -33,7 +34,7 @@ const terminals = createTerminalServer()
 const devtools = createDevtoolsServer()
 usePreviewDevtools(devtools)
 server.on('upgrade', (req, socket, head) => {
-  if (handlePreviewUpgrade(req, socket, head) || handleDaemonUpgrade(req, socket, head)) return
+  if (handlePreviewUpgrade(req, socket, head) || handleDaemonUpgrade(req, socket, head) || handleWorkerUpgrade(req, socket, head)) return
   if (terminals.handleUpgrade(req, socket, head) || devtools.handleUpgrade(req, socket, head)) return
   socket.write('HTTP/1.1 404 Not Found\r\n\r\n')
   socket.destroy()
@@ -43,6 +44,7 @@ const shutdown = (signal: string) => {
   console.log(`${signal} received, shutting down`)
   // Daemons reconnect to whichever instance comes up next.
   closeDaemonConnections()
+  closeMachineConnections()
   // Open terminals would otherwise keep the server from closing.
   for (const client of [...terminals.wss.clients, ...devtools.wss.clients]) client.close(1001, 'shutting down')
   server.close(async () => {

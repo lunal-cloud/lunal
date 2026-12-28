@@ -45,7 +45,14 @@ export default function Connect() {
     <>
       <Stack.Screen
         options={{
-          title: connector ? (credential ? `Update ${connector.name} key` : `Connect ${connector.name}`) : '',
+          title:
+            connector?.connect === 'pairing'
+              ? connector.name
+              : connector
+                ? credential
+                  ? `Update ${connector.name} key`
+                  : `Connect ${connector.name}`
+                : '',
           headerLeft: () => (
             <HeaderButton label="Close" onPress={() => router.back()}>
               <Icon ios="xmark" md="close" size={17} color={c.foreground} />
@@ -53,7 +60,14 @@ export default function Connect() {
           ),
         }}
       />
-      {connector && (!credential || saved) ? (
+      {connector?.connect === 'pairing' ? (
+        <EmptyState
+          ios="desktopcomputer"
+          md="computer"
+          title="Pair it from a computer"
+          line="Open Lunal in a browser, go to Sandboxes, and choose Add machine, or Pair again in the machine's menu."
+        />
+      ) : connector && (!credential || saved) ? (
         <KeyForm connector={connector} kind={kind} credential={saved} />
       ) : catalog.isLoading || credentials.isLoading ? (
         <Loader />

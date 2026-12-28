@@ -28,6 +28,8 @@ export const toHttpError = (error: ProviderError, providerName: string): HttpErr
       return new HttpError(429, 'provider_rate_limited', `${providerName} is rate limiting this account (${reason}). Try again shortly.`)
     case 'network_limited':
       return new HttpError(422, 'provider_network_limited', clip(error.message))
+    case 'offline':
+      return new HttpError(503, 'machine_offline', clip(error.message))
     case 'quota_exceeded':
       return new HttpError(402, 'provider_quota_exceeded', clip(`${providerName}: ${error.message}`))
     case 'dns':

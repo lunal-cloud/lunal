@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ComponentProps } from 'react'
 import { IconArrowUpRight, IconEye, IconEyeOff } from '@/icons'
+import PairMachine from '@/components/providers/PairMachine'
 import Button from '@/components/ui/Button'
 import CopyButton from '@/components/ui/CopyButton'
 import Dialog from '@/components/ui/Dialog'
@@ -35,14 +36,20 @@ export default function ConnectProviderDialog({ provider, kind, credential, onCl
   if (provider && provider !== shown) setShown(provider)
   // Where to get a key for what the form has picked; none for a plan sign-in.
   const [keysUrl, setKeysUrl] = useState<string | null>(null)
+  const pairs = shown?.connect === 'pairing'
+  const title = pairs
+    ? credential
+      ? `Pair “${credential.label}” again`
+      : 'Connect your own machine'
+    : shown && (credential ? `Update ${shown.name} key` : `Connect ${shown.name}`)
 
   return (
     <Dialog
       open={!!provider}
       onClose={onClose}
       locked={pending}
-      title={shown ? (credential ? `Update ${shown.name} key` : `Connect ${shown.name}`) : ''}
-      description={shown && keysUrl && <KeysLink href={keysUrl} />}
+      title={title ?? ''}
+      description={pairs ? 'Runs tasks in Docker on a Linux x64 machine you own.' : shown && keysUrl && <KeysLink href={keysUrl} />}
     >
       {shown && (
         <CredentialForm
@@ -72,8 +79,14 @@ export function KeysLink({ href }: { href: string }) {
   )
 }
 
+/** What connects this provider: its key form or, for the user's own machine, pairing. */
+export function CredentialForm(props: ComponentProps<typeof KeyForm>) {
+  if (props.provider.connect === 'pairing') return <PairMachine credential={props.credential} onDone={props.onDone} />
+  return <KeyForm {...props} />
+}
+
 /** The key form on its own, so onboarding can show it inline instead of in a dialog. */
-export function CredentialForm({
+function KeyForm({
   provider,
   kind,
   credential,

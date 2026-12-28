@@ -243,7 +243,7 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
       label: names.get(k.provider) ?? k.provider,
       section: index === 0 ? 'Connected' : undefined,
       icon: <SandboxLogo provider={k.provider} />,
-      hint: sandboxKeys.length > 1 ? k.label : undefined,
+      hint: [sandboxKeys.length > 1 && k.label, k.machine?.online === false && 'Offline'].filter(Boolean).join(' · ') || undefined,
     })),
     ...(providers.data ?? [])
       .filter((p) => !sandboxKeys.some((k) => k.provider === p.id))
@@ -252,7 +252,7 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
         label: p.name,
         section: index === 0 ? 'Connect a provider' : undefined,
         icon: <SandboxLogo provider={p.id} className="opacity-60" />,
-        hint: <span className="text-[11.5px] text-fg-faint">Add key</span>,
+        hint: <span className="text-[11.5px] text-fg-faint">{p.connect === 'pairing' ? 'Add machine' : 'Add key'}</span>,
       })),
   ]
   const pickSandbox = (id: string) => {

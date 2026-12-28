@@ -1,7 +1,8 @@
 import type { Sandbox, Task } from '../generated/prisma/client.js'
 import { HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
-import { requireProvider } from './credential-service.js'
+import { getProvider } from '../sandbox/registry.js'
+import { getCredential, requireProvider, revealCredentials } from './credential-service.js'
 import { ACTIVE_STATUSES, destroyOnProvider, isSandboxBusy, pauseOnProvider, refreshSandbox, SETTING_LIMITS } from './sandbox-service.js'
 import { pruneSnapshots, snapshotSandbox, snapshotsEnabled } from './snapshot-service.js'
 import { captureTerminals } from './terminal-resume.js'
@@ -28,18 +29,28 @@ export const markPausedSandboxes = async () => {
       status: 'RUNNING',
       lastActiveAt: { lt: new Date(Date.now() - SETTING_LIMITS.sandboxIdleMinutes.min * MINUTE_MS) },
     },
-    select: { id: true, userId: true, lastActiveAt: true, user: { select: { sandboxIdleMinutes: true } } },
+    include: { user: { select: { sandboxIdleMinutes: true } } },
     take: 200,
   })
 
-  for (const sandbox of candidates) {
-    if (sandbox.lastActiveAt.getTime() > Date.now() - sandbox.user.sandboxIdleMinutes * MINUTE_MS) continue
+  for (const { user, ...sandbox } of candidates) {
+    if (sandbox.lastActiveAt.getTime() > Date.now() - user.sandboxIdleMinutes * MINUTE_MS) continue
     if (isSandboxBusy(sandbox.id)) continue
-    // Stores whatever the provider says: STOPPED, still RUNNING, or gone.
-    await refreshSandbox(sandbox.userId, sandbox.id).catch((error: unknown) =>
-      console.warn('[sandbox] state check failed for', sandbox.id, reason(error)),
-    )
+    try {
+      // Nobody to ask, and it would be logged every minute until the machine is back.
+      if (await outOfReach(sandbox)) continue
+      // Stores whatever the provider says: STOPPED, still RUNNING, or gone.
+      await refreshSandbox(sandbox.userId, sandbox.id)
+    } catch (error) {
+      console.warn('[sandbox] state check failed for', sandbox.id, reason(error))
+    }
   }
+}
+
+/** On the user's own machine, and it's off: its work can't be saved, and deleting it would lose it once it's back. */
+const outOfReach = async (sandbox: Sandbox) => {
+  const online = getProvider(sandbox.provider)?.online
+  return !!online && !online(revealCredentials(await getCredential(sandbox.userId, sandbox.credentialId)))
 }
 
 const reason = (error: unknown) => (error instanceof HttpError ? error.message : error)
@@ -189,6 +200,10 @@ export const deleteStaleSandboxes = async () => {
     if (isSandboxBusy(sandbox.id)) continue
     const task = await prisma.task.findFirst({ where: { sandboxId: sandbox.id } })
     try {
+      if (await outOfReach(sandbox)) continue
+      // Used since, or its machine just came back, which starts its unused time again (machine-gateway.ts).
+      const now = await prisma.sandbox.findUnique({ where: { id: sandbox.id }, select: { lastActiveAt: true } })
+      if (now?.lastActiveAt.getTime() !== sandbox.lastActiveAt.getTime()) continue
       if ((await saveAndDelete(sandbox, task)).deleted) deleted++
     } catch (error) {
       console.warn('[sandbox] save failed, keeping', sandbox.id, reason(error))

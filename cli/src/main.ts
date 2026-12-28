@@ -168,7 +168,9 @@ ${Object.entries(AGENTS)
 
 Options:
   --device    Sign in with a code instead of a browser on this machine
-  --no-copy   Print only, don't copy to the clipboard`
+  --no-copy   Print only, don't copy to the clipboard
+
+To run tasks on a Linux machine you own, see: lunal-cli worker --help`
 
 /** Messages go to stderr, so stdout holds only the login. */
 const say = (text: string) => process.stderr.write(`${text}\n`)
@@ -427,6 +429,10 @@ const copy = (text: string) => {
 }
 
 const main = async () => {
+  if (process.argv[2] === 'worker') {
+    const { workerCommand } = await import('./worker/command.js')
+    process.exit(await workerCommand(process.argv.slice(3)))
+  }
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {

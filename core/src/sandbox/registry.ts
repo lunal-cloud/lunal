@@ -2,6 +2,7 @@ import { blaxelProvider } from './providers/blaxel.js'
 import { daytonaProvider } from './providers/daytona.js'
 import { freestyleProvider } from './providers/freestyle.js'
 import { koyebProvider } from './providers/koyeb.js'
+import { machineProvider } from './providers/machine.js'
 import { modalProvider } from './providers/modal.js'
 import { morphProvider } from './providers/morph.js'
 import { spritesProvider } from './providers/sprites.js'
@@ -23,7 +24,7 @@ import { vercelProvider } from './providers/vercel.js'
 import type { SandboxProvider } from './types.js'
 
 /**
- * Every supported provider, in the order Settings lists them: alphabetical, by name. Adding one =
+ * Every supported provider, in the order Settings lists them: the user's own machine, then alphabetical, by name. Adding one =
  * write an adapter and list it here. Any Linux machine with a way to run a
  * command works: the daemon is installed at start where the image lacks it.
  */
@@ -31,6 +32,7 @@ import type { SandboxProvider } from './types.js'
 // build resizable ones. Its adapter (providers/e2b.ts) is kept: listing
 // e2bProvider here again turns it back on.
 const providers: SandboxProvider[] = [
+  machineProvider,
   agent37Provider,
   beamProvider,
   blaxelProvider,

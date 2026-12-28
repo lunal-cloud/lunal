@@ -8,6 +8,7 @@ import { LogoTile } from '@/components/Logo'
 import { openConnect } from '@/components/tasks/useAgentMenu'
 import { Text, TextInput } from '@/components/Text'
 import type { ConnectorInfo, Credential, CredentialKind, Sandbox } from '@/hooks/useProviders'
+import { machineState } from '@/lib/machines'
 import { noFocusRing, useColors } from '@/lib/theme'
 
 /** Everything that can be connected, a row each: what is (it opens its keys, app/connector.tsx), then the rest (it opens the form). */
@@ -98,8 +99,10 @@ const statusOf = (item: ConnectorInfo, keys: Credential[], sandboxes: Sandbox[])
     return { failed: true, text: keys.length > 1 ? 'A key stopped working' : 'Its key stopped working' }
   const running = sandboxes.filter((sandbox) => sandbox.status === 'RUNNING' && keys.some((key) => key.id === sandbox.credentialId)).length
   const only = keys.length === 1 ? keys[0]! : undefined
+  const machines = item.connect === 'pairing'
   const facts = [
-    only ? only.label !== item.name && only.label : `${keys.length} keys`,
+    only ? only.label !== item.name && only.label : `${keys.length} ${machines ? 'machines' : 'keys'}`,
+    only?.machine && machineState(only.machine),
     running > 0 && `${running} running`,
     only?.limits && (only.limits.blocked ? 'Limit reached' : tightestLimit(only.limits)),
   ].filter(Boolean)

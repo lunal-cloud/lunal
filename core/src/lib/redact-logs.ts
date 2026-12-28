@@ -84,6 +84,8 @@ const rules: Rule[] = [
     /\b(?:sk-ant-[\w-]{10,}|sk-(?:proj-)?[A-Za-z0-9_-]{20,}|[sr]k_(?:live|test)_[A-Za-z0-9]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|e2b_[A-Za-z0-9]{10,}|dtn_[A-Za-z0-9]{10,}|whsec_[A-Za-z0-9+/=]{10,}|polar_[a-z]+_[A-Za-z0-9]{10,}|xox[abprs]-[A-Za-z0-9-]{10,}|a[ks]-[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16})/g,
     REDACTED,
   ],
+  // The code that pairs a machine, in the command it's shown in.
+  [/(\becho )[A-Z0-9-]{1,40}(?= \| npx lunal-cli)/g, `$1${REDACTED}`],
   // A JWT, whatever its signature's length.
   [/\beyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g, REDACTED],
   // Our own tokens and tickets (lib/crypto.ts), and JWTs: the 43-character signature after a dot goes.

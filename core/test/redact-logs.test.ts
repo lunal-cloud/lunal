@@ -151,3 +151,10 @@ test("a PAT name, keys in a URL's userinfo, and a stack frame after a value", ()
   assert.equal(redactSecrets('https://:hunter2pass@h'), 'https://:[redacted]@h')
   assert.equal(redactSecrets('password=x\n    at fn (a.js)'), 'password=[redacted]\n    at fn (a.js)')
 })
+
+test('a pairing code in its command, and a machine’s token', () => {
+  const token = `mabc.${'A1b2'.repeat(10)}xyz`
+  const out = redactSecrets(`ran echo ABCDE-FGHJK | npx lunal-cli@latest worker connect --url 'https://api.example.com' with ${token}`)
+  assert.ok(!out.includes('ABCDE') && !out.includes(token))
+  assert.ok(out.includes("--url 'https://api.example.com'"))
+})

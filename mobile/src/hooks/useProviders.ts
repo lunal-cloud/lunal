@@ -26,6 +26,8 @@ export interface ConnectorInfo {
   keysUrl: string
   fields: CredentialField[]
   primaryField: string
+  /** How it's connected when not with a key: `pairing` is a command run on the user's own machine. */
+  connect?: 'pairing'
   /** Agents only: sign in with an existing subscription instead of an API key. */
   subscription?: SubscriptionLogin
 }
@@ -111,6 +113,8 @@ export interface Credential {
   status: 'VALID' | 'INVALID'
   lastVerifiedAt: string | null
   lastError: string | null
+  /** A machine of the user's own: whether its worker is connected, and what it has. */
+  machine?: (Machine & { online: boolean; lastSeenAt: string }) | null
   /** Agent keys: the account's usage limits as last reported. */
   limits?: AgentLimits | null
   /** Agent keys: the models this account can use, from its provider at first, then as the agent lists them once it has run. */
@@ -227,8 +231,10 @@ export const useCredentials = () =>
     // Agent keys' usage keeps itself current: the server reads it again when it's a few minutes
     // old, and this picks the new numbers up, while the page is open and when you come back to it.
     staleTime: 30_000,
-    // Sooner while an agent's models are being found, so the picker fills in as soon as they are.
-    refetchInterval: (query) => (query.state.data?.some((key) => key.modelsDiscovering) ? 5_000 : 60_000),
+    // Sooner while an agent's models are being found, so the picker fills in as soon as they are,
+    // and while a machine is offline, so it shows when it's back.
+    refetchInterval: ({ state: { data } }) =>
+      data?.some((key) => key.modelsDiscovering) ? 5_000 : data?.some((key) => key.machine?.online === false) ? 15_000 : 60_000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
   })

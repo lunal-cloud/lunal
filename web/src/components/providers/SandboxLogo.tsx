@@ -1,6 +1,7 @@
 import { useId } from 'react'
 import { SiCodesandbox, SiFlydotio, SiKoyeb, SiModal, SiUpstash, SiVercel } from 'react-icons/si'
 import { cx } from '@/components/ui/cx'
+import { IconDesktop } from '@/icons'
 import MARKS from './sandbox-marks.json'
 
 /*
@@ -112,6 +113,8 @@ const LOGOS: Record<string, (props: { className?: string }) => React.ReactNode> 
   koyeb: ({ className }) => <SiKoyeb className={className} aria-hidden />,
   upstash: ({ className }) => <SiUpstash className={className} aria-hidden />,
   codesandbox: ({ className }) => <SiCodesandbox className={className} aria-hidden />,
+  // The user's own machine: no brand, just a computer.
+  machine: ({ className }) => <IconDesktop className={className} aria-hidden />,
   ...markLogos,
 }
 
