@@ -109,9 +109,11 @@ export default function ChipSelect<T extends string>({
 }) {
   const [query, setQuery] = useState('')
   const current = options.find((option) => option.value === value)
+  const hasCustomValue = !current && Boolean(value && customOption?.(value))
+  const displayLabel = current?.label ?? (hasCustomValue ? value : placeholder)
   const trimmed = query.trim().toLowerCase()
   const filtered = trimmed ? options.filter((option) => option.label.toLowerCase().includes(trimmed)) : options
-  const custom = query.trim() && !filtered.some((option) => option.value.toLowerCase() === trimmed) ? customOption?.(query.trim()) : null
+  const custom = query.trim() && !options.some((option) => option.value.toLowerCase() === trimmed) ? customOption?.(query.trim()) : null
   const shown = custom ? [custom, ...filtered] : filtered
   const visible = maxVisible && shown.length > maxVisible ? shown.slice(0, maxVisible) : shown
 
@@ -127,7 +129,7 @@ export default function ChipSelect<T extends string>({
           type="button"
           data-chip={variant === 'chip' ? '' : undefined}
           {...props}
-          aria-label={`${label}: ${current?.label ?? 'none'}`}
+          aria-label={`${label}: ${current?.label ?? (hasCustomValue ? value : 'none')}`}
           title={label}
           className={
             variant === 'field'
@@ -142,8 +144,14 @@ export default function ChipSelect<T extends string>({
           }
         >
           {icon}
-          <span className={cx('min-w-0 flex-1 truncate', mono && 'font-mono', !current && variant === 'field' && 'text-fg-subtle')}>
-            {current?.label ?? (value || placeholder)}
+          <span
+            className={cx(
+              'min-w-0 flex-1 truncate',
+              mono && 'font-mono',
+              !current && !hasCustomValue && variant === 'field' && 'text-fg-subtle',
+            )}
+          >
+            {displayLabel}
           </span>
           <IconChevronDown className="size-3! text-fg-subtle transition-transform duration-200 ease-soft group-aria-expanded/chip:rotate-180" />
         </button>

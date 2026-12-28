@@ -84,7 +84,9 @@ describe('listRepos pagination & resilience', () => {
       throw new Error(`Unexpected path: ${path}`)
     })
 
-    const repos = await listRepos('user-1')
+    const { repos, partial, truncated } = await listRepos('user-1')
+    expect(partial).toBe(false)
+    expect(truncated).toBe(false)
     expect(repos).toHaveLength(108)
     expect(repos[0]!.fullName).toBe('user/newest-repo')
     expect(githubRequestWithHeadersMock).toHaveBeenCalledWith('/user/installations/42/repositories?per_page=100&page=2', 'ghu_test')
@@ -107,7 +109,9 @@ describe('listRepos pagination & resilience', () => {
       throw new Error(`Unexpected path: ${path}`)
     })
 
-    const repos = await listRepos('user-1')
+    const { repos, partial, truncated } = await listRepos('user-1')
+    expect(partial).toBe(false)
+    expect(truncated).toBe(true)
     expect(repos).toHaveLength(5_000)
     expect(githubRequestWithHeadersMock).not.toHaveBeenCalledWith('/user/installations/42/repositories?per_page=100&page=51', 'ghu_test')
   })
@@ -134,7 +138,7 @@ describe('listRepos pagination & resilience', () => {
       throw new Error(`Unexpected path: ${path}`)
     })
 
-    const repos = await listRepos('user-1')
+    const { repos } = await listRepos('user-1')
     expect(repos.map((r) => r.fullName)).toEqual(['org-101/app'])
     const status = await getGitHubStatus('user-1')
     expect(status.configured && status.connected && !status.needsReconnect ? status.installations : []).toHaveLength(101)
@@ -157,7 +161,8 @@ describe('listRepos pagination & resilience', () => {
       throw new Error(`Unexpected path: ${path}`)
     })
 
-    const repos = await listRepos('user-1')
+    const { repos, partial } = await listRepos('user-1')
+    expect(partial).toBe(true)
     expect(repos.map((r) => r.fullName)).toEqual(['ok-org/repo'])
 
     clearRepoCache()
@@ -192,5 +197,124 @@ describe('listRepos pagination & resilience', () => {
     const second = await listRepos('user-1')
     expect(first).toEqual(second)
     expect(githubRequestWithHeadersMock).toHaveBeenCalledTimes(2)
+
+    const refreshed = await listRepos('user-1', { refresh: true })
+    expect(refreshed.repos).toEqual(first.repos)
+    expect(githubRequestWithHeadersMock).toHaveBeenCalledTimes(4)
+  })
+
+  it('does not serve cached repos after disconnect and prevents in-flight cache write after clearRepoCache', async () => {
+    let resolveRepos!: (value: { data: { repositories: ReturnType<typeof makeRepo>[]; total_count: number }; link: null }) => void
+    githubRequestWithHeadersMock.mockImplementation(async (path: string) => {
+      if (path === '/user/installations?per_page=100&page=1') {
+        return { data: { installations: [makeInstallation(1)], total_count: 1 }, link: null }
+      }
+      if (path === '/user/installations/1/repositories?per_page=100&page=1') {
+        return new Promise((resolve) => {
+          resolveRepos = resolve
+        })
+      }
+      throw new Error(`Unexpected path: ${path}`)
+    })
+
+    const inflight = listRepos('user-1')
+    await vi.waitFor(() => expect(resolveRepos).toBeTypeOf('function'))
+
+    // Simulate disconnect/install clearing the cache while listRepos is still in flight.
+    clearRepoCache('user-1')
+    resolveRepos({ data: { repositories: [makeRepo(1, { full_name: 'org/stale' })], total_count: 1 }, link: null })
+    const first = await inflight
+    expect(first.repos.map((r) => r.fullName)).toEqual(['org/stale'])
+
+    // Subsequent call must not see the invalidated in-flight result in cache.
+    githubRequestWithHeadersMock.mockImplementation(async (path: string) => {
+      if (path === '/user/installations?per_page=100&page=1') {
+        return { data: { installations: [makeInstallation(1)], total_count: 1 }, link: null }
+      }
+      if (path === '/user/installations/1/repositories?per_page=100&page=1') {
+        return { data: { repositories: [makeRepo(2, { full_name: 'org/fresh' })], total_count: 1 }, link: null }
+      }
+      throw new Error(`Unexpected path: ${path}`)
+    })
+    const fresh = await listRepos('user-1')
+    expect(fresh.repos.map((r) => r.fullName)).toEqual(['org/fresh'])
+
+    // Disconnecting (DB row gone) rejects even if repoCache still had an entry.
+    findUniqueMock.mockResolvedValueOnce(null)
+    await expect(listRepos('user-1')).rejects.toMatchObject<Partial<HttpError>>({ code: 'github_not_connected' })
+  })
+
+  it('preserves already loaded pages when a later page fails and does not cache partial results', async () => {
+    const page1 = Array.from({ length: 100 }, (_, i) => makeRepo(i + 1))
+    githubRequestWithHeadersMock.mockImplementation(async (path: string) => {
+      if (path === '/user/installations?per_page=100&page=1') {
+        return { data: { installations: [makeInstallation(42, 'user')], total_count: 1 }, link: null }
+      }
+      if (path === '/user/installations/42/repositories?per_page=100&page=1') {
+        return { data: { repositories: page1, total_count: 250 }, link: null }
+      }
+      if (path === '/user/installations/42/repositories?per_page=100&page=2') {
+        throw new GitHubError(500, 'Upstream error')
+      }
+      if (path === '/user/installations/42/repositories?per_page=100&page=3') {
+        return { data: { repositories: [makeRepo(201)], total_count: 250 }, link: null }
+      }
+      throw new Error(`Unexpected path: ${path}`)
+    })
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const first = await listRepos('user-1')
+    warnSpy.mockRestore()
+    expect(first.partial).toBe(true)
+    expect(first.repos.length).toBeGreaterThanOrEqual(100)
+
+    // Partial result was not cached, so a retry hits GitHub again.
+    githubRequestWithHeadersMock.mockClear()
+    githubRequestWithHeadersMock.mockImplementation(async (path: string) => {
+      if (path === '/user/installations?per_page=100&page=1') {
+        return { data: { installations: [makeInstallation(42, 'user')], total_count: 1 }, link: null }
+      }
+      if (path === '/user/installations/42/repositories?per_page=100&page=1') {
+        return { data: { repositories: [makeRepo(1)], total_count: 1 }, link: null }
+      }
+      throw new Error(`Unexpected path: ${path}`)
+    })
+    const second = await listRepos('user-1')
+    expect(second.partial).toBe(false)
+    expect(githubRequestWithHeadersMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('enforces a single shared concurrency limit of 5 across all installations and pages', async () => {
+    const installations = Array.from({ length: 4 }, (_, i) => makeInstallation(i + 1))
+    let inFlight = 0
+    let maxInFlight = 0
+
+    githubRequestWithHeadersMock.mockImplementation(async (path: string) => {
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      try {
+        if (path === '/user/installations?per_page=100&page=1') {
+          return { data: { installations, total_count: installations.length }, link: null }
+        }
+        const match = /^\/user\/installations\/(\d+)\/repositories\?per_page=100&page=(\d+)$/.exec(path)
+        if (match) {
+          const instId = Number(match[1])
+          const page = Number(match[2])
+          return {
+            data: { repositories: [makeRepo(instId * 1000 + page, { full_name: `org-${instId}/repo-${page}` })], total_count: 400 },
+            link: null,
+          }
+        }
+        throw new Error(`Unexpected path: ${path}`)
+      } finally {
+        inFlight -= 1
+      }
+    })
+
+    const result = await listRepos('user-1')
+    expect(result.partial).toBe(false)
+    expect(result.repos).toHaveLength(16)
+    expect(maxInFlight).toBeLessThanOrEqual(5)
   })
 })

@@ -253,13 +253,42 @@ function Form({ environment, onDiscard }: { environment?: Environment; onDiscard
                     label="Repository"
                     icon={<GitHubIcon size={16} color={c.fgMuted} />}
                     value={row.fullName}
-                    placeholder={repos.isLoading ? 'Loading repositories…' : githubReady ? 'Pick a repository' : 'Connect GitHub first'}
+                    placeholder={
+                      repos.isLoading
+                        ? 'Loading repositories…'
+                        : repos.isError
+                          ? 'Couldn’t load repositories'
+                          : githubReady
+                            ? 'Pick a repository'
+                            : 'Connect GitHub first'
+                    }
+                    hint={repos.isError ? 'Couldn’t load repositories. Tap to enter owner/name.' : undefined}
                     // Each repo is in it once.
                     options={(repos.data ?? [])
                       .filter((repo) => repo.fullName === row.fullName || !repoNames.includes(repo.fullName))
                       .map((repo) => ({ id: repo.fullName, label: repo.fullName, hint: repo.canPush ? undefined : 'read-only' }))}
                     onChange={(fullName) => setRow(i, { fullName, branch: '' })}
                     actions={[
+                      {
+                        label: 'Enter owner/name…',
+                        icon: <Icon ios="pencil" md="edit" size={16} color={c.fgMuted} />,
+                        onPress: () => {
+                          void (async () => {
+                            const typed = await promptText('Repository', row.fullName, 'Use', { label: 'owner/name' })
+                            if (typed === null) return
+                            const trimmed = typed.trim()
+                            if (!/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(trimmed)) {
+                              notify("That isn't a repository name", 'Use owner/name, like acme/web.')
+                              return
+                            }
+                            if (repoRows.some((other, j) => j !== i && other.fullName.toLowerCase() === trimmed.toLowerCase())) {
+                              notify('Already added', `${trimmed} is already in this environment.`)
+                              return
+                            }
+                            setRow(i, { fullName: trimmed, branch: '' })
+                          })()
+                        },
+                      },
                       {
                         label: githubReady ? 'Repositories on GitHub' : 'Connect GitHub',
                         icon: <GitHubIcon size={17} color={c.fgMuted} />,

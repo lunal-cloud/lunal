@@ -42,25 +42,47 @@ export const useGithubStatus = () =>
     staleTime: 5 * 60_000,
   })
 
+export interface GithubReposMeta {
+  partial: boolean
+  truncated: boolean
+}
+
+const REPOS_META_KEY = ['github-repos-meta'] as const
+
 /** Reloads GitHub's status and repos now, after a trip to GitHub. Resolves to the new status. */
 export const useRefreshGithub = () => {
   const queryClient = useQueryClient()
   return async () => {
-    void queryClient.invalidateQueries({ queryKey: REPOS_KEY })
-    return queryClient.fetchQuery({
+    const status = await queryClient.fetchQuery({
       queryKey: STATUS_KEY,
-      queryFn: async () => (await api.get('/github')).data.data as GithubStatus,
+      queryFn: async () => (await api.get('/github?refresh=1')).data.data as GithubStatus,
       staleTime: 0,
     })
+    void queryClient.invalidateQueries({ queryKey: REPOS_KEY })
+    return status
   }
 }
 
-export const useGithubRepos = (enabled: boolean) =>
-  useQuery({
+export const useGithubRepos = (enabled: boolean) => {
+  const queryClient = useQueryClient()
+  return useQuery({
     queryKey: REPOS_KEY,
-    queryFn: async () => (await api.get('/github/repos')).data.data as GithubRepo[],
+    queryFn: async () => {
+      const res = (await api.get('/github/repos')).data as { data: GithubRepo[]; meta?: GithubReposMeta }
+      if (res.meta) queryClient.setQueryData(REPOS_META_KEY, res.meta)
+      return res.data
+    },
     enabled,
     staleTime: 60_000,
+  })
+}
+
+export const useGithubReposMeta = () =>
+  useQuery({
+    queryKey: REPOS_META_KEY,
+    queryFn: () => ({ partial: false, truncated: false }) satisfies GithubReposMeta,
+    enabled: false,
+    initialData: { partial: false, truncated: false } satisfies GithubReposMeta,
   })
 
 /** A repo's branches, its default first. */

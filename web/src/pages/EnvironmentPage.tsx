@@ -409,11 +409,15 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
                           ? 'Pick a repository'
                           : 'Connect GitHub first'
                   }
-                  searchable={repoOptions.length > 6 || repos.isError}
+                  searchable
                   maxVisible={MAX_VISIBLE_REPOS}
                   loading={repos.isLoading}
                   error={repos.isError ? 'Couldn’t load repositories. Type owner/name to use one.' : null}
-                  customOption={(q) => (REPO_PATTERN.test(q) ? { value: q, label: q, hint: 'custom' } : null)}
+                  customOption={(q) =>
+                    REPO_PATTERN.test(q) && !repoRows.some((other, j) => j !== i && other.fullName.toLowerCase() === q.toLowerCase())
+                      ? { value: q, label: q, hint: 'custom' }
+                      : null
+                  }
                   menuWidth="w-96"
                   // A repo is in the list once.
                   options={repoOptions.filter((r) => r.value === row.fullName || !repoRows.some((other) => other.fullName === r.value))}
