@@ -15,11 +15,19 @@ export const claudeToken = (output: string): string | null => {
   const plain = output.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g, '')
   const start = plain.lastIndexOf('sk-ant-oat')
   if (start < 0) return null
-  // Spaces may come as cursor moves (taken out above), so the next line ("Store this token
-  // securely…") can run straight on from the token: cut where its words start, spaced or not.
-  const joined = plain.slice(start).replace(/\s+/g, '')
-  const end = joined.search(/Storethistoken/i)
-  return /^sk-ant-oat\d*-[\w-]{95,}/.exec(end < 0 ? joined : joined.slice(0, end))?.[0] ?? null
+  // Join only consecutive token-only wrapped lines from the `sk-ant-oat` prefix so
+  // trailing prose (e.g. "Store this token securely." or other text) is never glued on.
+  const rawLines = plain.slice(start).split(/\r?\n/)
+  const tokenLines: string[] = []
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim()
+    if (!trimmed) break
+    if (/^Store\s*this\s*token/i.test(trimmed)) break
+    if (!/^[\w-]+$/.test(trimmed)) break
+    tokenLines.push(trimmed)
+  }
+  const joined = tokenLines.join('')
+  return /^sk-ant-oat\d*-[\w-]{95,}$/.exec(joined)?.[0] ?? null
 }
 
 /** Reads the Windows clipboard via PowerShell. */
@@ -33,8 +41,10 @@ export const readWindowsClipboard = (): string => {
 
 /**
  * Reads the Windows token input: an empty Enter reads the clipboard; pasted
- * text is read until a full token is formed, a blank line, or "Store this token".
- * EOF (`null`) cancels instead of falling back to the clipboard.
+ * text is drained until input settles (`pasteSettleMs`) or EOF so full multi-line
+ * setup-token output (including blank lines before the token) is captured cleanly
+ * and bad pastes fail fast instead of hanging. EOF (`null`) before any input
+ * cancels instead of falling back to the clipboard.
  */
 export const readWindowsTokenInput = async (
   readLine: (timeoutMs?: number) => Promise<string | null>,
@@ -47,18 +57,10 @@ export const readWindowsTokenInput = async (
     return { output: readClipboard(), fromClipboard: true }
   }
   const lines = [first]
-  if (!/Store\s*this\s*token/i.test(first)) {
-    for (;;) {
-      const hasToken = claudeToken(lines.join('\n')) !== null
-      const next = await readLine(hasToken ? pasteSettleMs : undefined)
-      if (next === null) {
-        if (hasToken) break
-        throw new CancelledError()
-      }
-      if (next.trim() === '') break
-      lines.push(next)
-      if (/Store\s*this\s*token/i.test(next)) break
-    }
+  for (;;) {
+    const next = await readLine(pasteSettleMs)
+    if (next === null) break
+    lines.push(next)
   }
   return { output: lines.join('\n'), fromClipboard: false }
 }
@@ -78,7 +80,8 @@ export const promptWindowsToken = async (options: PromptWindowsOptions = {}): Pr
   const pasteSettleMs = options.pasteSettleMs ?? 100
 
   output.write('\nCopy the token Claude Code printed above, then press Enter (or paste it here): ')
-  const rl = createInterface({ input, output })
+  const isTty = Boolean((input as NodeJS.ReadStream).isTTY)
+  const rl = createInterface({ input, output, terminal: isTty })
   const queue: string[] = []
   let closed = false
   let cancelled = false

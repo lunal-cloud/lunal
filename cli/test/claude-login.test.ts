@@ -16,6 +16,15 @@ describe('claudeToken', () => {
     expect(claudeToken(`${part1}\n${part2}\nStore this token securely.`)).toBe(VALID_TOKEN)
   })
 
+  it('does not append unrelated trailing lines after the token', () => {
+    expect(claudeToken(`${VALID_TOKEN}\nUse this token in CI\nmore text`)).toBe(VALID_TOKEN)
+  })
+
+  it('extracts token from full setup-token output with blank lines before the token', () => {
+    const raw = `Your OAuth token (valid for 1 year):\n\n${VALID_TOKEN}\n\nStore this token securely.`
+    expect(claudeToken(raw)).toBe(VALID_TOKEN)
+  })
+
   it('rejects cut-off token fragments that are too short', () => {
     expect(claudeToken('sk-ant-oat01-shortfragment1234567890')).toBeNull()
   })
@@ -33,6 +42,26 @@ describe('readWindowsTokenInput', () => {
     const result = await readWindowsTokenInput(readLine, readClipboard)
     expect(readClipboard).toHaveBeenCalledTimes(1)
     expect(result).toEqual({ output: VALID_TOKEN, fromClipboard: true })
+  })
+
+  it('fails fast after settle timeout on a bad paste without hanging or cancelling', async () => {
+    const readLine = vi.fn().mockResolvedValueOnce('sk-ant-oat01-short').mockResolvedValueOnce(null)
+    const readClipboard = vi.fn(() => 'unused')
+
+    const result = await readWindowsTokenInput(readLine, readClipboard, 10)
+    expect(result).toEqual({ output: 'sk-ant-oat01-short', fromClipboard: false })
+    expect(claudeToken(result.output)).toBeNull()
+    expect(readClipboard).not.toHaveBeenCalled()
+  })
+
+  it('captures full setup-token output with a blank line before the token', async () => {
+    const lines = ['Your OAuth token:', '', VALID_TOKEN, '', 'Store this token securely.']
+    const readLine = vi.fn(async () => lines.shift() ?? null)
+    const readClipboard = vi.fn(() => 'unused')
+
+    const result = await readWindowsTokenInput(readLine, readClipboard, 10)
+    expect(result.fromClipboard).toBe(false)
+    expect(claudeToken(result.output)).toBe(VALID_TOKEN)
   })
 
   it('cancels on EOF (null) without reading the clipboard', async () => {
@@ -70,16 +99,32 @@ describe('readWindowsTokenInput', () => {
 })
 
 describe('promptWindowsToken (live stream)', () => {
-  it('cancels with exitCode 130 on Ctrl+C without reading clipboard', async () => {
-    const input = new PassThrough()
+  it('cancels with exitCode 130 on Ctrl+C (\\x03 on TTY) without reading clipboard', async () => {
+    const input = Object.assign(new PassThrough(), {
+      isTTY: true,
+      setRawMode: vi.fn(),
+    })
     const output = new PassThrough()
     const readClipboard = vi.fn(() => VALID_TOKEN)
 
     const promise = promptWindowsToken({ input, output, readClipboard })
-    // Simulate Ctrl+C (\x03) / stream close
-    input.end()
+    input.write('\x03')
 
     await expect(promise).rejects.toMatchObject({ exitCode: 130 })
+    expect(readClipboard).not.toHaveBeenCalled()
+  })
+
+  it('returns bad paste text when piped stdin ends instead of cancelling with 130', async () => {
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const readClipboard = vi.fn(() => VALID_TOKEN)
+
+    const promise = promptWindowsToken({ input, output, readClipboard, pasteSettleMs: 10 })
+    input.end('sk-ant-oat01-short\n')
+
+    const result = await promise
+    expect(result).toEqual({ output: 'sk-ant-oat01-short', fromClipboard: false })
+    expect(claudeToken(result.output)).toBeNull()
     expect(readClipboard).not.toHaveBeenCalled()
   })
 
