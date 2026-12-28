@@ -10,6 +10,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 ## Unreleased
 
 - `lunal-cli login`: Ctrl-C now always cleans up and exits.
+- File sizes just under 1 MB show as 1.0 MB instead of 1024 KB, on the web and on mobile.
 
 ## web 0.1.0-beta.37 - 2026-12-29
 
