@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -17,7 +17,7 @@ vi.mock('../src/lib/prisma.js', () => ({ prisma: {} }))
 vi.mock('../src/services/daemon-service.js', () => ({ callSandbox: vi.fn() }))
 vi.mock('../src/services/sandbox-service.js', () => ({ getSandbox: vi.fn() }))
 const { authEnv, forEachRepo, prepareScript } = await import('../src/services/repo-service.js')
-const { restoreScript } = await import('../src/services/snapshot-service.js')
+const { restoreScript, snapshotScript } = await import('../src/services/snapshot-service.js')
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'lunal-clone-')))
 const origin = join(root, 'srv/acme/app.git')
@@ -50,9 +50,9 @@ const push = (files: Record<string, string>) => {
 }
 
 /** Runs a script as the daemon does, with GitHub played by the local server. */
-const run = (script: string) =>
+const run = (script: string, env: Record<string, string> = auth) =>
   new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
-    const child = spawn('bash', ['-c', script.replaceAll('https://github.com/', url)], { env: { ...gitEnv, ...auth, HOME: home } })
+    const child = spawn('bash', ['-c', script.replaceAll('https://github.com/', url)], { env: { ...gitEnv, HOME: home, ...env } })
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', (data) => (stdout += data))
@@ -190,6 +190,78 @@ it('restores saved work whose base has since moved on, with contents the new clo
   expect(git(repo, 'rev-parse', 'HEAD')).toBe(baseCommit)
   expect(git(repo, 'diff', '--cached', '--name-only')).toBe('staged.txt')
   expect(git(repo, 'diff', '--name-only')).toBe('big.txt')
+})
+
+it('saves a branch based on one fetched after the clone, signed in for the contents the fetch left behind', async () => {
+  await run(prepareScript({ access, base: 'main', newBranch: 'lunal/work', folder: 'app' }))
+  const repo = join(home, 'workspace/app')
+  // A teammate's branch: two commits, so the first's version of the file isn't in any checkout.
+  git(seed, 'checkout', '-qb', 'theirs')
+  for (const text of ['first\n', 'second\n']) {
+    writeFileSync(join(seed, 'theirs.txt'), text)
+    git(seed, 'add', '-A')
+    git(seed, 'commit', '-qm', 'theirs')
+  }
+  git(seed, 'push', '-q', origin, 'theirs')
+  git(seed, 'checkout', '-q', 'main')
+  const signedIn = ['-c', `http.${url}.extraheader=AUTHORIZATION: basic ${auth.GIT_AUTH}`]
+  // Not the sync git(): the server is in this process.
+  const fetched = await run(`cd '${repo}' && git ${signedIn.map((arg) => `'${arg}'`).join(' ')} fetch -q origin theirs:mine`)
+  expect(fetched).toMatchObject({ code: 0 })
+  expect(missing(repo)).toBeGreaterThan(0)
+  writeFileSync(join(repo, 'loose.txt'), 'loose\n')
+
+  const script = snapshotScript([{ path: repo, baseBranch: 'main' }] as Parameters<typeof snapshotScript>[0])
+  const env = { TMPDIR: home, GIT_TERMINAL_PROMPT: '0' }
+  // Without access the save fails, and leaves the work as it was.
+  expect((await run(script, env)).code).not.toBe(0)
+  expect(git(repo, 'status', '--porcelain')).toBe('?? loose.txt')
+  refused = 0
+
+  const result = await run(script, { ...env, GIT_AUTH_0: auth.GIT_AUTH })
+  expect(result.code, result.stderr).toBe(0)
+  expect(refused).toBe(0)
+  const dir = result.stdout.split('__LUNAL_SNAPSHOT__')[1]!.split(' ')[0]!
+  expect(git(repo, 'bundle', 'list-heads', join(dir, 'repo-0.bundle'))).toContain('refs/heads/mine')
+  expect(git(repo, 'status', '--porcelain')).toBe('?? loose.txt')
+  expect(readFileSync(join(repo, '.git/config'), 'utf8')).not.toContain(auth.GIT_AUTH)
+})
+
+/** Puts a git in front of the real one that notes its command lines and, when old, lacks what newer versions brought. */
+const wrapGit = (old: boolean) => {
+  const bin = join(home, 'bin')
+  mkdirSync(bin)
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  const lines = [
+    '#!/bin/sh',
+    `printf '%s\\n' "$*" >> '${join(home, 'commands')}'`,
+    ...(old
+      ? [
+          'unset GIT_CONFIG_COUNT',
+          'case "$*" in *"clone -h") echo "usage: git clone"; exit 129 ;; esac',
+          'case "$*" in *--filter*) echo "unknown option" >&2; exit 129 ;; esac',
+        ]
+      : []),
+    `exec '${real}' "$@"`,
+  ]
+  writeFileSync(join(bin, 'git'), lines.join('\n'))
+  chmodSync(join(bin, 'git'), 0o755)
+  return { ...auth, PATH: `${bin}:${process.env.PATH}` }
+}
+
+it('keeps the token off git’s command line', async () => {
+  const result = await run(prepareScript({ access, base: 'main', newBranch: null, folder: 'app' }), wrapGit(false))
+  expect(result.code, result.stderr).toBe(0)
+  const commands = readFileSync(join(home, 'commands'), 'utf8')
+  expect(commands).toContain('clone --quiet --filter=blob:none')
+  expect(commands).not.toContain(auth.GIT_AUTH)
+})
+
+it('clones everything, still signed in, where git is too old for lighter clones', async () => {
+  const result = await run(prepareScript({ access, base: 'main', newBranch: null, folder: 'app' }), wrapGit(true))
+  expect(result.code, result.stderr).toBe(0)
+  expect(refused).toBe(0)
+  expect(missing(join(home, 'workspace/app'))).toBe(0)
 })
 
 it('works on a few repos at once, in order, and lets them all finish before failing', async () => {

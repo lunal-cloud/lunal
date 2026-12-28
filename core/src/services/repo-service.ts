@@ -19,12 +19,26 @@ import { getSandbox } from './sandbox-service.js'
  * for it. So any git command may need to sign in, not only clone and fetch.
  */
 
-/** First line of a script that works on a clone: signs in every git command after it. */
-export const GIT_SIGNED_IN = `git() { command git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $GIT_AUTH" "$@"; }`
+const AUTH_HEADER = 'http.https://github.com/.extraheader'
 
-/** Clones a repo's branch without the contents of old versions, which are most of a big repo's download. */
+/**
+ * Goes before the git commands of a script that works on a clone: signs them
+ * all in with $GIT_AUTH, or with nothing of ours when it's empty. In git's
+ * environment, so the token isn't on a command line anything in the sandbox
+ * can list; git before 2.31 doesn't read it there, so it goes on the command line.
+ */
+export const GIT_SIGNED_IN = [
+  'GIT_HEADER=${GIT_AUTH:+AUTHORIZATION: basic $GIT_AUTH}',
+  'if [ "$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=lunal.probe GIT_CONFIG_VALUE_0=ok git config lunal.probe 2>/dev/null)" = ok ]; then',
+  `  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=${AUTH_HEADER} GIT_CONFIG_VALUE_0="$GIT_HEADER"`,
+  'else',
+  `  git() { command git -c ${AUTH_HEADER}="$GIT_HEADER" "$@"; }`,
+  'fi',
+].join('\n')
+
+/** Clones a repo's branch without the contents of old versions, which are most of a big repo's download (all of it where git is too old for that). */
 export const cloneCommand = (fullName: string, branch: string, path: string) =>
-  `git clone --quiet --filter=blob:none --branch ${quote(branch)} ${quote(`https://github.com/${fullName}.git`)} ${path}`
+  `git clone --quiet $(git clone -h 2>&1 | grep -q filter && echo --filter=blob:none) --branch ${quote(branch)} ${quote(`https://github.com/${fullName}.git`)} ${path}`
 
 /** Repos worked on at once in a sandbox: a small machine shouldn't unpack ten together. */
 const REPOS_AT_ONCE = 4

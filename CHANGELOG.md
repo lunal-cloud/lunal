@@ -11,6 +11,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - A Self-host license granted by hand in admin stays when an old order is refunded.
 - Saved work comes back even if the base branch moved while the task slept, and a failed snapshot leaves no temporary commits behind.
 - Large environment and sandbox setups save instead of failing, and oversized request bodies say what's too large.
+- New tasks start faster, above all with big repos: clones are lighter, several repos clone at once, and the agent installs in the meantime.
 
 ## web 0.1.0-beta.36 - 2026-12-26
 

@@ -6,7 +6,7 @@ import { HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { deleteObjects, deletePrefix, getObject, listKeys, presignGet, presignPut, putObject, r2Enabled } from '../lib/r2.js'
 import { callSandbox } from './daemon-service.js'
-import type { RepoAccess } from './github-service.js'
+import { getRepoAccess, type RepoAccess } from './github-service.js'
 import {
   authEnv,
   cloneCommand,
@@ -347,7 +347,37 @@ const rollbackScript = (repos: SandboxRepo[]) =>
     ]),
   ].join('\n')
 
-/** In each repo: commit everything, bundle since the base, undo the commit. Lists small ignored files. */
+/** How long a save waits for access to GitHub before going on without it. */
+const ACCESS_WAIT_MS = 20_000
+
+/**
+ * Each repo's sign-in for snapshotScript. Best effort: most saves need nothing
+ * from GitHub, so one without access is still tried. The first repo alone, as in reposAccess.
+ */
+const saveEnv = async (userId: string, repos: SandboxRepo[]) => {
+  const env: Record<string, string> = { GIT_TERMINAL_PROMPT: '0' }
+  const add = async (repo: SandboxRepo, i: number) => {
+    try {
+      env[`GIT_AUTH_${i}`] = authEnv(await getRepoAccess(userId, repo.fullName, 'pull')).GIT_AUTH
+    } catch (error) {
+      console.warn('[snapshot] saving without access to GitHub', repo.fullName, error instanceof HttpError ? error.message : error)
+    }
+  }
+  const all = async () => {
+    const [first, ...rest] = repos
+    if (first) await add(first, 0)
+    await Promise.all(rest.map((repo, i) => add(repo, i + 1)))
+  }
+  let timer: NodeJS.Timeout | undefined
+  await Promise.race([all(), new Promise<void>((resolve) => (timer = setTimeout(resolve, ACCESS_WAIT_MS)))])
+  clearTimeout(timer)
+  return { ...env }
+}
+
+/**
+ * In each repo: commit everything, bundle since the base, undo the commit. Lists small ignored files.
+ * Signed in to each repo with $GIT_AUTH_<n>: a branch may rest on file contents a fetch left on GitHub.
+ */
 export const snapshotScript = (repos: SandboxRepo[]) => {
   const rebuilt = REBUILT.map((name) => `-e ${quote(`(^|/)${name.replaceAll('.', '\\.')}/`)}`).join(' ')
   return [
@@ -378,6 +408,8 @@ export const snapshotScript = (repos: SandboxRepo[]) => {
     '}',
     ...repos.flatMap((repo, i) => [
       `cd ${quote(repo.path)}`,
+      `GIT_AUTH=$GIT_AUTH_${i}`,
+      GIT_SIGNED_IN,
       // Save the branch and index so a failure after the temporary commits can put them back.
       // Assign separately from export so set -e catches an unborn branch.
       `ORIG_${i}=$(git rev-parse HEAD)`,
@@ -440,7 +472,7 @@ export const snapshotSandbox = async (userId: string, task: Task, sandbox: Sandb
   if (!repos.length || !sandbox.repoPath) throw new HttpError(409, 'no_repo', 'Nothing to snapshot: no repo was cloned.')
 
   const script = snapshotScript(repos)
-  const result = await exec(userId, sandbox.id, script, SCRIPT_TIMEOUT_MS)
+  const result = await exec(userId, sandbox.id, script, SCRIPT_TIMEOUT_MS, await saveEnv(userId, repos))
   const [dir, home, ...commits] = resultLine(result.stdout)?.split(' ') ?? []
   if (result.exitCode !== 0 || !dir || !home || commits.length !== repos.length * 4) {
     throw fail('snapshot_failed', 'Couldn’t snapshot the sandbox', result)
