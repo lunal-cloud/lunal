@@ -427,7 +427,7 @@ export const queryDriver =
     }
 
     /** Opens the conversation: the SDK starts the sandbox's agent CLI and reads messages from the inbox. */
-    const start = (request: RunRequest) => {
+    const start = (request: RunRequest, done: ((outcome: RunOutcome) => void) | null) => {
       effort = request.effort
       mode = agent.modes[request.access]
       model = request.model ?? null
@@ -457,7 +457,8 @@ export const queryDriver =
         if (conversation === opened) conversation = null
         requests.drop()
         const detail = stderr.last || (error ? reason(error) : '')
-        finish?.(stopping ? { result: 'stopped' } : { result: 'failed', error: `${agent.name} stopped${detail ? `: ${detail}` : '.'}` })
+        // This conversation's own run: a newer run may have replaced `finish` by now (an effort change).
+        done?.(stopping ? { result: 'stopped' } : { result: 'failed', error: `${agent.name} stopped${detail ? `: ${detail}` : '.'}` })
       })()
     }
 
@@ -533,7 +534,10 @@ export const queryDriver =
         steered = new Set()
         steps = new Map()
         blocks = new Map()
+        // The raw resolver, for the conversation's own loop: it must not clear `finish`, which a newer run owns.
+        let settle: (outcome: RunOutcome) => void = () => {}
         const outcome = new Promise<RunOutcome>((resolve) => {
+          settle = resolve
           finish = (value) => {
             finish = null
             resolve(value)
@@ -542,7 +546,7 @@ export const queryDriver =
         try {
           // Effort is fixed when the agent starts: a different one means starting again (same session).
           if (conversation && request.effort !== effort) end()
-          if (!conversation) start(request)
+          if (!conversation) start(request, settle)
           else {
             const next = agent.modes[request.access]
             if (next !== mode) {
@@ -554,12 +558,15 @@ export const queryDriver =
               model = request.model
             }
           }
-          conversation?.inbox.push({
-            type: 'user',
-            message: { role: 'user', content: contentOf(request.parts) },
-            parent_tool_use_id: null,
-            session_id: sessionId ?? '',
-          })
+          // Stopped while it was starting: the prompt never goes, and the conversation it opened goes too.
+          if (stopping) end()
+          else
+            conversation?.inbox.push({
+              type: 'user',
+              message: { role: 'user', content: contentOf(request.parts) },
+              parent_tool_use_id: null,
+              session_id: sessionId ?? '',
+            })
         } catch (error) {
           finish?.({ result: 'failed', error: reason(error) })
         }
@@ -599,7 +606,7 @@ export const queryDriver =
       async discover(report) {
         emit = report
         // Opened with nothing in its inbox: the agent starts and answers questions, but has no turn to take.
-        if (!conversation) start({ runId: 'discover', parts: [], access: 'plan', emit: report })
+        if (!conversation) start({ runId: 'discover', parts: [], access: 'plan', emit: report }, null)
         // A cold start (the CLI loading, signing in) takes longer than a warm conversation's answer.
         await Promise.all([readModels(DISCOVER_WAIT_MS), readCommands(DISCOVER_WAIT_MS)])
       },

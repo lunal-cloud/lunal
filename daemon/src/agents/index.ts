@@ -111,6 +111,8 @@ interface RunLog {
 
 const chats = new Map<string, Chat>()
 const runs = new Map<string, RunLog>()
+/** Chats being started: claimed before the first await, so two starts on one chat can't overlap. */
+const startingChats = new Set<string>()
 
 const ACCESS: AccessMode[] = ['full', 'confirm', 'plan']
 
@@ -155,7 +157,8 @@ const closeChat = (chatId: string) => {
 const restIdle = (chatId: string, chat: Chat) => {
   if (chat.idle) clearTimeout(chat.idle)
   chat.idle = setTimeout(() => {
-    if (!chat.runId) closeChat(chatId)
+    // Only the chat this timer belongs to: a new chat may have taken its place.
+    if (!chat.runId && chats.get(chatId) === chat) closeChat(chatId)
   }, IDLE_CLOSE_MS)
 }
 
@@ -188,117 +191,129 @@ export const registerAgents = (rpc: Rpc) => {
     const parts = promptParts(prompt.parts)
     const model = p.optionalString(prompt, 'model', 200)
     const effort = p.optionalString(prompt, 'effort', 40)
+    // Claim the run and the chat before the first await: two starts on one run or chat can't overlap.
     if (runs.has(runId)) throw new MethodError('exists', 'That run already started.')
-    // Found where it was installed: a login shell's PATH.
-    await withLoginPath()
-
-    const envKey = JSON.stringify(Object.entries(env).sort())
-    let chat = chats.get(chatId)
-    if (chat?.runId) throw new MethodError('busy', 'This chat is still running.')
-    const reportLogin = (content: string) => login && rpc.emit('agent.login', { id: login.id, content })
-    // A new login (pasted again, say) needs a fresh process to pick it up.
-    if (login && (await placeLogin(login, reportLogin)) === 'written' && chat) {
-      closeChat(chatId)
-      chat = undefined
-    }
-    // A different agent, folder or keys: a fresh process.
-    if (chat && (chat.agent !== agent || chat.cwd !== cwd || chat.envKey !== envKey)) {
-      closeChat(chatId)
-      chat = undefined
-    }
-    if (!chat) {
-      if (chats.size >= MAX_CHATS) {
-        const idle = [...chats.entries()].find(([, item]) => !item.runId)
-        if (!idle) throw new MethodError('too_many', 'Too many agents are running in this sandbox.')
-        closeChat(idle[0])
-      }
-      chat = {
-        agent,
-        cwd,
-        envKey,
-        driver: DRIVERS[agent]({ cwd, env, sessionId, history }),
-        runId: null,
-        idle: null,
-        emit: null,
-        ending: false,
-        stopped: false,
-        turning: false,
-        restarting: false,
-        later: [],
-        steering: new Set(),
-      }
-      chats.set(chatId, chat)
-    }
-
-    const current = chat
-    current.runId = runId
-    if (current.idle) clearTimeout(current.idle)
+    if (startingChats.has(chatId)) throw new MethodError('busy', 'This chat is still running.')
     const runLog: RunLog = { chatId, seq: 0, events: [], ended: false }
     runs.set(runId, runLog)
-    /** Steps opened and not yet closed, by kind: a turn stopped for a steer closes those it left. */
-    const open = new Map<string, string>()
-    const emit = (event: StreamEvent) => {
-      if (event.type === 'step.open') open.set(event.stepId, event.body.kind)
-      else if (event.type === 'step.close') open.delete(event.stepId)
-      record(runId, runLog, event)
-    }
-    current.emit = emit
-    current.ending = false
-    current.stopped = false
-    current.restarting = false
-    current.later = []
-    emit({ type: 'run.start', agent, model })
-    // The agent may refresh its login mid-run: each change goes back to core before the run ends.
-    const watchLogin = login ? setInterval(() => void checkLogin(login, reportLogin), LOGIN_CHECK_MS) : null
+    startingChats.add(chatId)
+    try {
+      // Found where it was installed: a login shell's PATH.
+      await withLoginPath()
 
-    /** The prompt's turn, then one more for any steers the agent couldn't take during it, until none are left. */
-    const turn = async (turnParts: PromptPart[]) => {
-      current.turning = true
-      try {
-        return await current.driver.run({ runId, parts: turnParts, model, effort, access, emit })
-      } finally {
-        current.turning = false
+      const envKey = JSON.stringify(Object.entries(env).sort())
+      let chat = chats.get(chatId)
+      if (chat?.runId) throw new MethodError('busy', 'This chat is still running.')
+      const reportLogin = (content: string) => login && rpc.emit('agent.login', { id: login.id, content })
+      // A new login (pasted again, say) needs a fresh process to pick it up.
+      if (login && (await placeLogin(login, reportLogin)) === 'written' && chat) {
+        closeChat(chatId)
+        chat = undefined
       }
-    }
-    const turns = async (): Promise<RunOutcome> => {
-      let outcome = await turn(parts)
-      for (;;) {
-        // Steers still on their way land first: taken in, or left for the next turn.
-        while (current.steering.size) await Promise.all(current.steering)
-        // Stopped for a steer (not by the user): its tools cut off stop there (its plan just closes), and the run goes on.
-        if (current.restarting && outcome.result === 'stopped' && !current.stopped) {
-          for (const [stepId, kind] of [...open]) {
-            if (kind !== 'steer') emit({ type: 'step.close', stepId, state: kind === 'todo' ? 'ok' : 'failed' })
-          }
-          outcome = { result: 'done' }
+      // A different agent, folder or keys: a fresh process.
+      if (chat && (chat.agent !== agent || chat.cwd !== cwd || chat.envKey !== envKey)) {
+        closeChat(chatId)
+        chat = undefined
+      }
+      if (!chat) {
+        if (chats.size >= MAX_CHATS) {
+          const idle = [...chats.entries()].find(([, item]) => !item.runId)
+          if (!idle) throw new MethodError('too_many', 'Too many agents are running in this sandbox.')
+          closeChat(idle[0])
         }
-        current.restarting = false
-        if (outcome.result !== 'done' || current.stopped || !current.later.length) break
-        const next = current.later.splice(0)
-        for (const steer of next) emit({ type: 'step.close', stepId: steer.stepId, state: 'ok' })
-        outcome = await turn(joined(next))
+        chat = {
+          agent,
+          cwd,
+          envKey,
+          driver: DRIVERS[agent]({ cwd, env, sessionId, history }),
+          runId: null,
+          idle: null,
+          emit: null,
+          ending: false,
+          stopped: false,
+          turning: false,
+          restarting: false,
+          later: [],
+          steering: new Set(),
+        }
+        chats.set(chatId, chat)
       }
-      current.ending = true
-      return outcome
-    }
 
-    void turns()
-      .catch((error: unknown) => {
+      const current = chat
+      current.runId = runId
+      // The chat is claimed now: its runId guards it from here.
+      startingChats.delete(chatId)
+      if (current.idle) clearTimeout(current.idle)
+      /** Steps opened and not yet closed, by kind: a turn stopped for a steer closes those it left. */
+      const open = new Map<string, string>()
+      const emit = (event: StreamEvent) => {
+        if (event.type === 'step.open') open.set(event.stepId, event.body.kind)
+        else if (event.type === 'step.close') open.delete(event.stepId)
+        record(runId, runLog, event)
+      }
+      current.emit = emit
+      current.ending = false
+      current.stopped = false
+      current.restarting = false
+      current.later = []
+      emit({ type: 'run.start', agent, model })
+      // The agent may refresh its login mid-run: each change goes back to core before the run ends.
+      const watchLogin = login ? setInterval(() => void checkLogin(login, reportLogin), LOGIN_CHECK_MS) : null
+
+      /** The prompt's turn, then one more for any steers the agent couldn't take during it, until none are left. */
+      const turn = async (turnParts: PromptPart[]) => {
+        current.turning = true
+        try {
+          return await current.driver.run({ runId, parts: turnParts, model, effort, access, emit })
+        } finally {
+          current.turning = false
+        }
+      }
+      const turns = async (): Promise<RunOutcome> => {
+        let outcome = await turn(parts)
+        for (;;) {
+          // Steers still on their way land first: taken in, or left for the next turn.
+          while (current.steering.size) await Promise.all(current.steering)
+          // Stopped for a steer (not by the user): its tools cut off stop there (its plan just closes), and the run goes on.
+          if (current.restarting && outcome.result === 'stopped' && !current.stopped) {
+            for (const [stepId, kind] of [...open]) {
+              if (kind !== 'steer') emit({ type: 'step.close', stepId, state: kind === 'todo' ? 'ok' : 'failed' })
+            }
+            outcome = { result: 'done' }
+          }
+          current.restarting = false
+          if (outcome.result !== 'done' || current.stopped || !current.later.length) break
+          const next = current.later.splice(0)
+          for (const steer of next) emit({ type: 'step.close', stepId: steer.stepId, state: 'ok' })
+          outcome = await turn(joined(next))
+        }
         current.ending = true
-        return { result: 'failed' as const, error: error instanceof Error ? error.message : String(error) }
-      })
-      .then(async (outcome) => {
-        if (watchLogin) clearInterval(watchLogin)
-        if (login) await checkLogin(login, reportLogin).catch(() => {})
-        emit({ type: 'run.end', result: outcome.result, error: outcome.error })
-        current.runId = null
-        current.emit = null
-        current.later = []
-        restIdle(chatId, current)
-        setTimeout(() => runs.delete(runId), KEEP_ENDED_MS)
-      })
-      .catch((error: unknown) => log.error('agent run', { runId, error: String(error) }))
-    return { started: true as const }
+        return outcome
+      }
+
+      void turns()
+        .catch((error: unknown) => {
+          current.ending = true
+          return { result: 'failed' as const, error: error instanceof Error ? error.message : String(error) }
+        })
+        .then(async (outcome) => {
+          if (watchLogin) clearInterval(watchLogin)
+          if (login) await checkLogin(login, reportLogin).catch(() => {})
+          emit({ type: 'run.end', result: outcome.result, error: outcome.error })
+          current.runId = null
+          current.emit = null
+          current.later = []
+          restIdle(chatId, current)
+          setTimeout(() => runs.delete(runId), KEEP_ENDED_MS)
+        })
+        .catch((error: unknown) => log.error('agent run', { runId, error: String(error) }))
+      return { started: true as const }
+    } catch (error) {
+      // The claim is given back: a start that failed leaves no run or chat behind.
+      runs.delete(runId)
+      startingChats.delete(chatId)
+      throw error
+    }
   })
 
   /*

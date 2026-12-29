@@ -110,6 +110,8 @@ export class LineRpc {
       // Agents sometimes print a stray line; not ours.
       return
     }
+    // A line of valid JSON that isn't an object (null, a number, a list) isn't a message either.
+    if (!message || typeof message !== 'object' || Array.isArray(message)) return
     if (message.method && message.id !== undefined && message.id !== null) {
       const id = message.id
       this.options.onRequest(message.method, message.params).then(

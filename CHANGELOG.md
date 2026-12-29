@@ -10,6 +10,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 ## Unreleased
 
 - `lunal-cli login`: Ctrl-C now always cleans up and exits.
+- Agents: stopping or closing a task while its agent is still starting ends the run instead of hanging, a crashed agent is retried on the next run, and changing the effort between runs no longer fails the next one.
 
 ## web 0.1.0-beta.38 - 2026-12-29
 

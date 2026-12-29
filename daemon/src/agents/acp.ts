@@ -175,6 +175,8 @@ export const acpDriver =
     let rpc: LineRpc | null = null
     let ready: Promise<void> | null = null
     let sessionId: string | null = null
+    /** Set when the process restarted: the next run re-opens its session (the agent may have saved it). */
+    let restarted = false
     /** The conversation, for the next prompt, when the session couldn't be loaded. */
     let lostHistory: string | null = null
     let modes: { id: string; name: string }[] = []
@@ -196,6 +198,7 @@ export const acpDriver =
     let emit: Emit = () => {}
     let access: AccessMode = 'full'
     let finish: ((outcome: RunOutcome) => void) | null = null
+    let stopping = false
     let kinds = new Map<string, StepKind>()
     /** What each call was given, for a permission request that leaves it out (Kimi's). */
     let inputs = new Map<string, unknown>()
@@ -406,14 +409,17 @@ export const acpDriver =
 
     const start = () => {
       const proc = spawnAgent(command, setup.cwd, { ...options.env, ...setup.env })
-      const peer = new LineRpc(proc, {
+      let peer: LineRpc
+      peer = new LineRpc(proc, {
         jsonrpcField: true,
         onNotification,
         onRequest,
         onExit: (_code, detail) => {
+          // Only the process that's still current: an old one going doesn't disturb its replacement.
+          if (rpc !== peer) return
           rpc = null
           ready = null
-          sessionId = null
+          restarted = true
           runId = null
           requests.drop()
           finish?.({ result: 'failed', error: `${command[0]} stopped${detail ? `: ${detail}` : '.'}` })
@@ -432,6 +438,21 @@ export const acpDriver =
         steers = (((init._meta ?? {}) as Json).steering as Json | undefined)?.supported === true
         authMethods = (Array.isArray(init.authMethods) ? init.authMethods : []) as { id: string; type?: string }[]
       })()
+    }
+
+    /** Starts the agent, clearing a failed start (and its child) so the next run retries. */
+    const ensureReady = () => {
+      if (rpc && ready) return ready
+      const starting = start()
+      ready = starting
+      void starting.catch(() => {
+        // Only this start's failure: a newer one may have replaced it.
+        if (ready !== starting) return
+        ready = null
+        rpc?.kill()
+        rpc = null
+      })
+      return starting
     }
 
     /** Some agents want to be told how they're signed in (an API key in the env, say) first. */
@@ -574,11 +595,21 @@ export const acpDriver =
         ours = new Set()
         streaming = null
         todoId = null
+        stopping = false
         let session = sessionId
+        // Claimed before the first await: a stop during startup settles this run.
+        const stopped = new Promise<RunOutcome>((resolve) => {
+          finish = resolve
+        })
         try {
-          if (!rpc || !ready) ready = start()
-          await ready
-          if (!sessionId || sessionId !== session) await openSession()
+          // A stop during startup settles the run without waiting for the agent to come up.
+          await Promise.race([ensureReady(), stopped])
+          if (stopping) return { result: 'stopped' }
+          if (restarted || !sessionId || sessionId !== session) {
+            restarted = false
+            await openSession()
+          }
+          if (stopping) return { result: 'stopped' }
           if (sessionId !== session || !session) emit({ type: 'run.session', sessionId: sessionId! })
           session = sessionId
           await applyAccess(request.access)
@@ -586,9 +617,6 @@ export const acpDriver =
           const preamble: Json[] = lostHistory ? [{ type: 'text', text: historyPreamble(lostHistory) }] : []
           lostHistory = null
           const prompt = preamble.concat(blocksOf(request.parts))
-          const stopped = new Promise<RunOutcome>((resolve) => {
-            finish = resolve
-          })
           const answer = rpc!.request<Json>('session/prompt', { sessionId, prompt }).then((result): RunOutcome => {
             const stopReason = str(result?.stopReason)
             if (stopReason === 'cancelled') return { result: 'stopped' }
@@ -649,6 +677,7 @@ export const acpDriver =
         }
       },
       stop() {
+        stopping = true
         requests.drop()
         if (rpc && sessionId) rpc.notify('session/cancel', { sessionId })
         else finish?.({ result: 'stopped' })
@@ -661,6 +690,8 @@ export const acpDriver =
         tools.close()
         rpc?.kill()
         rpc = null
+        // A run in flight is abandoned: settle it so its turn ends and its timers go.
+        finish?.({ result: 'stopped' })
       },
     }
     return driver

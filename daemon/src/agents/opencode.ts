@@ -323,6 +323,21 @@ export const opencodeDriver: DriverFactory = (setup) => {
 
   const start = async () => launch(await customProvider(setup.env), await tools.command())
 
+  /** Starts the server, clearing a failed start (and its child) so the next run retries. */
+  const ensureReady = () => {
+    if (proc && ready) return ready
+    const starting = start()
+    ready = starting
+    void starting.catch(() => {
+      // Only this start's failure: a newer one may have replaced it.
+      if (ready !== starting) return
+      ready = null
+      proc?.kill()
+      proc = null
+    })
+    return starting
+  }
+
   const launch = (provider: Json | null, bridge: BridgeCommand | null) => {
     const child = Bun.spawn(commandLine(['opencode', 'serve', '--port', '0', '--hostname', '127.0.0.1'], setup.env.PATH), {
       cwd: setup.cwd,
@@ -368,9 +383,19 @@ export const opencodeDriver: DriverFactory = (setup) => {
       let text = ''
       const reader = child.stdout.getReader()
       const deadline = Date.now() + 30_000
-      while (Date.now() < deadline) {
-        const { value, done } = await reader.read()
-        if (done) break
+      for (;;) {
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) break
+        // A stalled read (the server never says where it listens) must not outlive the deadline.
+        let timedOut = false
+        const { value, done } = await Promise.race([
+          reader.read(),
+          Bun.sleep(remaining).then(() => {
+            timedOut = true
+            return { value: undefined, done: true }
+          }),
+        ])
+        if (done || timedOut) break
         text += decoder.decode(value, { stream: true })
         const match = /listening on (http:\/\/[^\s]+)/.exec(text)
         if (match) {
@@ -470,9 +495,16 @@ export const opencodeDriver: DriverFactory = (setup) => {
           resolve(value)
         }
       })
+      /** Stopped before the prompt went: settle the run and let it go. */
+      const stopped = async () => {
+        const result = await outcome
+        requests.drop()
+        return result
+      }
       try {
-        if (!proc || !ready) ready = start()
-        await ready
+        // A stop during startup settles the run without waiting for the server to come up.
+        await Promise.race([ensureReady(), outcome])
+        if (stopping) return stopped()
         if (sessionId) {
           // Still there? (Not after a new sandbox.)
           const found = await sdk()
@@ -501,6 +533,7 @@ export const opencodeDriver: DriverFactory = (setup) => {
               ? { type: 'text' as const, text: `@${part.path}` }
               : { type: 'file' as const, mime: part.mime, url: `data:${part.mime};base64,${part.base64}` },
         )
+        if (stopping) return stopped()
         running = true
         // "/name arguments" for one of OpenCode's commands runs it; the reply streams in like any other.
         await readCommands()
@@ -566,6 +599,8 @@ export const opencodeDriver: DriverFactory = (setup) => {
       events?.abort()
       proc?.kill()
       proc = null
+      // A run in flight is abandoned: settle it so its turn ends and its timers go.
+      finish?.({ result: 'stopped' })
     },
     async discover(report) {
       emit = report

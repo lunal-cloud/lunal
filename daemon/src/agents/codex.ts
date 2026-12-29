@@ -178,6 +178,7 @@ export const codexDriver: DriverFactory = (setup) => {
   /** MCP tools asked about so far, to name the requests. */
   let asks = 0
   let finish: ((outcome: RunOutcome) => void) | null = null
+  let stopping = false
   let steps = new Map<string, StepBody>()
   let todoOpen = false
   const requests = new Requests(() => emit)
@@ -369,11 +370,14 @@ export const codexDriver: DriverFactory = (setup) => {
 
   const start = () => {
     const proc = spawnAgent(['codex', 'app-server'], setup.cwd, setup.env)
-    const peer = new LineRpc(proc, {
+    let peer: LineRpc
+    peer = new LineRpc(proc, {
       jsonrpcField: false,
       onNotification,
       onRequest,
       onExit: (_code, detail) => {
+        // Only the process that's still current: an old one going doesn't disturb its replacement.
+        if (rpc !== peer) return
         rpc = null
         ready = null
         requests.drop()
@@ -391,6 +395,21 @@ export const codexDriver: DriverFactory = (setup) => {
       const apiKey = setup.env.OPENAI_API_KEY
       if (apiKey) await peer.request('account/login/start', { type: 'apiKey', apiKey })
     })()
+  }
+
+  /** Starts the server, clearing a failed start (and its child) so the next run retries. */
+  const ensureReady = () => {
+    if (rpc && ready) return ready
+    const starting = start()
+    ready = starting
+    void starting.catch(() => {
+      // Only this start's failure: a newer one may have replaced it.
+      if (ready !== starting) return
+      ready = null
+      rpc?.kill()
+      rpc = null
+    })
+    return starting
   }
 
   /** After a run, the account's limits, where Codex has them (a ChatGPT sign-in). */
@@ -525,6 +544,7 @@ export const codexDriver: DriverFactory = (setup) => {
       steps = new Map()
       todoOpen = false
       turnId = null
+      stopping = false
       const outcome = new Promise<RunOutcome>((resolve) => {
         finish = (value) => {
           finish = null
@@ -532,8 +552,14 @@ export const codexDriver: DriverFactory = (setup) => {
         }
       })
       try {
-        if (!rpc || !ready) ready = start()
-        await ready
+        // A stop during startup settles the run without waiting for the server to come up.
+        await Promise.race([ensureReady(), outcome])
+        // Stopped while it was starting: the prompt never goes.
+        if (stopping) {
+          const result = await outcome
+          requests.drop()
+          return result
+        }
         const firstThread = !threadId
         await thread(request)
         if (firstThread || threadId !== setup.sessionId) emit({ type: 'run.session', sessionId: threadId! })
@@ -568,6 +594,7 @@ export const codexDriver: DriverFactory = (setup) => {
       }
     },
     stop() {
+      stopping = true
       requests.drop()
       if (rpc && threadId && turnId) void rpc.request('turn/interrupt', { threadId, turnId }).catch(() => {})
       else finish?.({ result: 'stopped' })
@@ -580,6 +607,8 @@ export const codexDriver: DriverFactory = (setup) => {
       tools.close()
       rpc?.kill()
       rpc = null
+      // A run in flight is abandoned: settle it so its turn ends and its timers go.
+      finish?.({ result: 'stopped' })
     },
   }
   return driver

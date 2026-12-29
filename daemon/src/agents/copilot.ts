@@ -340,8 +340,15 @@ export const copilotDriver: DriverFactory = (setup) => {
         }
       })
       try {
-        if (!session) await open(request)
-        else if (request.model && request.model !== model) {
+        // A stop during startup settles the run without waiting for the session to open.
+        if (!session) await Promise.race([open(request), outcome])
+        // Stopped while it was starting: the prompt never goes.
+        if (stopping) {
+          const result = await outcome
+          requests.drop()
+          return result
+        }
+        if (session && request.model && request.model !== model) {
           await session.setModel(request.model)
           model = request.model
         }
@@ -417,6 +424,8 @@ export const copilotDriver: DriverFactory = (setup) => {
       requests.drop()
       tools.close()
       end()
+      // A run in flight is abandoned: settle it so its turn ends and its timers go.
+      finish?.({ result: 'stopped' })
     },
   }
   return driver
