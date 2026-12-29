@@ -4,7 +4,7 @@ import { badRequest, HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { callSandbox } from './daemon-service.js'
 import { splitRepoEnvKey } from './environment-service.js'
-import { BRANCH_PATTERN, getRepoAccess, type RepoAccess, type RepoRef } from './github-service.js'
+import { BRANCH_PATTERN, commitAuthor, getRepoAccess, type RepoAccess, type RepoRef } from './github-service.js'
 import { getSandbox } from './sandbox-service.js'
 
 /*
@@ -40,9 +40,12 @@ const resultLine = (stdout: string) =>
     ?.slice(MARKER.length)
     .trim()
 
-/** A repo cloned into a sandbox. */
+/** A repo in a sandbox: cloned from GitHub, or an empty project's own. */
 export interface SandboxRepo {
+  /** owner/name, or PROJECT_NAME for an empty project. */
   fullName: string
+  /** An empty project: made in the sandbox, on no GitHub repo, so all of it is saved with the task's work. */
+  local?: true
   /** The branch the work started from, and that pull requests target. */
   baseBranch: string
   /** The work branch. */
@@ -153,6 +156,74 @@ export const prepareRepos = async (
   return prisma.sandbox.update({
     where: { id: sandboxId },
     data: { repos: prepared as unknown as Prisma.InputJsonValue, repoPath: workPath(prepared.map((repo) => repo.path)) },
+  })
+}
+
+/** What an empty project is called: its folder, and its name where a repo's would be. */
+export const PROJECT_NAME = 'project'
+const PROJECT_BRANCH = 'main'
+
+/**
+ * What git leaves out of an empty project, which starts without a .gitignore:
+ * folders that are always installed or built again, never written by hand.
+ */
+const PROJECT_IGNORED = ['node_modules', '.venv', 'venv', '__pycache__', '.next', '.nuxt', '.svelte-kit', '.turbo', '.expo', '.gradle']
+
+/** Makes the folder it runs in a git repo with nothing in it yet, unless it is one. */
+export const projectInit = [
+  `[ -e .git ] || { git init --quiet . && git symbolic-ref HEAD refs/heads/${PROJECT_BRANCH}; }`,
+  'EXCLUDE=$(git rev-parse --git-path info/exclude)',
+  'mkdir -p "$(dirname "$EXCLUDE")"',
+  `for f in ${PROJECT_IGNORED.map((name) => quote(`${name}/`)).join(' ')}; do grep -qxF "$f" "$EXCLUDE" 2>/dev/null || echo "$f" >> "$EXCLUDE"; done`,
+]
+
+/**
+ * Gives it a first, empty commit where it has none, for changes to be told
+ * apart from. Made without the index, so what's staged stays staged.
+ */
+export const projectFirstCommit =
+  'git rev-parse -q --verify HEAD >/dev/null || git update-ref HEAD "$(git -c user.name=Lunal -c user.email=noreply@lunal.invalid commit-tree "$(git hash-object -w -t tree /dev/null)" -m "Initial commit")"'
+
+/** Who commits in an empty project are by, where nothing says so yet: the user's GitHub account if it's connected. */
+export const projectAuthor = async (userId: string) => {
+  const author = (await commitAuthor(userId)) ?? { name: 'Lunal', email: 'noreply@lunal.invalid' }
+  return [
+    `git config --local user.name >/dev/null || git config user.name ${quote(author.name)}`,
+    `git config --local user.email >/dev/null || git config user.email ${quote(author.email)}`,
+  ]
+}
+
+/**
+ * Gets an empty project into the sandbox: a folder where repos go, with git in
+ * it, so files, changes and saving work as they do for a clone. Records it on
+ * the sandbox.
+ */
+export const prepareProject = async (userId: string, sandboxId: string) => {
+  const script = [
+    'set -e',
+    `command -v git >/dev/null 2>&1 || { echo "git not found in this sandbox." >&2; exit 127; }`,
+    `mkdir -p "${WORKSPACE}/${PROJECT_NAME}" && cd "${WORKSPACE}/${PROJECT_NAME}"`,
+    ...projectInit,
+    projectFirstCommit,
+    ...(await projectAuthor(userId)),
+    `echo "${MARKER}$(pwd)"`,
+  ].join('\n')
+  const result = await callSandbox(userId, sandboxId, 'exec', { command: script, timeoutMs: 30_000 }, { timeoutMs: 40_000 })
+  const path = resultLine(result.stdout)
+  if (result.exitCode !== 0 || !path) {
+    throw new HttpError(422, 'project_failed', `Couldn't make the project: ${tail(result.stderr || result.stdout)}`)
+  }
+  const project: SandboxRepo = {
+    fullName: PROJECT_NAME,
+    local: true,
+    baseBranch: PROJECT_BRANCH,
+    branch: PROJECT_BRANCH,
+    path,
+    pullRequestUrl: null,
+  }
+  return prisma.sandbox.update({
+    where: { id: sandboxId },
+    data: { repos: [project] as unknown as Prisma.InputJsonValue, repoPath: path },
   })
 }
 

@@ -1,0 +1,18 @@
+---
+// One thing an agent did, as a row in a `.fw-steps` card (the app's AgentSteps).
+import Glyph from './Glyph.astro'
+import type { GlyphName } from './glyphs'
+
+interface Props { icon: GlyphName; verb: string; what: string; add?: number; del?: number; [attr: string]: unknown }
+const { icon, verb, what, add, del, ...rest } = Astro.props
+---
+
+<li {...rest}>
+  <span class="tool"><Glyph name={icon} size={12} /></span>
+  <span class="ink">{verb}</span>
+  <span class="what cut">{what}</span>
+  {add && <span class="add">+{add}</span>}
+  {del && <span class="del">−{del}</span>}
+  <span class="spin"></span>
+  <Glyph name="check" size={12} class="ok" />
+</li>

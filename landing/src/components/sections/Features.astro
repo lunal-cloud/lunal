@@ -10,29 +10,29 @@ import ComputerUse from '../features/ComputerUse.astro'
 
 <Section id="features" eyebrow="Features" title="A cloud workspace for your coding agents"
   sub="Run agents, test your changes and push code from the same place.">
-  <div class="mt-20 grid gap-28 max-mobile:mt-14 max-mobile:gap-20">
-    <FeatureRow label="Agents & Sandboxes" title="Run many agents in one sandbox"
-      text="Put several agents in one sandbox, each in its own chat. Or give one agent several sandboxes, such as one per repo.">
+  <div class="mt-14 grid gap-14 max-mobile:mt-10 max-mobile:gap-8">
+    <FeatureRow title="Many agents, one sandbox"
+      text="Run Claude Code, Codex and Gemini side by side on the same files, each in its own chat.">
       <SandboxAgents />
     </FeatureRow>
 
-    <FeatureRow label="Browser" title="Preview your localhost app with DevTools"
-      text="Open your running app at localhost inside the sandbox browser. Use DevTools to inspect elements, read console logs and check network requests.">
+    <FeatureRow title="Preview apps with DevTools"
+      text="Open your running app inside the sandbox. Inspect elements, read the console and check requests.">
       <BrowserDevtools />
     </FeatureRow>
 
-    <FeatureRow label="Editor & Terminal" title="Edit code and run terminal commands"
-      text="Open and edit files in the code editor. Use a full terminal to install packages, start dev servers and run your tests.">
+    <FeatureRow title="Edit code, run commands"
+      text="Open any file in the editor, and use a full terminal to install packages, start servers and run tests.">
       <EditorTerminal />
     </FeatureRow>
 
-    <FeatureRow label="Files, Search & Git" title="Browse files, search code, commit changes"
-      text="Explore the file tree and search text across the whole project. Review the diff, stage files, write a commit message and push.">
+    <FeatureRow title="Search, review and commit"
+      text="Search the whole project, go through the diff, then commit and push the files you pick.">
       <FilesGit />
     </FeatureRow>
 
-    <FeatureRow label="Computer Use" title="Watch your agent use a computer"
-      text="The sandbox has a full desktop. Your agent can click, type and open apps, and you can watch the same screen live.">
+    <FeatureRow title="Agents that use a computer"
+      text="The sandbox has a full desktop. Your agent can click, type and open apps while you watch the same screen.">
       <ComputerUse />
     </FeatureRow>
   </div>

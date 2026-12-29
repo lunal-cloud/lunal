@@ -1,161 +1,399 @@
 ---
-// Feature 2. The task's Browser tab (web/src/components/tasks/BrowserView.tsx):
-// the toolbar with back, forward, reload, the omnibox pill, the DevTools bug
-// (pressed) and open in a new tab, then the page with DevTools docked on its
-// right (the app's default) with Chii's Network tab open.
-import './scene.css'
+// Feature 2: the app running in the sandbox's browser, with DevTools beside
+// it. The shop works (amounts, coupon, shipping, paying), each click makes its
+// request and log line, a request opens below the list, and Elements points at
+// parts of the page and shows their styles. The bug button hides DevTools.
+import Window from './Window.astro'
 import Glyph from './Glyph.astro'
-import { jigg } from '../../lib/jigg'
+import Thumb from './Thumb.astro'
+import { colour } from '../../lib/colour'
 
-const requests = [
-  { name: 'cart', status: 200, time: '38 ms' },
-  { name: 'coupon', status: 200, time: '112 ms' },
-  { name: 'user', status: 304, time: '21 ms' },
-  { name: 'shipping', status: 500, time: '84 ms' },
+// Every request the page can make, with what comes back.
+const catalog = {
+  checkout: { name: 'checkout', method: 'GET', path: '/checkout', status: 200, time: 42, body: '{\n  "page": "checkout",\n  "cart": "c_81f2"\n}' },
+  cart: { name: 'cart', method: 'GET', path: '/api/cart', status: 200, time: 38, body: '{\n  "items": 2,\n  "subtotal": 48.00,\n  "coupon": null\n}' },
+  user: { name: 'user', method: 'GET', path: '/api/user', status: 304, time: 21, body: '{\n  "name": "Sam",\n  "country": "US"\n}' },
+  failed: { name: 'shipping', method: 'GET', path: '/api/shipping', status: 500, time: 84, body: '{\n  "error": "Rates timed out",\n  "retry": true\n}' },
+  shipping: { name: 'shipping', method: 'GET', path: '/api/shipping', status: 200, time: 96, body: '{\n  "carrier": "Post",\n  "days": 3,\n  "price": 4.20\n}' },
+  amount: { name: 'cart', method: 'PATCH', path: '/api/cart', status: 200, time: 33, body: '{\n  "saved": true\n}' },
+  coupon: { name: 'coupon', method: 'POST', path: '/api/coupon', status: 200, time: 57, body: '{\n  "code": "SAVE10",\n  "amount": 10.00,\n  "valid": true\n}' },
+  pay: { name: 'pay', method: 'POST', path: '/api/pay', status: 201, time: 214, body: '{\n  "order": 1042,\n  "status": "paid"\n}' },
+}
+const first = ['checkout', 'cart', 'user', 'failed'] as const
+
+// Elements: how deep, the part of the page it points at, its tag and its styles.
+const nodes: [number, string, string, string, [string, string][]][] = [
+  [0, 'cart', 'main', 'cart', [['display', 'grid'], ['gap', '12px'], ['padding', '18px']]],
+  [1, 'title', 'h1', 'title', [['font-size', '15px'], ['font-weight', '600']]],
+  [1, 'tote', 'li', 'item', [['display', 'flex'], ['gap', '10px'], ['align-items', 'center']]],
+  [1, 'mug', 'li', 'item', [['display', 'flex'], ['gap', '10px'], ['align-items', 'center']]],
+  [1, 'coupon', 'form', 'coupon', [['display', 'flex'], ['border', '1px dashed'], ['border-radius', '9px']]],
+  [1, 'shipping', 'p', 'shipping', [['display', 'flex'], ['justify-content', 'space-between']]],
+  [1, 'pay', 'button', 'pay', [['height', '34px'], ['border-radius', '9px'], ['font-weight', '600']]],
 ]
-const forward = jigg('arrowRight')
 ---
 
-<div class="fx-scene bd" role="img"
-  aria-label="The task's Browser tab showing a checkout page at localhost:3000/checkout, with DevTools docked beside it on the Network tab listing four requests, the shipping one failing with a 500.">
-  <div class="fx-win">
-    <div class="fx-bar">
-      <span class="fx-tab on"><Glyph name="globe" size={13} /><span class="fx-trunc">Acme checkout</span></span>
-      <span class="fx-grow"></span>
-      <span class="fx-seg">
-        <span><Glyph name="chat" size={13} /></span>
-        <span><Glyph name="code" size={13} /></span>
-        <span class="on"><Glyph name="globe" size={13} /></span>
-        <span><Glyph name="desktop" size={13} /></span>
-      </span>
-    </div>
-
-    <div class="tool">
-      <span class="tb nav dim" aria-hidden="true"><svg class="back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" set:html={forward} /></span>
-      <span class="tb nav" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" set:html={forward} /></span>
-      <span class="tb" aria-hidden="true"><Glyph name="reload" size={16} /></span>
-      <span class="omni">
-        <span class="info" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.2M12 7.9v.1" /></svg></span>
-        <span class="fx-trunc"><span class="ink">localhost:3000</span><span class="fx-muted">/checkout</span></span>
-      </span>
-      <span class="tb on" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7.5a3 3 0 0 1 6 0M12 10.5v9M8.5 10.5h7v4a3.5 3.5 0 0 1-7 0zM8.5 13H5M15.5 13H19M9 8.5 6.5 6.5M15 8.5l2.5-2" /></svg></span>
-      <span class="tb open" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6H7.5A2.5 2.5 0 0 0 5 8.5v8A2.5 2.5 0 0 0 7.5 19h8a2.5 2.5 0 0 0 2.5-2.5V14M13.5 5H19v5.5M19 5l-8 8" /></svg></span>
-    </div>
-
-    <div class="split">
-      <div class="page">
-        <p class="shop">Acme <span>Store</span></p>
-        <div class="order">
-          <div class="line"><span class="thumb" /><span class="fx-grow fx-trunc">Canvas tote</span><span>$32.00</span></div>
-          <div class="line"><span class="thumb two" /><span class="fx-grow fx-trunc">Stoneware mug</span><span>$16.00</span></div>
-          <div class="line ship"><span class="fx-grow fx-trunc">Shipping</span><span class="err">Couldn’t load</span></div>
+<Window class="s-browser" role="group" aria-label="Demo: a shop running in the sandbox, with DevTools" data-browser data-catalog={JSON.stringify(catalog)} data-first={first.join(' ')}>
+  <Fragment slot="bar">
+    <span class="nav faint" aria-hidden="true"><Glyph name="left" size={14} /><Glyph name="right" size={14} /></span>
+    <button type="button" class="tool" data-reload aria-label="Reload the page"><Glyph name="reload" size={13} /></button>
+    <span class="url"><Glyph name="info" size={12} /><span class="cut"><span class="ink">localhost:3000</span>/checkout</span></span>
+    <button type="button" class="tool" data-toggle aria-pressed="true" aria-label="DevTools"><Glyph name="bug" size={14} /></button>
+  </Fragment>
+  <div class="fw-body">
+    <div class="page">
+      <header class="shop">
+        <span class="logo" aria-hidden="true"></span><span class="ink">Acme</span>
+        <nav aria-hidden="true"><span>Shop</span><span>Journal</span></nav>
+        <span class="bag"><Glyph name="cart" size={15} /><span data-items>2</span></span>
+      </header>
+      <div class="cart" data-part="cart">
+        <p class="title" data-part="title">Your cart</p>
+        {([['tote', 'Canvas tote', 'Natural', 32], ['mug', 'Stoneware mug', 'Slate blue', 16]] as const).map(([item, name, kind, price]) => (
+          <div class="item" data-part={item} data-item={price}>
+            <Thumb item={item} />
+            <p class="grow"><span class="name cut">{name}</span><span class="kind">{kind}</span></p>
+            <span class="amount">
+              <button type="button" data-less aria-label={`One ${name} less`} disabled><Glyph name="minus" size={10} /></button>
+              <span data-amount>1</span>
+              <button type="button" data-more aria-label={`One more ${name}`}><Glyph name="plus" size={10} /></button>
+            </span>
+            <span class="price" data-cost>${price}.00</span>
+          </div>
+        ))}
+        <div class="coupon" data-part="coupon"><Glyph name="tag" size={13} /><span class="grow">SAVE10</span><button type="button" data-coupon>Apply</button></div>
+        <div class="sums">
+          <p><span>Subtotal</span><span data-subtotal>$48.00</span></p>
+          <p data-part="shipping"><span>Shipping</span><span data-ship><button type="button" class="retry" data-retry>Couldn’t load. <u>Retry</u></button></span></p>
+          <p class="off" data-off hidden><span>SAVE10</span><span>−$10.00</span></p>
+          <p class="total"><span>Total</span><span data-total>$48.00</span></p>
         </div>
-        <span class="pay">Pay $43.20</span>
+        <button type="button" class="pay" data-part="pay" data-pay>Pay $48.00</button>
+        <p class="safe"><Glyph name="lock" size={11} />Secure checkout</p>
+      </div>
+    </div>
+
+    <div class="tools" data-tools>
+      <div class="tabs" role="tablist" aria-label="DevTools">
+        <button type="button" role="tab" aria-selected="false" data-tool="elements">Elements</button>
+        <button type="button" role="tab" aria-selected="false" data-tool="console">Console<span class="errors" data-errors>1</span></button>
+        <button type="button" role="tab" aria-selected="true" data-tool="network">Network</button>
       </div>
 
-      <span class="divider" aria-hidden="true"></span>
-
-      <div class="devtools">
-        <div class="dt-bar">
-          <span class="dt-ico" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><path d="M2.5 2.5h6M2.5 2.5v6M2.5 2.5l4 11 1.8-4.2L12.5 7.5z" /></svg></span>
-          <span class="dt-ico" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><rect x="1.5" y="3.5" width="9" height="9" rx="1" /><rect x="8.5" y="6.5" width="5.5" height="7" rx="1" fill="var(--surface)" /></svg></span>
-          <span class="dt-sep"></span>
-          <span class="dt-tab">Elements</span>
-          <span class="dt-tab">Console</span>
-          <span class="dt-tab on">Network</span>
-          <span class="dt-tab more">»</span>
+      <div class="pane" role="tabpanel" aria-label="Elements" data-pane="elements" hidden>
+        <div class="list mono">
+          {nodes.map(([depth, part, tag, name], i) => (
+            <button type="button" class:list={['node', { on: i === 0 }]} style={`--depth: ${depth}`} data-node={part}><i>&lt;{tag}</i> <em>class</em>=<q>"{name}"</q><i>&gt;</i></button>
+          ))}
         </div>
-        <div class="dt-head"><span class="c-name">Name</span><span class="c-status">Status</span><span class="c-time">Time</span></div>
-        <div class="dt-rows">
-          {requests.map((request) => (
-            <div class:list={['dt-row', { bad: request.status >= 500 }]}>
-              <span class="c-name fx-trunc"><i class:list={['dt-file', { bad: request.status >= 500 }]}></i>{request.name}</span>
-              <span class="c-status">{request.status}</span>
-              <span class="c-time">{request.time}</span>
+        <div class="under">
+          <p class="label">Styles</p>
+          {nodes.map(([, part, , name, styles], i) => (
+            <pre class="code" data-style={part} hidden={i !== 0}><i>.{name}</i> {'{'}{styles.map(([key, value]) => <span>{'\n  '}<em>{key}</em>: {value};</span>)}{'\n}'}</pre>
+          ))}
+        </div>
+      </div>
+
+      <div class="pane" role="tabpanel" aria-label="Console" data-pane="console" hidden>
+        <div class="list mono" data-log>
+          <p class="log"><span class="grow">[vite] connected.</span><span class="from">client:62</span></p>
+          <p class="log bad"><span class="grow">GET /api/shipping 500 (Internal Server Error)</span><span class="from">cart.ts:21</span></p>
+        </div>
+      </div>
+
+      <div class="pane" role="tabpanel" aria-label="Network" data-pane="network">
+        <p class="req top"><span class="name">Name</span><span class="status">Status</span><span class="time">Time</span><span class="fall">Waterfall</span></p>
+        <div class="list" data-requests>
+          {first.map((key, i) => {
+            const { name, status, time } = catalog[key]
+            return (
+              <button type="button" class:list={['req', { bad: status >= 500, on: key === 'failed' }]} data-request={key}>
+                <span class="name cut">{name}</span><span class="status">{status}</span><span class="time">{time} ms</span>
+                <span class="fall"><i style={`left: ${4 + i * 15}%; width: ${Math.max(8, Math.min(40, time / 3))}%`}></i></span>
+              </button>
+            )
+          })}
+        </div>
+        <div class="under">
+          {Object.entries(catalog).map(([key, { method, path, status, body }]) => (
+            <div data-detail={key} hidden={key !== 'failed'}>
+              <p class="what mono"><span class="muted">{method}</span><span class="ink grow cut">{path}</span><span class:list={['pill', { bad: status >= 500 }]}>{status}</span></p>
+              <pre class="code">{body.split('\n').map((line) => <code><Fragment set:html={colour(line)} /></code>)}</pre>
             </div>
           ))}
         </div>
-        <p class="dt-foot">4 requests</p>
+        <p class="foot" data-foot>4 requests, 1 failed</p>
       </div>
     </div>
   </div>
-</div>
+</Window>
 
-<style>
-  .bd { --pad: 10px; width: min(100%, 30rem); }
-  .bd .fx-bar { min-height: 0; padding: var(--pad); }
-  .bd .fx-tab { height: 28px; }
+<script>
+  import { el, moving, wait, whenSeen } from '../../scripts/features'
 
-  /* The toolbar: h-11, the tray color, round 32px buttons and the pill. */
-  .tool { display: flex; align-items: center; gap: 1px; padding: var(--pad); background: var(--tray); box-shadow: inset 0 -0.5px 0 var(--border); }
-  .tb { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 50%; color: var(--muted); }
-  .tool > .tb:first-child { margin-left: -5px; }
-  .tool > .tb:last-child { margin-right: -5px; }
-  .tb svg { width: 18px; height: 18px; }
-  .tb.dim { color: var(--faint); }
-  .tb.on { background: var(--fx-wash-strong); color: var(--ink); }
-  .back { transform: rotate(180deg); }
-  .omni { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 28px; margin: 0 6px; padding: 0 12px 0 4px; border-radius: 999px; background: var(--fx-wash); font-size: 1.04em; }
-  .omni .ink { color: var(--ink); }
-  .info { display: grid; place-items: center; width: 22px; height: 22px; flex: none; color: var(--muted); }
-  .info svg { width: 16px; height: 16px; }
+  type Request = { name: string; method: string; path: string; status: number; time: number }
+  const scene = document.querySelector<HTMLElement>('[data-browser]')
+  if (scene) {
+    const $ = <T extends HTMLElement = HTMLElement>(selector: string) => scene.querySelector<T>(selector)!
+    const $$ = <T extends HTMLElement = HTMLElement>(selector: string) => [...scene.querySelectorAll<T>(selector)]
+    const catalog = JSON.parse(scene.dataset.catalog!) as Record<string, Request>
+    const first = scene.dataset.first!.split(' ')
+    const list = $('[data-requests]')
+    const log = $('[data-log]')
+    const pay = $<HTMLButtonElement>('[data-pay]')
+    const coupon = $<HTMLButtonElement>('[data-coupon]')
+    const failed = $('[data-ship]').innerHTML
+    let shipping = 0
+    let off = 0
+    let run = 0 // A reload makes the ones before it stop.
 
-  .split { display: flex; }
-  .divider { width: 4px; flex: none; background: var(--border); }
+    const money = (value: number) => `$${value.toFixed(2)}`
+    const totals = () => {
+      let subtotal = 0
+      let items = 0
+      for (const item of $$('[data-item]')) {
+        const amount = Number(item.querySelector('[data-amount]')!.textContent)
+        item.querySelector('[data-cost]')!.textContent = money(amount * Number(item.dataset.item))
+        item.querySelector<HTMLButtonElement>('[data-less]')!.disabled = amount < 2 || pay.disabled
+        item.querySelector<HTMLButtonElement>('[data-more]')!.disabled = amount > 8 || pay.disabled
+        subtotal += amount * Number(item.dataset.item)
+        items += amount
+      }
+      const total = money(subtotal + shipping - off)
+      $('[data-items]').textContent = String(items)
+      $('[data-subtotal]').textContent = money(subtotal)
+      $('[data-total]').textContent = total
+      $('[data-off]').hidden = !off
+      if (!pay.disabled) pay.textContent = `Pay ${total}`
+    }
+    const count = () => {
+      const bad = $$('[data-requests] .bad').length
+      const all = list.children.length
+      $('[data-foot]').textContent = `${all} ${all === 1 ? 'request' : 'requests'}${bad ? `, ${bad} failed` : ''}`
+      const errors = $$('[data-log] .bad').length
+      $('[data-errors]').textContent = String(errors)
+      $('[data-errors]').hidden = !errors
+    }
+    const print = (text: string, from: string, bad = false) => {
+      const line = el('p', bad ? 'log bad' : 'log')
+      line.append(el('span', 'grow', text), el('span', 'from', from))
+      log.append(line)
+      log.scrollTop = log.scrollHeight
+    }
+    const select = (row: HTMLElement) => {
+      for (const item of $$('[data-request]')) item.classList.toggle('on', item === row)
+      for (const detail of $$('[data-detail]')) detail.hidden = detail.dataset.detail !== row.dataset.request
+    }
+    const request = (key: string) => {
+      const { name, method, path, status, time } = catalog[key]!
+      const row = el('button', `req new${status >= 500 ? ' bad' : ''}`) as HTMLButtonElement
+      row.type = 'button'
+      row.dataset.request = key
+      const bar = el('i')
+      bar.style.left = `${4 + ((list.children.length * 15) % 60)}%`
+      bar.style.width = `${Math.max(8, Math.min(40, time / 3))}%`
+      const fall = el('span', 'fall')
+      fall.append(bar)
+      row.append(el('span', 'name cut', name), el('span', 'status', String(status)), el('span', 'time', `${time} ms`), fall)
+      list.append(row)
+      list.scrollTop = list.scrollHeight
+      select(row)
+      if (status >= 500) print(`${method} ${path} ${status} (Internal Server Error)`, 'cart.ts:21', true)
+      count()
+    }
 
-  /* The page: a site of its own, so it keeps its own colors. */
-  .page { flex: 1; min-width: 0; padding: var(--pad); overflow: hidden; background: light-dark(#fbfaf7, #16161a); }
-  .shop { line-height: 1.2; font-weight: 700; color: var(--ink); letter-spacing: -0.01em; }
-  .shop span { font-weight: 400; color: var(--muted); }
-  .order { margin-top: var(--pad); padding: var(--pad); border-radius: 10px; background: var(--surface); box-shadow: 0 0 0 0.5px var(--border); }
-  .line { display: flex; align-items: center; gap: 8px; min-height: 20px; box-sizing: content-box; padding: var(--pad) 0; font-variant-numeric: tabular-nums; }
-  .line:first-child { padding-top: 0; }
-  .line:last-child { padding-bottom: 0; }
-  .line + .line { box-shadow: inset 0 0.5px 0 var(--border); }
-  .thumb { width: 20px; height: 20px; flex: none; border-radius: 6px; background: linear-gradient(135deg, #e9d8b8, #c9a978); }
-  .thumb.two { background: linear-gradient(135deg, #b9cfd9, #6e92a6); }
-  .err { color: var(--fx-del); font-weight: 500; white-space: nowrap; }
-  .pay { display: block; margin-top: var(--pad); padding: 7px var(--pad); border-radius: 8px; background: #1f1f24; color: #fff; text-align: center; font-weight: 550; }
+    const clear = () => {
+      list.replaceChildren()
+      log.replaceChildren()
+      for (const detail of $$('[data-detail]')) detail.hidden = true
+      for (const amount of $$('[data-amount]')) amount.textContent = '1'
+      shipping = off = 0
+      pay.disabled = coupon.disabled = false
+      coupon.textContent = 'Apply'
+      $('[data-ship]').replaceChildren(el('span', 'muted', 'Loading…'))
+      totals()
+      count()
+    }
+    const load = async () => {
+      const mine = ++run
+      clear()
+      print('[vite] connected.', 'client:62')
+      for (const key of first) {
+        await wait(moving ? 380 : 0)
+        if (mine !== run) return
+        request(key)
+      }
+      $('[data-ship]').innerHTML = failed
+    }
 
-  /* DevTools (Chii, Chrome's): small type, a tab strip, the network log. */
-  .devtools { width: 46%; flex: none; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--surface); font-size: 11px; }
-  .dt-bar { display: flex; align-items: stretch; height: 30px; padding: 0 3px; flex: none; overflow: hidden; box-shadow: inset 0 -0.5px 0 var(--border); color: var(--muted); }
-  .dt-ico, .dt-sep { display: none; }
-  .dt-ico { place-items: center; width: 24px; flex: none; }
-  .dt-ico svg { width: 14px; height: 14px; }
-  .dt-sep { width: 1px; margin: 7px 3px; flex: none; background: var(--border-strong); }
-  .dt-tab { display: flex; align-items: center; padding: 0 7px; white-space: nowrap; }
-  .dt-tab.on { color: var(--ink); box-shadow: inset 0 -2px 0 var(--fx-info); }
-  .dt-tab.more { padding: 0 6px; color: var(--faint); }
+    scene.addEventListener('click', async (event) => {
+      const button = (event.target as Element).closest<HTMLButtonElement>('button')
+      if (!button) return
+      const has = (name: string) => name in button.dataset
+      const mine = run
+      if (has('reload')) load()
+      else if (has('toggle')) {
+        const shown = $('[data-tools]').toggleAttribute('hidden')
+        button.setAttribute('aria-pressed', String(!shown))
+      } else if (has('request')) select(button)
+      else if (has('less') || has('more')) {
+        const amount = button.parentElement!.querySelector('[data-amount]')!
+        amount.textContent = String(Number(amount.textContent) + (has('more') ? 1 : -1))
+        totals()
+        await wait(200)
+        if (mine === run) request('amount')
+      } else if (has('retry')) {
+        $('[data-ship]').replaceChildren(el('span', 'muted', 'Loading…'))
+        await wait(500)
+        if (mine !== run) return
+        request('shipping')
+        shipping = 4.2
+        $('[data-ship]').textContent = money(shipping)
+        totals()
+      } else if (has('coupon')) {
+        coupon.disabled = true
+        await wait(300)
+        if (mine !== run) return
+        request('coupon')
+        print('coupon SAVE10 applied: −$10.00', 'cart.ts:34')
+        off = 10
+        coupon.textContent = 'Applied'
+        totals()
+      } else if (has('pay')) {
+        pay.disabled = true
+        pay.textContent = 'Paying…'
+        totals()
+        await wait(700)
+        if (mine !== run) return
+        request('pay')
+        print('order #1042 paid', 'pay.ts:18')
+        pay.textContent = 'Payment received ✓'
+      }
+    })
 
-  .dt-head, .dt-row { display: flex; align-items: center; gap: 8px; padding: 0 var(--pad); height: 24px; }
-  .dt-head { flex: none; color: var(--muted); box-shadow: inset 0 -0.5px 0 var(--border); background: var(--fx-wash); }
-  .dt-row { font-variant-numeric: tabular-nums; color: var(--ink); }
-  .dt-row:nth-child(even) { background: var(--fx-wash); }
-  .dt-row.bad { background: color-mix(in srgb, var(--fx-del) 11%, transparent); color: var(--fx-del); }
-  .c-name { flex: 1; min-width: 0; }
-  .c-status { width: 3.2em; flex: none; }
-  .c-time { width: 4em; flex: none; text-align: right; white-space: nowrap; }
-  .dt-file { display: inline-block; width: 8px; height: 9px; margin-right: 6px; border-radius: 1.5px; background: var(--fx-info); opacity: 0.8; vertical-align: -1px; }
-  .dt-file.bad { background: var(--fx-del); opacity: 1; }
-  .dt-foot { margin-top: auto; padding: 6px var(--pad); flex: none; color: var(--muted); box-shadow: inset 0 0.5px 0 var(--border); }
+    const tools = $$('[data-tool]')
+    for (const tab of tools)
+      tab.addEventListener('click', () => {
+        for (const item of tools) item.setAttribute('aria-selected', String(item === tab))
+        for (const pane of $$('[data-pane]')) pane.hidden = pane.dataset.pane !== tab.dataset.tool
+      })
+    // Elements: the tag under the pointer (or focused) is outlined on the page.
+    const point = (part?: string) => {
+      for (const item of $$('[data-part]')) item.classList.toggle('found', item.dataset.part === part)
+      if (!part) return
+      for (const node of $$('[data-node]')) node.classList.toggle('on', node.dataset.node === part)
+      for (const style of $$('[data-style]')) style.hidden = style.dataset.style !== part
+    }
+    for (const node of $$('[data-node]')) {
+      for (const type of ['pointerenter', 'focus', 'click']) node.addEventListener(type, () => point(node.dataset.node))
+      for (const type of ['pointerleave', 'blur']) node.addEventListener(type, () => point())
+    }
 
-  /* Narrow: DevTools docks at the bottom (its ⋮ › Dock side menu offers it). */
-  @container stage (max-width: 30rem) {
-    .split { flex-direction: column; }
-    .page { flex: none; }
-    .divider { width: auto; height: 4px; }
-    .devtools { width: auto; }
-    .dt-ico { display: grid; }
-    .dt-sep { display: block; }
-    .dt-foot { display: none; }
-    .shop { display: none; }
-    .order { margin-top: 0; }
+    if (moving) {
+      clear()
+      whenSeen(scene, load)
+    }
   }
+</script>
 
-  @container stage (max-width: 24rem) {
-    .tb.nav { display: none; }
-    .tool > .tb.nav + .tb:not(.nav) { margin-left: -5px; }
-    .omni { margin-left: 2px; }
+<style is:global>
+  .s-browser {
+    .nav { display: flex; gap: 5px; margin-left: 6px; }
+    .tool { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 7px; color: var(--muted); }
+    .tool:hover { background: var(--w-wash); color: var(--ink); }
+    .tool[aria-pressed='true'] { background: var(--w-wash-strong); color: var(--ink); }
+    .url { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 23px; padding: 0 9px; border-radius: 7px; background: var(--w-wash); box-shadow: inset 0 0 0 1px var(--w-line); color: var(--muted); }
+
+    /* The shop: a site of its own, with its own colors. */
+    .page { --page: light-dark(#faf8f4, #17171b); flex: 1; min-width: 0; overflow-y: auto; scrollbar-width: none; background: var(--page); font-variant-numeric: tabular-nums; }
+    .shop { display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 20px; box-shadow: inset 0 -1px 0 var(--w-line); font-size: 12.5px; font-weight: 650; letter-spacing: -0.01em; }
+    .logo { width: 14px; height: 14px; border-radius: 50% 50% 50% 3px; background: light-dark(#23493c, #7fc4a8); }
+    .shop nav { display: flex; gap: 12px; margin-left: 10px; color: var(--muted); font-size: 11px; font-weight: 450; }
+    .bag { position: relative; margin-left: auto; color: var(--ink); }
+    .bag span { position: absolute; top: -5px; right: -7px; min-width: 13px; padding: 0 3px; border-radius: 7px; background: light-dark(#23493c, #7fc4a8); color: light-dark(#fff, #10201a); font-size: 9px; font-weight: 650; line-height: 13px; text-align: center; letter-spacing: 0; }
+    .cart { width: 100%; max-width: 24rem; margin: 0 auto; padding: 20px 20px 16px; }
+    .title { width: fit-content; margin-bottom: 8px; color: var(--ink); font-size: 17px; font-weight: 600; letter-spacing: -0.02em; }
+    .item { display: flex; align-items: center; gap: 11px; height: 60px; color: var(--ink); box-shadow: inset 0 -1px 0 var(--w-line); }
+    .item p { display: grid; line-height: 1.4; }
+    .item .name { font-weight: 550; }
+    .kind { color: var(--muted); font-size: 10.5px; }
+    .amount { display: flex; align-items: center; height: 22px; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--w-line-strong); }
+    .amount span { min-width: 12px; text-align: center; }
+    .amount button { display: grid; place-items: center; width: 21px; height: 22px; color: var(--ink); }
+    .amount button:disabled { color: light-dark(#c4c4c4, #4c4c52); }
+    .price { min-width: 3.4rem; text-align: right; font-weight: 500; }
+    .coupon { display: flex; align-items: center; gap: 7px; height: 35px; margin: 16px 0 12px; padding: 0 6px 0 11px; border: 1px dashed var(--w-line-strong); border-radius: 9px; color: var(--ink); font-weight: 500; letter-spacing: 0.02em; }
+    .coupon button { height: 22px; padding: 0 10px; border-radius: 6px; background: var(--w-wash-strong); color: var(--ink); font-size: 11px; font-weight: 550; letter-spacing: 0; }
+    .coupon button:not(:disabled):hover { background: light-dark(rgb(0 0 0 / 0.11), rgb(255 255 255 / 0.15)); }
+    .coupon button:disabled { background: none; color: var(--w-add); }
+    .sums p { display: flex; align-items: center; justify-content: space-between; height: 25px; color: var(--muted); }
+    .sums .off { color: var(--w-add); }
+    .sums .total { height: 37px; color: var(--ink); font-size: 13.5px; font-weight: 600; }
+    .retry { color: var(--w-del); font-weight: 500; }
+    .retry u { text-underline-offset: 2px; }
+    .pay { width: 100%; height: 37px; margin-top: 5px; border-radius: 9px; background: light-dark(#23493c, #ededed); color: light-dark(#fff, #151515); font-size: 12px; font-weight: 600; text-align: center; transition: opacity 150ms; }
+    .pay:hover { opacity: 0.88; }
+    .safe { display: flex; align-items: center; justify-content: center; gap: 5px; margin-top: 9px; color: var(--faint); font-size: 10.5px; }
+    .found { outline: 1px solid var(--w-info) !important; background-color: color-mix(in srgb, var(--w-info) 20%, var(--page)) !important; }
+    .pay.found { color: var(--ink); }
+
+    .tools { display: flex; flex-direction: column; width: 46%; flex: none; min-width: 0; box-shadow: -1px 0 0 var(--w-line); font-size: 11px; }
+    .tabs { display: flex; flex: none; padding: 0 4px; background: var(--w-side); box-shadow: inset 0 -1px 0 var(--w-line); }
+    .tabs button { display: flex; align-items: center; gap: 5px; height: 29px; padding: 0 9px; color: var(--muted); }
+    .tabs button:hover { color: var(--ink); }
+    .tabs button[aria-selected='true'] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--w-info); }
+    .errors { min-width: 14px; padding: 0 4px; border-radius: 7px; background: color-mix(in srgb, var(--w-del) 20%, transparent); color: var(--w-del); font-size: 9.5px; font-weight: 600; line-height: 14px; text-align: center; }
+    .pane { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+    .list { flex: 1; min-height: 0; overflow: auto; scrollbar-width: none; }
+    .req { display: flex; align-items: center; gap: 6px; width: 100%; height: 24px; flex: none; padding: 0 11px; color: var(--ink); text-align: left; font-variant-numeric: tabular-nums; }
+    .req.top { background: var(--w-wash); color: var(--muted); box-shadow: inset 0 -1px 0 var(--w-line); }
+    .req .name { flex: 1.1; }
+    .req .status { width: 2.9rem; flex: none; }
+    .req .time { width: 2.9rem; flex: none; }
+    .req .fall { position: relative; flex: 1; align-self: stretch; }
+    .req.top .fall { display: grid; align-items: center; }
+    .fall i { position: absolute; top: 50%; height: 6px; margin-top: -3px; border-radius: 2px; background: var(--w-info); opacity: 0.75; }
+    .bad .fall i { background: var(--w-del); }
+    button.req:nth-child(even) { background: var(--w-wash); }
+    button.req:hover { background: var(--w-wash-strong); }
+    button.req.bad { color: var(--w-del); }
+    button.req.on { background: color-mix(in srgb, var(--w-info) 17%, transparent); }
+    button.req.bad.on { background: color-mix(in srgb, var(--w-del) 15%, transparent); }
+    .req.new, .log { animation: fw-in 260ms ease; }
+    .under { height: 43%; flex: none; padding: 10px 11px; overflow: auto; scrollbar-width: none; background: var(--w-side); box-shadow: inset 0 1px 0 var(--w-line); }
+    .under .code { font-size: 10.5px; }
+    .what { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; }
+    .pill { padding: 0 6px; border-radius: 5px; background: color-mix(in srgb, var(--w-add) 16%, transparent); color: var(--w-add); font-weight: 600; line-height: 16px; }
+    .pill.bad { background: color-mix(in srgb, var(--w-del) 16%, transparent); color: var(--w-del); }
+    .foot { flex: none; padding: 4px 11px; background: var(--w-side); color: var(--muted); font-size: 10.5px; box-shadow: inset 0 1px 0 var(--w-line); }
+    .log { display: flex; gap: 10px; padding: 5px 11px; color: var(--ink); box-shadow: inset 0 -1px 0 var(--w-line); overflow-wrap: anywhere; }
+    .log.bad { background: color-mix(in srgb, var(--w-del) 11%, transparent); color: var(--w-del); }
+    .from { flex: none; color: var(--faint); text-decoration: underline; text-underline-offset: 2px; }
+    [data-pane='elements'] .list { padding: 6px 0; }
+    .node { display: block; width: 100%; height: 21px; padding: 0 11px 0 calc(11px + var(--depth) * 13px); color: var(--muted); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .node:hover, .node.on { background: color-mix(in srgb, var(--w-info) 15%, transparent); }
+    .tools :is(i, em, q) { font-style: normal; }
+    .tools q::before, .tools q::after { content: none; }
+    .tools i { color: light-dark(#a0246a, #7fb2ff); }
+    .tools em { color: light-dark(#9a5b00, #9fd3e8); }
+    .tools q { color: light-dark(#2456d6, #f2a884); }
+    .label { margin-bottom: 5px; color: var(--muted); font-weight: 550; }
+
+    @container stage (max-width: 37rem) {
+      .fw-body { flex-direction: column; }
+      .page { flex: 1.55; }
+      .shop, .safe { display: none; }
+      .cart { max-width: none; padding: 9px 13px; }
+      .title { margin-bottom: 0; font-size: 13.5px; }
+      .item { height: 42px; }
+      .fw-thumb { width: 28px; height: 28px; }
+      .coupon { height: 29px; margin: 8px 0 5px; }
+      .sums p { height: 19px; }
+      .sums .total { height: 25px; }
+      .pay { height: 30px; margin-top: 2px; }
+      .tools { flex: 1; width: 100%; min-height: 0; box-shadow: 0 -1px 0 var(--w-line); }
+      [data-pane='network'] .under { display: none; }
+      .nav { display: none; }
+    }
   }
 </style>

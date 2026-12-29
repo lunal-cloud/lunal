@@ -1,19 +1,43 @@
 ---
-// The home page's changelog: the newest few releases of the web app and the
-// CLI, read from the same CHANGELOG.md as the full changelog page, with a
-// link to the rest.
+// The home page's changelog: a card for each of the newest releases, with its
+// date and title, read from the same CHANGELOG.md as the full changelog page.
 import Section from '../Section.astro'
-import Button from '../Button.astro'
-import ReleaseList from '../ReleaseList.astro'
-import { releases } from '../../lib/changelog'
+import { formatDate, releases } from '../../lib/changelog'
 import { changelog } from '../../data/site'
 ---
 
 <Section id="changelog" eyebrow="Changelog" title="What's new" sub="The latest releases of the web app and the CLI.">
-  <div class="mt-14 max-mobile:mt-10">
-    <ReleaseList releases={releases.slice(0, 3)} maxItems={4} />
-  </div>
-  <div class="mt-10" data-reveal>
-    <Button href={changelog}>See the full changelog</Button>
-  </div>
+  <ol class="mt-12 grid grid-cols-4 gap-3 max-tablet:grid-cols-2 max-mobile:mt-9 max-mobile:grid-cols-1" data-reveal-group>
+    {
+      releases.slice(0, 4).map((release, index) => (
+        <li data-reveal style={`--rise: 12px; --delay: ${index * 70}ms`}>
+          <a class="card" href={`${changelog}#${release.product}-${release.version}`}>
+            <time class="text-muted" datetime={release.date}>{formatDate(release.date, 'short')}</time>
+            <h3 class="line-clamp-2 text-ink">{release.title}</h3>
+          </a>
+        </li>
+      ))
+    }
+  </ol>
+  <a href={changelog} class="group mt-7 inline-flex items-center gap-1.5 text-[15px] font-medium text-brand" data-reveal>
+    See what's new in Lunal
+    <!-- FiArrowRight from react-icons, inlined: this site has no React. -->
+    <svg class="size-4 transition-transform duration-200 ease-smooth group-hover:translate-x-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></svg>
+  </a>
 </Section>
+
+<style>
+  .card {
+    display: block;
+    height: 100%;
+    min-height: 7.25rem;
+    border-radius: 0.75rem;
+    padding: 1.125rem 1.25rem;
+    font-size: 15px;
+    line-height: 1.5;
+    background: color-mix(in srgb, var(--ink) 4%, var(--paper));
+    transition: background-color 150ms ease;
+  }
+  .card:hover { background: color-mix(in srgb, var(--ink) 7%, var(--paper)); }
+  @media (max-width: 760px) { .card { min-height: 0; } }
+</style>

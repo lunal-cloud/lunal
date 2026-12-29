@@ -7,7 +7,17 @@ import { prisma } from '../lib/prisma.js'
 import { deleteObjects, deletePrefix, getObject, listKeys, presignGet, presignPut, putObject, r2Enabled } from '../lib/r2.js'
 import { callSandbox } from './daemon-service.js'
 import { getRepoAccess } from './github-service.js'
-import { authEnv, GIT_AUTH, quote, sandboxRepos, tail, type SandboxRepo } from './repo-service.js'
+import {
+  authEnv,
+  GIT_AUTH,
+  projectAuthor,
+  projectFirstCommit,
+  projectInit,
+  quote,
+  sandboxRepos,
+  tail,
+  type SandboxRepo,
+} from './repo-service.js'
 
 /*
  * Task snapshots: before an unused sandbox is deleted, its work and the
@@ -19,6 +29,10 @@ import { authEnv, GIT_AUTH, quote, sandboxRepos, tail, type SandboxRepo } from '
  *     ignored.tar.gz   small git-ignored files (.env and the like); no dependencies or builds
  *     agent.tar.gz     the agents' session folders, without logins or caches
  *     manifest.json    what restoring needs; written last, so a snapshot without one is never used
+ *
+ * An empty project (made in the sandbox, on no GitHub repo) has nothing to be
+ * cloned from again, so its bundle holds its whole history, and git repos made
+ * or cloned inside it are saved as files.
  *
  * Dependencies aren't kept: they're installed again after a restore. Nothing
  * is pushed to GitHub. The sandbox moves the files itself through presigned
@@ -220,8 +234,10 @@ const STATE_MAX_KB = 1024 * 1024
 
 interface ManifestRepo {
   fullName: string
+  /** An empty project: the bundle holds all of it, and nothing is cloned. */
+  local?: true
   baseBranch: string
-  /** The base branch commit the work branch started from (the bundle's prerequisite). */
+  /** The base branch commit the work branch started from (the bundle's prerequisite). Empty for a local one. */
   baseCommit: string
   workBranch: string
   /** Holds the uncommitted work; undone after restoring. */
@@ -337,6 +353,27 @@ const rollbackScript = (repos: SandboxRepo[]) =>
     ]),
   ].join('\n')
 
+/**
+ * The git repos inside an empty project (an app a tool started with its own
+ * git, a public repo the agent cloned), listed in $D/nested and as "$@": all
+ * but those. Git would only note the commit they're on, or refuse them.
+ */
+const findNested = [
+  "find . -type d -name node_modules -prune -o -path ./.git -prune -o -type d -name .git -print -prune 2>/dev/null | sed -e 's#^\\./##' -e 's#/\\.git$##' > \"$D/nested\"",
+  'set -- .',
+  'while IFS= read -r g; do set -- "$@" ":(exclude,literal)$g"; done < "$D/nested"',
+]
+
+/** Saves those whole, history and all, and the project's own git settings (its remotes, who commits are by). */
+const keepNested = [
+  'while IFS= read -r g; do',
+  '  keep "$PWD/$g"',
+  // The folder itself: tar takes all of it, with the empty ones git needs to know it for a repo.
+  `  printf '%s\\n' "\${PWD#/}/$g/.git" >> "$D/ignored.list"`,
+  'done < "$D/nested"',
+  'keep "$PWD/.git/config"',
+]
+
 /** In each repo: commit everything, bundle since the base, undo the commit. Lists small ignored files. */
 export const snapshotScript = (repos: SandboxRepo[]) => {
   const rebuilt = REBUILT.map((name) => `-e ${quote(`(^|/)${name.replaceAll('.', '\\.')}/`)}`).join(' ')
@@ -368,6 +405,16 @@ export const snapshotScript = (repos: SandboxRepo[]) => {
     '}',
     ...repos.flatMap((repo, i) => [
       `cd ${quote(repo.path)}`,
+      // An agent may have started its git over: it still needs a commit to save from.
+      ...(repo.local
+        ? [
+            ...projectInit,
+            projectFirstCommit,
+            // Git makes the index with the first add: there may be none yet.
+            '[ -f "$(git rev-parse --git-path index)" ] || git read-tree HEAD',
+            ...findNested,
+          ]
+        : []),
       // Save the branch and index so a failure after the temporary commits can put them back.
       // Assign separately from export so set -e catches an unborn branch.
       `ORIG_${i}=$(git rev-parse HEAD)`,
@@ -376,23 +423,26 @@ export const snapshotScript = (repos: SandboxRepo[]) => {
       `export ORIG_REF_${i}`,
       `cp "$(git rev-parse --git-path index)" "$D/index-${i}"`,
       // Where the work left the base: what the bundle can leave out, as the base has it.
-      `BASE=$(git merge-base HEAD ${quote(`refs/remotes/origin/${repo.baseBranch}`)} 2>/dev/null || git rev-parse --verify ${quote(`refs/remotes/origin/${repo.baseBranch}^{commit}`)})`,
+      repo.local
+        ? 'BASE=-'
+        : `BASE=$(git merge-base HEAD ${quote(`refs/remotes/origin/${repo.baseBranch}`)} 2>/dev/null || git rev-parse --verify ${quote(`refs/remotes/origin/${repo.baseBranch}^{commit}`)})`,
       'CUR=$(git symbolic-ref --short -q HEAD || true)',
       // What's staged goes in its own commit (not mid-conflict, when git can't commit the index), then the rest.
       'STAGED=-',
       `if [ -z "$(git ls-files -u)" ]; then ${SNAPSHOT_GIT} commit --quiet --no-verify --allow-empty -m ${quote(`${SNAPSHOT_COMMIT} (staged)`)}; STAGED=$(git rev-parse HEAD); fi`,
-      'git add -A',
+      repo.local ? 'git add -A -- "$@"' : 'git add -A',
       `${SNAPSHOT_GIT} commit --quiet --no-verify --allow-empty -m ${quote(SNAPSHOT_COMMIT)}`,
       'SNAP=$(git rev-parse HEAD)',
       // Every local branch and the latest stash too, not only the one checked out.
       'REFS=HEAD; git show-ref -q --verify refs/stash && REFS="$REFS refs/stash"',
-      `git bundle create --quiet "$D/${bundleFile(i)}" $REFS --branches "^$BASE"`,
+      `git bundle create --quiet "$D/${bundleFile(i)}" $REFS --branches${repo.local ? '' : ' "^$BASE"'}`,
       // Back as it was: the snapshot commit undone, then the staged one, still staged.
       'git reset --quiet HEAD~1',
       '[ "$STAGED" = - ] || git reset --quiet --soft HEAD~1',
       'OUT="$OUT $BASE $SNAP $STAGED ${CUR:--}"',
       // Ignored files and folders worth keeping (.env, local config, data): not the rebuilt ones.
       `git ls-files -o -i --exclude-standard --directory | grep -Ev ${rebuilt} | while IFS= read -r f; do keep "$PWD/\${f%/}"; done || true`,
+      ...(repo.local ? keepNested : []),
     ]),
     // Files beside the repos (a new folder in the workspace) and loose files in $HOME.
     `for parent in ${[...new Set(repos.map((repo) => posix.dirname(repo.path)))].map(quote).join(' ')}; do`,
@@ -446,8 +496,9 @@ export const snapshotSandbox = async (userId: string, task: Task, sandbox: Sandb
       taskId: task.id,
       repos: repos.map((repo, i) => ({
         fullName: repo.fullName,
+        ...(repo.local && { local: true as const }),
         baseBranch: repo.baseBranch,
-        baseCommit: commits[i * 4]!,
+        baseCommit: repo.local ? '' : commits[i * 4]!,
         workBranch: repo.branch,
         snapshotCommit: commits[i * 4 + 1]!,
         stagedCommit: commits[i * 4 + 2] === '-' ? null : commits[i * 4 + 2]!,
@@ -506,11 +557,20 @@ export const legacyCheckout = (dir: string, repo: ManifestRepo) => [
   `[ "$(git rev-parse HEAD)" = ${quote(repo.snapshotCommit)} ] && git reset --quiet HEAD~1`,
 ]
 
-/** Looks for each repo's dependencies and installs them, in the background. */
-const installScript = (paths: string[]) =>
+/** An empty project put back from its bundle: git again, its branches and what wasn't committed. */
+export const restoreProject = (dir: string, repo: ManifestRepo) => [
+  'set -e',
+  `mkdir -p ${quote(repo.path)}`,
+  `cd ${quote(repo.path)}`,
+  ...projectInit,
+  ...checkout(dir, repo),
+]
+
+/** Looks for each repo's dependencies and installs them, in the background. In an empty project, for the apps in its folders too. */
+const installScript = (repos: Pick<ManifestRepo, 'path' | 'local'>[]) =>
   [
-    `for dir in ${paths.map(quote).join(' ')}; do`,
-    '  cd "$dir" || continue',
+    `for dir in ${repos.flatMap((repo) => [quote(repo.path), ...(repo.local ? [`${quote(repo.path)}/*/`] : [])]).join(' ')}; do`,
+    '  cd "$dir" 2>/dev/null || continue',
     '  if [ -f package.json ] && [ ! -d node_modules ]; then',
     '    if [ -f pnpm-lock.yaml ]; then (command -v pnpm >/dev/null 2>&1 || corepack enable >/dev/null 2>&1 || npm i -g pnpm >/dev/null 2>&1); pnpm install --frozen-lockfile || pnpm install',
     '    elif [ -f bun.lock ] || [ -f bun.lockb ]; then bun install',
@@ -554,6 +614,13 @@ export const restoreSnapshot = async (userId: string, task: Task, sandboxId: str
     const files = [...manifest.repos.map((repo) => repo.bundle), ...(manifest.ignored ? [IGNORED_FILE] : []), AGENT_FILE]
     await download(userId, sandboxId, dir, prefix, files)
     for (const repo of manifest.repos) {
+      if (repo.local) {
+        const script = [...restoreProject(dir, repo), ...(await projectAuthor(userId)), `echo "${MARKER}ok"`].join('\n')
+        const result = await exec(userId, sandboxId, script, SCRIPT_TIMEOUT_MS)
+        if (result.exitCode !== 0 || resultLine(result.stdout) !== 'ok')
+          throw fail('restore_failed', 'Couldn’t restore the project', result)
+        continue
+      }
       const access = await getRepoAccess(userId, repo.fullName, 'pull')
       const path = quote(repo.path)
       const script = [
@@ -591,7 +658,7 @@ export const restoreSnapshot = async (userId: string, task: Task, sandboxId: str
   }
 
   // Dependencies come back on their own while the agent starts.
-  const install = installScript(manifest.repos.map((repo) => repo.path))
+  const install = installScript(manifest.repos)
   await exec(
     userId,
     sandboxId,
@@ -601,6 +668,7 @@ export const restoreSnapshot = async (userId: string, task: Task, sandboxId: str
 
   const repos: SandboxRepo[] = manifest.repos.map((repo) => ({
     fullName: repo.fullName,
+    ...(repo.local && { local: true as const }),
     baseBranch: repo.baseBranch,
     branch: repo.workBranch,
     path: repo.path,

@@ -1,76 +1,273 @@
 ---
-// Feature 3. The code editor with a file open, and a full terminal under it
-// where the dev server is running and the tests have just passed.
-import './scene.css'
+// Feature 3: the editor over its terminal. The explorer and tabs open files, a
+// click on a line moves the cursor there, and the first terminal takes a
+// handful of commands; the second has the dev server.
+import Window from './Window.astro'
 import Glyph from './Glyph.astro'
+import { entryIcon } from '../../lib/file-icons'
+import { allFiles, current, files } from './project'
 
-// Each line is a list of [text, token] pairs, so the code can be coloured.
-type Token = 'kw' | 'fn' | 'str' | 'ty' | 'num' | undefined
-const code: [string, Token][][] = [
-  [['import', 'kw'], [' { validDiscount } ', undefined], ['from', 'kw'], [" './coupon'", 'str']],
-  [],
-  [['export function', 'kw'], [' total', 'fn'], ['(cart: ', undefined], ['Cart', 'ty'], [') {', undefined]],
-  [['  const', 'kw'], [' off = ', undefined], ['validDiscount', 'fn'], ['(cart.coupon)', undefined]],
-  [['  return', 'kw'], [' cart.subtotal - off', undefined]],
-  [['}', undefined]],
-]
-const active = 3
+const texts = Object.fromEntries(allFiles.map((file) => [file.path, current(file).map((line) => line.text)]))
+const passed = ['<ok> ✓ src/cart.test.ts (2 tests) 4ms', '', ' Test Files  1 passed (1)', '      Tests  2 passed (2)']
+const [src, root] = [allFiles.filter((file) => file.dir), allFiles.filter((file) => !file.dir)]
+const kind = (name: string) => (name.endsWith('.json') ? 'JSON' : 'TypeScript')
+/** The line the cursor starts on: the first one that changed. */
+const startLine = (file: (typeof files)[number]) => Math.max(0, current(file).findIndex((line) => line.mark === '+' && file.status === 'M'))
 ---
 
-<div class="fx-scene et" role="img"
-  aria-label="The code editor with cart.ts open, and a terminal below it where pnpm dev is running on localhost:3000 and pnpm test shows all tests passing.">
-  <div class="fx-win">
-    <div class="fx-bar">
-      <span class="fx-tab on"><Glyph name="file" size={12} class="ts" />cart.ts</span>
-      <span class="fx-tab"><Glyph name="file" size={12} class="ts" />coupon.ts</span>
-      <span class="fx-grow" />
-      <span class="fx-faint add"><Glyph name="plus" size={14} /></span>
+<Window class="s-editor" role="group" aria-label="Demo: a code editor and a terminal" data-editor>
+  <Fragment slot="title"><Glyph name="branch" size={12} /><span class="ink">checkout-app</span><span class="faint">/</span>fix/coupon-expiry</Fragment>
+  <div class="fw-body">
+    <div class="tree">
+      <p class="group">Explorer</p>
+      <button type="button" class="folder" aria-expanded="true" data-folder>
+        <Glyph name="right" size={11} class="chev" /><Fragment set:html={entryIcon('src', true, true)} /><span class="cut">src</span>
+      </button>
+      {[...src, ...root].map((file, i) => (
+        <button type="button" class:list={['entry', { deep: file.dir }]} aria-pressed={String(i === 0)} data-open={file.path}>
+          <Fragment set:html={entryIcon(file.name)} />
+          <span class:list={['cut grow', { mod: file.status === 'M', add: file.status === 'A' }]}>{file.name}</span>
+          {file.status && <span class:list={['mark', file.status === 'A' ? 'add' : 'mod']}>{file.status}</span>}
+        </button>
+      ))}
     </div>
 
-    <pre class="editor">{code.map((line, i) => (
-      <code class:list={{ on: i === active }}><span class="n">{i + 1}</span>{line.map(([text, token]) => <span class={token}>{text}</span>)}</code>
-    ))}</pre>
-
-    <div class="term">
-      <div class="fx-bar">
-        <Glyph name="terminal" size={13} class="fx-muted" />
-        <span class="fx-ink">Terminal</span>
-        <span class="fx-grow" />
-        <span class="fx-tab on">dev</span><span class="fx-tab">test</span>
+    <div class="work">
+      <div class="fw-tabs" role="tablist" aria-label="Open files">
+        {allFiles.map((file, i) => (
+          <button type="button" role="tab" aria-selected={String(i === 0)} data-open={file.path} hidden={i > 2}><Fragment set:html={entryIcon(file.name)} />{file.name}</button>
+        ))}
       </div>
-      <pre><code><span class="fx-faint">$</span> pnpm install</code><code class="fx-muted">Done in 2.1s</code><code><span class="fx-faint">$</span> pnpm dev</code><code><span class="fx-add">ready</span> <span class="fx-muted">on</span> localhost:3000</code><code><span class="fx-faint">$</span> pnpm test<span class="caret" /></code></pre>
+      {allFiles.map((file, i) => {
+        const lines = current(file)
+        const at = startLine(file)
+        return (
+          <div class="file" role="tabpanel" aria-label={file.name} data-file={file.path} data-line={at + 1} data-kind={kind(file.name)} hidden={i !== 0}>
+            <p class="crumbs muted">{file.dir && <Fragment>{file.dir}<Glyph name="right" size={10} class="faint" /></Fragment>}<Fragment set:html={entryIcon(file.name)} />{file.name}</p>
+            <div class="view">
+              <pre class="code" tabindex="0">{lines.map((line, n) => (
+                <code class:list={{ new: line.mark === '+', at: n === at }}><span class="n">{n + 1}</span><Fragment set:html={line.html || ' '} />{file.name === 'cart.ts' && n === at && <span class="blame">Claude Code</span>}</code>
+              ))}</pre>
+              <svg class="map" viewBox={`0 0 48 ${lines.length * 3.4}`} width="48" height={lines.length * 3.4} aria-hidden="true">
+                {lines.map((line, n) => {
+                  const indent = line.text.length - line.text.trimStart().length
+                  const long = Math.min(46 - indent, (line.text.length - indent) * 0.8)
+                  return long > 0 && <rect x={indent + 1} y={n * 3.4} width={long} height="1.8" rx="0.6" class={line.mark === '+' ? 'add' : 'muted'} />
+                })}
+              </svg>
+            </div>
+          </div>
+        )
+      })}
+
+      <div class="term">
+        <div class="fw-tabs" role="tablist" aria-label="Terminals">
+          <button type="button" role="tab" aria-selected="true" data-term="shell"><Glyph name="terminal" size={12} />shell</button>
+          <button type="button" role="tab" aria-selected="false" data-term="dev"><span class="live"></span>pnpm dev</button>
+        </div>
+        <div class="screen" role="tabpanel" aria-label="shell" data-screen="shell">
+          <div data-out>
+            <p><span class="path">checkout-app</span><span class="faint"> $ </span>pnpm test</p>
+            {passed.map((line) => <p class:list={{ add: line.startsWith('<ok>') }}>{line.replace('<ok>', '') || ' '}</p>)}
+          </div>
+          <form>
+            <span><span class="path">checkout-app</span><span class="faint"> $</span></span>
+            <input type="text" placeholder="try ls, git status or help" aria-label="Terminal" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="80" />
+          </form>
+        </div>
+        <div class="screen" role="tabpanel" aria-label="pnpm dev" data-screen="dev" hidden>
+          <p><span class="path">checkout-app</span><span class="faint"> $ </span>pnpm dev</p>
+          <p><span class="add">VITE v7.3.0</span> <span class="muted">ready in</span> 312 ms</p>
+          <p> </p>
+          <p><span class="add">➜</span>  Local:   <span class="path">http://localhost:3000/</span></p>
+          <p><span class="faint">[vite]</span> <span class="add">hmr update</span> /src/coupon.ts</p>
+          <p><span class="faint">[vite]</span> <span class="add">hmr update</span> /src/cart.ts</p>
+        </div>
+      </div>
     </div>
   </div>
-</div>
+  <div class="status">
+    <span><Glyph name="branch" size={11} />fix/coupon-expiry</span>
+    <span class="add"><Glyph name="check" size={11} />2 tests passed</span>
+    <span class="end">Ln <span data-ln>{startLine(files[0]!) + 1}</span>, Col 3</span>
+    <span>Spaces: 2</span>
+    <span data-kind-label>TypeScript</span>
+  </div>
+  <script type="application/json" data-texts set:html={JSON.stringify({ texts, passed }).replace(/</g, '\\u003c')} />
+</Window>
 
-<style>
-  .et { --pad: 10px; --pad-code: calc(var(--pad) - 4px); width: min(100%, 30rem); }
-  .et .fx-bar { min-height: 0; padding: var(--pad); }
-  pre { margin: 0; font-family: var(--fx-mono); font-size: 0.9em; line-height: 1.8; }
-  pre code { display: block; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
-  .ts { color: #3178c6; }
-  .et .fx-bar .fx-tab { height: 28px; padding: 0 9px; }
-  .add { display: grid; margin-right: -1.5px; }
-  .term .fx-tab:last-child { margin-right: -9px; }
-  .et .term .fx-bar { padding-block: 5px; }
-  .et .term .fx-tab { height: 24px; border-radius: 7px; }
+<script>
+  import { el, moving, wait, whenSeen } from '../../scripts/features'
 
-  .editor { padding: var(--pad-code) 0; color: var(--ink); }
-  .editor code { padding: 0 var(--pad); }
-  .editor code.on { background: var(--fx-wash); }
-  .n { display: inline-block; width: 1ch; margin-right: var(--pad); color: var(--faint); }
-  .kw { color: light-dark(#a626a4, #c792ea); }
-  .fn { color: light-dark(#2f6fe0, #82aaff); }
-  .str { color: light-dark(#18794a, #a5d6a7); }
-  .ty { color: light-dark(#b06a00, #e8b453); }
+  const scene = document.querySelector<HTMLElement>('[data-editor]')
+  if (scene) {
+    const { texts, passed } = JSON.parse(scene.querySelector('[data-texts]')!.textContent!) as { texts: Record<string, string[]>; passed: string[] }
+    const $ = <T extends HTMLElement = HTMLElement>(selector: string) => scene.querySelector<T>(selector)!
+    const all = (selector: string) => [...scene.querySelectorAll<HTMLElement>(selector)]
+    const out = $('[data-out]')
+    const shell = $('[data-screen="shell"]')
+    const input = $<HTMLInputElement>('.term input')
 
-  .term { background: light-dark(#ffffff, #121214); box-shadow: inset 0 0.5px 0 var(--border-strong); }
-  .term pre { padding: var(--pad-code) var(--pad); color: var(--ink); }
-  .caret { display: inline-block; width: 0.55em; height: 1.05em; margin-left: 0.3em; vertical-align: text-bottom; background: var(--ink); animation: et-blink 1.1s steps(1) infinite; }
-  @keyframes et-blink { 50% { opacity: 0; } }
-  @media (prefers-reduced-motion: reduce) { .caret { animation: none; } }
+    const open = (path: string) => {
+      for (const file of all('[data-file]')) {
+        file.hidden = file.dataset.file !== path
+        if (file.hidden) continue
+        $('[data-ln]').textContent = file.dataset.line!
+        $('[data-kind-label]').textContent = file.dataset.kind!
+      }
+      for (const button of all('[data-open]')) {
+        const on = button.dataset.open === path
+        const tab = button.getAttribute('role') === 'tab'
+        button.setAttribute(tab ? 'aria-selected' : 'aria-pressed', String(on))
+        if (tab && on) button.hidden = false
+      }
+    }
+    const terminal = (name: string) => {
+      for (const tab of all('[data-term]')) tab.setAttribute('aria-selected', String(tab.dataset.term === name))
+      for (const screen of all('[data-screen]')) screen.hidden = screen.dataset.screen !== name
+    }
+    scene.addEventListener('click', (event) => {
+      const target = event.target as Element
+      const button = target.closest<HTMLElement>('button')
+      if (button?.dataset.open) open(button.dataset.open)
+      if (button?.dataset.term) terminal(button.dataset.term)
+      if (button && 'folder' in button.dataset) {
+        const shut = button.getAttribute('aria-expanded') === 'true'
+        button.setAttribute('aria-expanded', String(!shut))
+        for (const entry of all('.entry.deep')) entry.hidden = shut
+      }
+      // The cursor goes to the clicked line.
+      const line = target.closest<HTMLElement>('.file code')
+      if (line) {
+        const file = line.closest<HTMLElement>('[data-file]')!
+        const rows = [...line.parentElement!.children]
+        for (const row of rows) row.classList.toggle('at', row === line)
+        file.dataset.line = $('[data-ln]').textContent = String(rows.indexOf(line) + 1)
+      }
+    })
 
-  @container stage (max-width: 30rem) {
-    .fx-bar :global(.fx-tab:nth-child(2)) { display: none; }
+    const print = (line: string) => {
+      const ok = line.startsWith('<ok>')
+      out.append(el('p', ok ? 'add' : '', line.replace('<ok>', '') || ' '))
+      shell.scrollTop = shell.scrollHeight
+    }
+    const paths = Object.keys(texts)
+    const answer = (command: string): string[] => {
+      const [name, ...args] = command.split(/\s+/)
+      const rest = args.join(' ')
+      if (/^(pnpm|npm)( run)? (test|t)$/.test(command) || command === 'vitest') return passed
+      if (/^(pnpm|npm)( run)? dev$/.test(command)) return ['Already running on http://localhost:3000/, in the next tab.']
+      if (/^(pnpm|npm)( run)? build$/.test(command)) return ['vite v7.3.0 building for production...', '✓ 14 modules transformed.', '<ok>✓ built in 486ms']
+      if (/^(pnpm|npm) (i|install)$/.test(command)) return ['Already up to date', '<ok>Done in 0.4s']
+      if (name === 'ls') return rest.replace(/^\.?\/?/, '').startsWith('src') ? paths.filter((path) => path.startsWith('src/')).map((path) => path.slice(4)) : ['package.json', 'src', 'tsconfig.json']
+      if (name === 'pwd') return ['/home/sandbox/checkout-app']
+      if (name === 'whoami') return ['sandbox']
+      if (name === 'cat') {
+        const path = paths.find((item) => item === rest || item === `src/${rest}`)
+        if (path) open(path)
+        return path ? texts[path]! : [`cat: ${rest || 'which file?'}${rest ? ': No such file or directory' : ''}`]
+      }
+      if (command === 'git status' || command === 'git diff --stat') return ['On branch fix/coupon-expiry', '  modified:   src/cart.ts', '  modified:   src/coupon.ts', '  new file:   src/cart.test.ts']
+      if (name === 'help') return ['This demo knows: pnpm test, pnpm build, pnpm install,', 'ls, cat <file>, git status, pwd, clear']
+      return [`${name}: command not found. Type help to see what this demo knows.`]
+    }
+    let busy = false
+    const run = async (command: string) => {
+      busy = true
+      const line = el('p')
+      line.append(el('span', 'path', 'checkout-app'), el('span', 'faint', ' $ '), command)
+      out.append(line)
+      if (command === 'clear') out.replaceChildren()
+      else
+        for (const text of answer(command)) {
+          if (moving) await wait(command.startsWith('cat') ? 12 : 90)
+          print(text)
+        }
+      shell.scrollTop = shell.scrollHeight
+      busy = false
+    }
+    scene.querySelector('form')!.addEventListener('submit', (event) => {
+      event.preventDefault()
+      const command = input.value.trim()
+      if (!command || busy) return
+      input.value = ''
+      run(command)
+    })
+    // A click anywhere in the terminal types in it, unless it's to select text.
+    shell.addEventListener('click', () => getSelection()?.isCollapsed && input.focus({ preventScroll: true }))
+
+    if (moving) {
+      out.replaceChildren()
+      whenSeen(scene, async () => {
+        await wait(500)
+        for (const letter of 'pnpm test') {
+          // The visitor started typing: theirs now.
+          if (document.activeElement === input) return
+          input.value += letter
+          await wait(65)
+        }
+        await wait(250)
+        if (document.activeElement === input) return
+        input.value = ''
+        run('pnpm test')
+      })
+    }
+  }
+</script>
+
+<style is:global>
+  .s-editor {
+    .mod { color: var(--w-mod); }
+    .tree { width: 10rem; flex: none; padding: 10px 6px; background: var(--w-side); box-shadow: inset -1px 0 0 var(--w-line); }
+    .tree .group { padding: 0 7px 6px; }
+    .tree button { display: flex; align-items: center; gap: 6px; width: 100%; height: 23px; padding: 0 7px 0 22px; border-radius: 6px; color: var(--text); text-align: left; }
+    .tree .folder { padding-left: 6px; color: var(--ink); }
+    .tree .deep { padding-left: 31px; }
+    .tree button:hover { background: var(--w-wash); }
+    .tree button[aria-pressed='true'] { background: var(--w-wash-strong); }
+    .tree .mark { font-size: 10px; font-weight: 650; }
+    .chev { color: var(--faint); transition: transform 150ms; }
+    [aria-expanded='true'] .chev { transform: rotate(90deg); }
+
+    .work { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+    .file { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+    .crumbs { display: flex; flex: none; align-items: center; gap: 5px; height: 25px; padding: 0 14px; font-size: 10.5px; }
+    .crumbs .fi { width: 12px; height: 12px; }
+    .view { position: relative; display: flex; flex: 1; min-height: 0; }
+    .view .code { flex: 1; min-width: 0; padding: 3px 0 10px; overflow: auto; scrollbar-width: none; line-height: 1.75; }
+    .view code { cursor: text; }
+    .view code.new { box-shadow: inset 2px 0 0 var(--w-add); }
+    .view code.at { background: var(--w-wash); }
+    .view .n { width: 3.1em; margin-right: 1.5em; }
+    .view .at .n { color: var(--ink); }
+    .blame { margin-left: 1.8em; color: var(--faint); font: 10px var(--font-sans); }
+    .map { flex: none; margin: 5px 7px 0 0; opacity: 0.55; }
+    .map rect { fill: currentColor; }
+
+    .term { display: flex; flex: none; flex-direction: column; height: 36%; background: var(--w-side); box-shadow: inset 0 1px 0 var(--w-line); }
+    .term .fw-tabs { height: 32px; box-shadow: none; }
+    .term .fw-tabs button { height: 22px; font-size: 11px; }
+    .term .live { width: 5px; height: 5px; box-shadow: none; }
+    .screen { flex: 1; min-height: 0; padding: 2px 15px 10px; overflow-y: auto; scrollbar-width: none; color: var(--text); font: 10.75px/1.65 var(--mono); }
+    .screen p { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .path { color: var(--w-info); }
+    .term form { --beside: 105px; display: flex; align-items: center; gap: 0.6em; height: 1.65em; overflow: hidden; }
+    .term input { flex: 1; min-width: 0; padding: 0; background: none; color: var(--ink); caret-color: var(--brand); outline: none; }
+    .term input::placeholder { color: var(--faint); }
+
+    .status { display: flex; flex: none; align-items: center; gap: 13px; height: 23px; padding: 0 11px; background: var(--w-side); box-shadow: inset 0 1px 0 var(--w-line); color: var(--muted); font-size: 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .status > span { display: inline-flex; align-items: center; gap: 4px; }
+    .status .end { gap: 0; margin-left: auto; white-space: pre; }
+
+    @container stage (max-width: 41rem) {
+      .tree { width: 9.5rem; }
+      .blame { display: none; }
+    }
+    @container stage (max-width: 37rem) {
+      .tree, .map { display: none; }
+      .view .n { width: 2.4em; margin-right: 1.1em; }
+      .screen { font-size: 11px; }
+      .status > :nth-child(1), .status > :nth-child(4) { display: none; }
+    }
   }
 </style>

@@ -6,6 +6,7 @@ import { badRequest } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { requireAuth } from '../middleware/auth.js'
 import { deleteUserCompletely } from '../services/account-service.js'
+import { hasEmptyProject } from '../services/environment-service.js'
 
 export const authRouter = Router()
 
@@ -26,9 +27,13 @@ authRouter.get('/me', requireAuth, (req, res) => {
   res.json({ data: toMeDto(req.user!) })
 })
 
+/** `appleCode`: a fresh authorization code from Apple's sheet, for people who sign in with Apple. */
+const deleteSchema = z.object({ appleCode: z.string().min(1).max(2000).optional() })
+
 /** Deletes their own account and everything it has, its sign-in included. The apps ask first. */
 authRouter.delete('/me', requireAuth, async (req, res) => {
-  await deleteUserCompletely(req.user!.id)
+  const { appleCode } = deleteSchema.parse(req.body ?? {})
+  await deleteUserCompletely(req.user!.id, appleCode)
   res.json({ data: { deleted: true } })
 })
 
@@ -46,14 +51,16 @@ authRouter.patch('/me/onboarding', requireAuth, async (req, res) => {
 
   if (input.complete) {
     const heardFrom = input.heardFrom ?? user.heardFrom
-    const [sandbox, agent, github] = await Promise.all([
+    const [sandbox, agent, github, emptyProject] = await Promise.all([
       prisma.providerCredential.count({ where: { userId: user.id, kind: 'SANDBOX', status: 'VALID' } }),
       prisma.providerCredential.count({ where: { userId: user.id, kind: 'AGENT', status: 'VALID' } }),
       prisma.gitHubConnection.count({ where: { userId: user.id } }),
+      // Started without GitHub: an environment that needs none does instead.
+      hasEmptyProject(user.id),
     ])
     const missing = [
       !heardFrom && 'where you heard of Lunal',
-      githubConfigured && !github && 'GitHub',
+      githubConfigured && !github && !emptyProject && 'GitHub',
       !agent && 'a coding agent',
       !sandbox && 'a sandbox provider',
     ].filter(Boolean)

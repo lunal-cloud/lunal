@@ -30,11 +30,11 @@ export const DOT_COLORS = [
 export const DEFAULT_BACKGROUND: Background = { style: 'dots', color: DOT_COLORS[0]!.value }
 
 /**
- * The season's background, shown once to everyone, whatever they had picked:
- * what's picked after that is kept (saved with this id). Null after the
- * season, and everyone who didn't pick since is back on what they had.
+ * Christmas 2026 was everyone's background for the season. It's over: whoever
+ * still has it saved from then is back on the default. Picked since (saved
+ * with this id), it stays.
  */
-const SEASON: { id: string; style: BackgroundStyle } | null = { id: 'christmas-2026', style: 'christmas' }
+const SEASON = 'after-christmas-2026'
 
 type Saved = Partial<Background> & { season?: string }
 
@@ -46,9 +46,9 @@ export const getBackground = (): Background => {
   if (current) return current
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Saved | null
-    const picked = saved?.style && STYLES.includes(saved.style) ? saved.style : DEFAULT_BACKGROUND.style
+    const leftover = saved?.style === 'christmas' && saved.season !== SEASON
     current = {
-      style: SEASON && saved?.season !== SEASON.id ? SEASON.style : picked,
+      style: saved?.style && STYLES.includes(saved.style) && !leftover ? saved.style : DEFAULT_BACKGROUND.style,
       color: typeof saved?.color === 'string' && /^#[0-9a-f]{6}$/i.test(saved.color) ? saved.color : DEFAULT_BACKGROUND.color,
     }
   } catch {
@@ -59,7 +59,7 @@ export const getBackground = (): Background => {
 
 export const setBackground = (change: Partial<Background>) => {
   current = { ...getBackground(), ...change }
-  localStorage.setItem(KEY, JSON.stringify({ ...current, season: SEASON?.id } satisfies Saved))
+  localStorage.setItem(KEY, JSON.stringify({ ...current, season: SEASON } satisfies Saved))
   for (const listener of listeners) listener()
 }
 

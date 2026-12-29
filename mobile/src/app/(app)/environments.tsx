@@ -9,7 +9,7 @@ import LoadFailed from '@/components/LoadFailed'
 import { SkeletonRows } from '@/components/Motion'
 import Page from '@/components/Page'
 import { TextInput } from '@/components/Text'
-import { type Environment, useEnvironments } from '@/hooks/useEnvironments'
+import { type Environment, startsFrom, useEnvironments } from '@/hooks/useEnvironments'
 import { useRefresh } from '@/hooks/useRefresh'
 import { noFocusRing, useColors } from '@/lib/theme'
 
@@ -54,7 +54,7 @@ export default function Environments() {
         ios="square.3.layers.3d"
         md="layers"
         title="No environments yet"
-        line="Pick the repos, and add scripts and variables if they need them. Tasks start from it."
+        line="Pick the repos, or none for an empty project, and add scripts and variables if they need them. Tasks start from it."
       >
         <View style={styles.create}>
           <Button label="New environment" onPress={create} />
@@ -86,13 +86,13 @@ export default function Environments() {
       )}
       <Section>
         {matches.map((environment, i) => {
-          const repos = environment.repos.map((repo) => repo.fullName).join(', ')
+          const from = startsFrom(environment)
           return (
             <Row
               key={environment.id}
               first={i === 0}
               title={environment.name}
-              line={[repos !== environment.name && repos, extras(environment)].filter(Boolean).join(' · ') || null}
+              line={[from !== environment.name && from, extras(environment)].filter(Boolean).join(' · ') || null}
               tile={
                 <Tile>
                   <Icon ios="square.3.layers.3d" md="layers" size={18} color={c.fgMuted} />

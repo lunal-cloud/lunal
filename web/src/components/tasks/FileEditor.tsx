@@ -77,9 +77,9 @@ export function FileTree({
   if (!task.sandbox?.workPath) {
     if (task.status === 'RUNNING') return <TreeSkeleton />
     return mode === 'changes' ? (
-      <PanelNote icon={<IconBranch />} title="No repo yet" hint="Changes show up once the agent clones the repo" />
+      <PanelNote icon={<IconBranch />} title="No changes yet" hint="They show up once the sandbox is ready" />
     ) : (
-      <PanelNote icon={<IconFolder />} title="No files yet" hint="They show up once the agent clones the repo" />
+      <PanelNote icon={<IconFolder />} title="No files yet" hint="They show up once the sandbox is ready" />
     )
   }
   if (root.isLoading) return <TreeSkeleton />

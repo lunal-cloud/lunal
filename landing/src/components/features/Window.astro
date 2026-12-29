@@ -1,0 +1,15 @@
+---
+// A window on a feature's stage: a title bar with three dots, then the slot.
+// The title is a string or a `title` slot; the `bar` slot replaces it all.
+import './window.css'
+interface Props { title?: string; class?: string; [attr: string]: unknown }
+const { title, class: className, ...rest } = Astro.props
+---
+
+<div class:list={['fw', className]} {...rest}>
+  <div class="fw-bar">
+    <span class="fw-dots" aria-hidden="true"><i /><i /><i /></span>
+    <slot name="bar"><p class="fw-title"><slot name="title">{title}</slot></p></slot>
+  </div>
+  <slot />
+</div>

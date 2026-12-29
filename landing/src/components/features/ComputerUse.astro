@@ -1,108 +1,318 @@
 ---
-// Feature 5. The sandbox's desktop, shared: the agent's cursor clicking in an
-// app, a live badge for the person watching, and a short log of what it did.
-import './scene.css'
+// Feature 5: the sandbox's desktop, live. Claude Code's cursor tests the
+// checkout while its steps are listed beside it and the dev server logs behind.
+// Using the page yourself takes control; giving it back runs the test again.
+import Sources from '../Sources.astro'
+import Window from './Window.astro'
 import Glyph from './Glyph.astro'
+import Step from './Step.astro'
+import Thumb from './Thumb.astro'
 import AgentMark from '../AgentMark.astro'
 import { agents } from '../../lib/marks'
+import dark from '../../assets/desk-dark.webp'
+import light from '../../assets/desk-light.webp'
 
 const claude = agents.find((agent) => agent.name === 'Claude Code')!
-const log = [
-  { verb: 'Opened', subject: 'Chromium' },
-  { verb: 'Typed', subject: 'SAVE10' },
-  { verb: 'Clicked', subject: 'Apply coupon' },
+const wallpapers = [
+  { ...dark, theme: 'dark' },
+  { ...light, theme: 'light' },
 ]
 ---
 
-<div class="fx-scene cu" role="img"
-  aria-label="The sandbox's desktop shown live: Claude Code's cursor clicking Apply coupon in a browser window, and a log of its last three actions: opened Chromium, typed SAVE10, clicked Apply coupon.">
-  <div class="fx-win">
-    <div class="fx-bar">
-      <span class="fx-seg">
-        <span><Glyph name="chat" size={13} /></span>
-        <span><Glyph name="globe" size={13} /></span>
-        <span class="on"><Glyph name="desktop" size={13} /></span>
-      </span>
-      <span class="fx-grow" />
-      <span class="live"><span class="fx-dot" />Live</span>
-      <span class="viewers fx-muted"><Glyph name="people" size={13} />You and Claude Code</span>
-    </div>
-
-    <div class="screen">
-      <div class="app">
-        <div class="app-bar"><i /><i /><i /><span class="app-url fx-mono fx-muted">localhost:3000/checkout</span></div>
-        <div class="app-body">
-          <p class="fx-ink">Coupon code</p>
-          <div class="app-row">
-            <span class="input fx-mono">SAVE10</span>
-            <span class="apply">Apply coupon
-              <span class="cursor" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.8L9.8 19z" fill="#D97757" stroke="#fff" stroke-width="1.4" stroke-linejoin="round" /></svg>
-                <span class="tag"><AgentMark mark={claude} size={11} />Claude Code</span>
-              </span>
-            </span>
-          </div>
-          <p class="fx-muted small">Total $43.20</p>
+<Window class="s-desk" role="group" aria-label="Demo: Claude Code using the sandbox's desktop" data-desk>
+  <Fragment slot="bar">
+    <p class="fw-title"><Glyph name="desktop" size={13} /><span class="ink">Desktop</span></p>
+    <span class="onair"><span class="live"></span>Live</span>
+  </Fragment>
+  <div class="fw-body">
+    <div class="side">
+      <p class="who ink"><AgentMark mark={claude} size={14} />Claude Code<span class="grow"></span><span class="spin" data-busy hidden></span></p>
+      <p class="fw-you">Test the coupon at checkout like a customer would.</p>
+      <ul class="fw-card fw-steps">
+        <Step icon="globe" verb="Open" what="localhost" data-step />
+        <Step icon="click" verb="Click" what="Coupon" data-step />
+        <Step icon="keyboard" verb="Type" what="SAVE10" data-step />
+        <Step icon="click" verb="Click" what="Apply" data-step />
+        <Step icon="click" verb="Click" what="Pay" data-step />
+      </ul>
+      <p class="answer" data-answer>It works: <strong>SAVE10</strong> takes $10 off, and the payment goes through.</p>
+      <figure class="fw-card proof" data-proof>
+        <div class="shot" aria-hidden="true">
+          {wallpapers.map((paper) => <picture class="contents"><Sources name={`desk-${paper.theme}` as const} /><img class={`paper ${paper.theme}`} src={paper.src} width={paper.width} height={paper.height} alt="" loading="lazy" decoding="async" /></picture>)}
+          <span class="mini"><i></i><i></i><i></i><b><Glyph name="check" size={9} />Paid $38.00</b></span>
         </div>
+        <figcaption><Glyph name="desktop" size={11} />Screenshot<span class="grow"></span><span class="faint">14:02</span></figcaption>
+      </figure>
+      <button type="button" class="again" data-replay><Glyph name="reload" size={12} />Replay</button>
+    </div>
+
+    <div class="screen" data-screen>
+      {wallpapers.map((paper) => <picture class="contents"><Sources name={`desk-${paper.theme}` as const} /><img class={`paper ${paper.theme}`} src={paper.src} width={paper.width} height={paper.height} alt="" loading="lazy" decoding="async" /></picture>)}
+      <p class="panel" aria-hidden="true"><Glyph name="grid" size={11} /><strong>Browser</strong><span class="menus"><span>File</span><span>Edit</span><span>View</span><span>Window</span></span><span class="grow"></span><Glyph name="search" size={11} /><span>Tue 14:02</span></p>
+
+      <div class="app log" aria-hidden="true">
+        <p class="app-bar"><i></i><i></i><i></i><span>Terminal</span></p>
+        <pre class="code" data-log><span class="add">VITE v7.3.0</span>  ready in 312 ms
+<span class="add">➜</span>  http://localhost:3000/
+</pre>
       </div>
-      <div class="dock" aria-hidden="true"><i /><i class="on" /><i /><i /></div>
+
+      <div class="app site" data-site>
+        <p class="app-bar" aria-hidden="true"><i></i><i></i><i></i><span class="address"><Glyph name="info" size={10} />localhost:3000/checkout</span></p>
+        <form>
+          <p class="ink title">Checkout</p>
+          <p class="line"><Thumb item="tote" /><span class="grow ink">Canvas tote</span>$32.00</p>
+          <p class="line"><Thumb item="mug" /><span class="grow ink">Stoneware mug</span>$16.00</p>
+          <div class="coupon"><span class="box"><input type="text" value="SAVE10" placeholder="Coupon" aria-label="Coupon (try SAVE10)" autocomplete="off" spellcheck="false" maxlength="12" data-code /></span><button type="submit" data-apply>Apply</button></div>
+          <p class="note add" data-note>SAVE10: $10.00 off</p>
+          <p class="total ink"><span class="grow">Total</span><span data-total>$38.00</span></p>
+          <button type="button" class="pay" data-pay>Payment received ✓</button>
+        </form>
+      </div>
+
+      <p class="dock" aria-hidden="true"><span class="on web"><Glyph name="globe" size={17} /></span><span class="on shell"><Glyph name="terminal" size={17} /></span><span class="files"><Glyph name="folder" size={17} /></span><span class="editor"><Glyph name="code" size={17} /></span></p>
+      <p class="control" data-control hidden>You’re in control<button type="button" data-replay>Give it back</button></p>
+
+      <span class="cursor" data-cursor aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.8L9.8 19z" fill="#D97757" stroke="#fff" stroke-width="1.6" stroke-linejoin="round" /></svg>
+        <span>Claude Code</span>
+      </span>
     </div>
   </div>
+</Window>
 
-  <div class="fx-card log">
-    <p class="head fx-muted">Last actions</p>
-    <ul>
-      {log.map((entry, i) => (
-        <li class:list={{ last: i === log.length - 1 }}>
-          <Glyph name="check" size={12} class="fx-add" />
-          <span class="fx-muted">{entry.verb}</span>
-          <span class="fx-mono fx-ink fx-trunc">{entry.subject}</span>
-        </li>
-      ))}
-    </ul>
-  </div>
-</div>
+<script>
+  import { appear, el, moving, wait, whenSeen } from '../../scripts/features'
 
-<style>
-  .cu { --pad: 10px; --inset: 20px; width: min(100%, 30rem); padding: 0 0 3.5rem; }
-  .cu .fx-bar { min-height: 0; gap: var(--pad); padding: var(--pad); }
-  .live { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--fx-live) 12%, transparent); color: var(--fx-live); font-weight: 600; font-size: 0.92em; }
-  .viewers { display: inline-flex; align-items: center; gap: 5px; font-size: 0.92em; white-space: nowrap; }
+  const scene = document.querySelector<HTMLElement>('[data-desk]')
+  if (scene) {
+    const $ = <T extends HTMLElement = HTMLElement>(selector: string) => scene.querySelector<T>(selector)!
+    const steps = [...scene.querySelectorAll<HTMLElement>('[data-step]')]
+    const [screen, site, cursor, note, answer, proof, busy, control, log] = ['screen', 'site', 'cursor', 'note', 'answer', 'proof', 'busy', 'control', 'log'].map((name) => $(`[data-${name}]`)) as HTMLElement[]
+    const code = $<HTMLInputElement>('[data-code]')
+    const pay = $<HTMLButtonElement>('[data-pay]')
+    const apply = $('[data-apply]')
+    const quiet = log!.innerHTML
+    let run = 0 // A new run, or the visitor, makes the one before it stop.
 
-  .screen { position: relative; height: 15.5rem; overflow: hidden; background: linear-gradient(150deg, light-dark(#f7d7e3, #3a1f2c), light-dark(#d8e0f6, #1d2745) 60%, light-dark(#e9d9f2, #2b2140)); }
-  .app { position: absolute; top: var(--inset); left: var(--inset); width: 62%; border-radius: 10px; background: var(--surface); box-shadow: 0 0 0 0.5px var(--border-strong), 0 16px 30px -14px rgb(0 0 0 / 0.35); }
-  .app-bar { display: flex; align-items: center; gap: 5px; height: 28px; padding: 0 var(--pad); box-shadow: inset 0 -0.5px 0 var(--border); }
-  .app-bar i { width: 7px; height: 7px; border-radius: 50%; background: var(--fx-wash-strong); }
-  .app-url { margin-left: 5px; font-size: 0.86em; }
-  .app-body { display: grid; gap: var(--pad); padding: var(--pad); }
-  .app-row { display: flex; gap: var(--pad); }
-  .input { flex: 1; min-width: 0; padding: 6px var(--pad); border-radius: 8px; box-shadow: 0 0 0 0.5px var(--border-strong); color: var(--ink); }
-  .apply { position: relative; padding: 6px var(--pad); border-radius: 8px; background: var(--ink); color: var(--surface); font-weight: 550; white-space: nowrap; }
-  .small { font-size: 0.92em; }
+    // The dev server's log, behind the page.
+    const print = (request: string, status: number) => {
+      log!.append(`${request} `, el('span', status < 400 ? 'add' : 'del', String(status)), '\n')
+      log!.scrollTop = log!.scrollHeight
+    }
+    const setTotal = (value: number) => {
+      $('[data-total]').textContent = `$${value}.00`
+      if (!pay.disabled) pay.textContent = `Pay $${value}.00`
+    }
+    // Where the cursor's tip is, as a fraction of the screen.
+    const place = (x: number, y: number) => {
+      cursor!.style.transform = `translate(${x * screen!.clientWidth}px, ${y * screen!.clientHeight}px)`
+    }
+    const reset = () => {
+      code.value = note!.textContent = ''
+      pay.disabled = false
+      setTotal(48)
+      log!.innerHTML = quiet
+      for (const part of [...steps, answer!, proof!]) {
+        part.classList.add('later')
+        part.classList.remove('shown', 'busy')
+      }
+      site!.classList.add('closed')
+      cursor!.classList.remove('gone')
+      control!.hidden = true
+      busy!.hidden = false
+      place(0.84, 0.8)
+    }
+    const moveTo = async (target: HTMLElement) => {
+      const from = screen!.getBoundingClientRect()
+      const to = target.getBoundingClientRect()
+      place((to.left - from.left + to.width * 0.6) / from.width, (to.top - from.top + to.height * 0.55) / from.height)
+      await wait(750)
+      cursor!.classList.add('press')
+      setTimeout(() => cursor!.classList.remove('press'), 160)
+      await wait(180)
+    }
+    const useCoupon = () => {
+      const good = code.value.trim().toUpperCase() === 'SAVE10'
+      note!.textContent = good ? 'SAVE10: $10.00 off' : 'That coupon isn’t valid. Try SAVE10.'
+      note!.classList.toggle('add', good)
+      note!.classList.toggle('del', !good)
+      print('POST /api/coupon', good ? 200 : 404)
+      if (!pay.disabled) setTotal(good ? 38 : 48)
+    }
+    const doPay = () => {
+      if (pay.disabled) return
+      pay.disabled = true
+      pay.textContent = 'Payment received ✓'
+      print('POST /api/pay', 201)
+    }
 
-  .cursor { position: absolute; z-index: 1; top: calc(100% - 4px); left: calc(100% - 14px); width: 18px; height: 18px; animation: cu-move 3.2s ease-in-out infinite; }
-  .tag { position: absolute; top: 15px; left: 13px; display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px 0 6px; border-radius: 6px; background: #D97757; color: #fff; font-size: 0.88em; font-weight: 600; white-space: nowrap; }
-  .tag :global(svg) { color: #fff !important; }
-  @keyframes cu-move { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(-7px, 5px); } }
-  @media (prefers-reduced-motion: reduce) { .cursor { animation: none; } }
+    const play = async () => {
+      const mine = ++run
+      const stopped = () => mine !== run
+      reset()
+      const actions = [
+        async () => {
+          site!.classList.remove('closed')
+          print('GET /checkout', 200)
+        },
+        () => moveTo(code),
+        async () => {
+          for (const letter of 'SAVE10') {
+            if (stopped()) return
+            code.value += letter
+            await wait(80)
+          }
+        },
+        async () => {
+          await moveTo(apply)
+          if (!stopped()) useCoupon()
+        },
+        async () => {
+          await moveTo(pay)
+          if (!stopped()) doPay()
+        },
+      ]
+      await wait(600)
+      for (const [i, action] of actions.entries()) {
+        if (stopped()) return
+        await action()
+        if (stopped()) return
+        appear(steps[i]!)
+        await wait(550)
+      }
+      if (stopped()) return
+      busy!.hidden = true
+      appear(answer!)
+      // Off the button, to the wallpaper beside the page when there's room for its name.
+      const room = site!.offsetLeft
+      if (room > 110) place((room - 104) / screen!.clientWidth, 0.72)
+      else cursor!.classList.add('gone')
+      await wait(500)
+      if (!stopped()) appear(proof!)
+    }
+    // The visitor takes the mouse: Claude Code's cursor steps aside.
+    const takeOver = () => {
+      run++
+      site!.classList.remove('closed')
+      cursor!.classList.add('gone')
+      busy!.hidden = true
+      control!.hidden = false
+    }
+    site!.addEventListener('pointerdown', takeOver)
+    site!.addEventListener('keydown', takeOver)
+    site!.querySelector('form')!.addEventListener('submit', (event) => {
+      event.preventDefault()
+      useCoupon()
+    })
+    pay.addEventListener('click', doPay)
+    for (const button of scene.querySelectorAll('[data-replay]')) button.addEventListener('click', play)
 
-  .dock { position: absolute; left: var(--inset); bottom: var(--inset); display: flex; gap: 6px; padding: 6px; border-radius: 12px; background: color-mix(in srgb, var(--surface) 55%, transparent); }
-  .dock i { width: 20px; height: 20px; border-radius: 6px; background: color-mix(in srgb, var(--ink) 18%, transparent); }
-  .dock i.on { background: var(--brand); }
-
-  .log { right: var(--inset); bottom: 0; display: grid; gap: var(--pad); width: min(13.5rem, 52%); padding: var(--pad); }
-  .head { font-size: 0.9em; font-weight: 550; }
-  .log ul { display: grid; gap: 6px; }
-  .log li { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .log li > :global(svg) { flex: none; margin-left: -2px; }
-  .log li.last { color: var(--ink); }
-
-  @container stage (max-width: 30rem) {
-    .viewers { display: none; }
-    .cu { --inset: 0.75rem; }
-    .app { right: var(--inset); width: auto; }
-    .tag { right: -4px; left: auto; top: 17px; }
-    .dock { bottom: calc(var(--inset) + 1.25rem); }
-    .screen { height: 13.5rem; }
+    if (moving) {
+      reset()
+      whenSeen(scene, play)
+    } else {
+      pay.disabled = true
+      print('GET /checkout', 200)
+      print('POST /api/coupon', 200)
+      print('POST /api/pay', 201)
+    }
   }
+</script>
+
+<style is:global>
+  .s-desk {
+    .onair { position: relative; display: flex; align-items: center; gap: 7px; margin-left: auto; color: var(--w-add); font-size: 11px; font-weight: 550; }
+    .side { position: relative; display: flex; flex-direction: column; width: 11.75rem; flex: none; padding: 12px 11px 9px; overflow-y: auto; scrollbar-width: none; box-shadow: inset -1px 0 0 var(--w-line); }
+    .who { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 550; }
+    .fw-you { flex: none; max-width: 100%; margin: 11px 0 11px; }
+    .fw-steps { flex: none; }
+    .answer { margin-top: 11px; line-height: 1.6; text-wrap: pretty; }
+    .answer strong { color: var(--ink); font-weight: 600; }
+    .again { display: flex; align-items: center; gap: 6px; width: fit-content; height: 25px; flex: none; margin: auto 0 0 -5px; padding: 0 9px 0 7px; border-radius: 7px; color: var(--muted); font-weight: 500; }
+    .again:hover { background: var(--w-wash-strong); color: var(--ink); }
+
+    .screen { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+    .paper { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .proof { flex: none; margin-top: 11px; }
+    .shot { position: relative; height: 66px; overflow: hidden; }
+    .mini { position: absolute; top: 14px; right: 18%; left: 18%; bottom: -8px; display: flex; gap: 2.5px; padding: 5px 6px; border-radius: 5px; background: light-dark(#fff, #1b1b1f); box-shadow: 0 0 0 0.5px light-dark(rgb(0 0 0 / 0.2), rgb(255 255 255 / 0.2)), 0 8px 16px -6px rgb(6 8 40 / 0.6); }
+    .mini i { width: 3.5px; height: 3.5px; border-radius: 50%; background: #ff5f57; }
+    .mini i + i { background: #febc2e; }
+    .mini i + i + i { background: #28c840; }
+    .mini b { position: absolute; inset: 17px 6px auto; display: flex; align-items: center; justify-content: center; gap: 3px; height: 18px; border-radius: 4px; background: color-mix(in srgb, var(--w-add) 18%, transparent); color: var(--w-add); font-size: 9px; font-weight: 600; }
+    .proof figcaption { display: flex; align-items: center; gap: 6px; height: 25px; padding: 0 9px; box-shadow: inset 0 1px 0 var(--w-line); color: var(--muted); font-size: 10.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+    .panel { position: relative; display: flex; align-items: center; gap: 7px; height: 23px; padding: 0 11px; background: light-dark(rgb(255 255 255 / 0.5), rgb(8 10 34 / 0.45)); backdrop-filter: blur(14px) saturate(1.5); color: light-dark(#1b1e33, rgb(255 255 255 / 0.92)); font-size: 10px; font-weight: 500; font-variant-numeric: tabular-nums; }
+    .panel strong { font-weight: 650; }
+    .menus { display: flex; gap: 11px; margin-left: 4px; opacity: 0.82; }
+    .app { position: absolute; border-radius: 10px; overflow: hidden; background: light-dark(#fff, #17171a); box-shadow: 0 0 0 0.5px light-dark(rgb(0 0 0 / 0.25), rgb(255 255 255 / 0.2)), 0 26px 50px -14px rgb(6 8 40 / 0.6), 0 6px 14px -6px rgb(6 8 40 / 0.35); }
+    .app-bar { display: flex; align-items: center; gap: 5px; height: 27px; padding: 0 10px; background: light-dark(#f1f1f3, #202024); box-shadow: inset 0 -1px 0 var(--w-line); color: var(--muted); font-size: 10.5px; }
+    .app-bar i { width: 8px; height: 8px; flex: none; border-radius: 50%; background: #ff5f57; box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.14); }
+    .app-bar i + i { background: #febc2e; }
+    .app-bar i + i + i { background: #28c840; }
+    .app-bar span { margin-left: 7px; }
+    .address { display: flex; flex: 1; align-items: center; gap: 5px; height: 18px; padding: 0 8px; border-radius: 6px; background: var(--w-wash-strong); }
+    .log { top: 46px; left: 20px; width: 64%; height: 36%; display: flex; flex-direction: column; background: #131316; color: #d6d6da; }
+    .log .app-bar { flex: none; background: #232327; box-shadow: none; color: #a0a0a8; }
+    .log .code { flex: 1; min-height: 0; overflow: hidden; padding: 8px 11px; color: #d6d6da; font-size: 10px; white-space: pre-wrap; }
+    .log .add { color: #72d39c; }
+    .log .del { color: #ff8f8f; }
+    .site { right: 22px; bottom: 64px; width: 18.25rem; max-width: calc(100% - 24px); transition: opacity 250ms ease, transform 350ms cubic-bezier(0.22, 1, 0.36, 1); }
+    .site.closed { opacity: 0; transform: scale(0.94) translateY(10px); pointer-events: none; }
+    .site form { padding: 13px 15px 15px; font-variant-numeric: tabular-nums; }
+    .title { margin-bottom: 5px; font-size: 14px; font-weight: 600; letter-spacing: -0.015em; }
+    .line { display: flex; align-items: center; gap: 9px; height: 38px; }
+    .line .fw-thumb { width: 27px; height: 27px; border-radius: 7px; }
+    .coupon { display: flex; gap: 6px; margin-top: 8px; }
+    .coupon .box { flex: 1; min-width: 0; height: 28px; border-radius: 7px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--w-line-strong); }
+    .coupon .box:focus-within { box-shadow: inset 0 0 0 1.5px var(--brand); }
+    .coupon input { width: 100%; height: 100%; padding: 0 9px; background: none; color: var(--ink); outline: none; }
+    .coupon input::placeholder { color: var(--faint); }
+    .coupon button { height: 28px; padding: 0 12px; border-radius: 7px; background: var(--w-wash-strong); color: var(--ink); font-weight: 550; }
+    .note { min-height: 22px; padding-top: 4px; font-size: 10.5px; }
+    .total { display: flex; height: 28px; align-items: center; font-size: 12.5px; font-weight: 600; }
+    .pay { width: 100%; height: 32px; margin-top: 2px; border-radius: 8px; background: var(--brand); color: #fff; font-weight: 600; text-align: center; }
+    .pay:disabled { background: color-mix(in srgb, var(--w-add) 18%, transparent); color: var(--w-add); }
+
+    .dock { position: absolute; bottom: 9px; left: 50%; display: flex; gap: 7px; padding: 6px 7px 8px; border-radius: 15px; background: light-dark(rgb(255 255 255 / 0.42), rgb(255 255 255 / 0.16)); box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.35), 0 10px 24px -10px rgb(6 8 40 / 0.5); backdrop-filter: blur(16px) saturate(1.5); transform: translateX(-50%); }
+    .dock span { position: relative; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.45), 0 2px 5px -1px rgb(6 8 40 / 0.4); color: #fff; }
+    .dock .web { background: linear-gradient(#4db5ff, #1467e8); }
+    .dock .shell { background: linear-gradient(#4a4a52, #17171b); }
+    .dock .files { background: linear-gradient(#ffd05c, #f39a1f); }
+    .dock .editor { background: linear-gradient(#a487ff, #6338e0); }
+    .dock .on::after { content: ''; position: absolute; bottom: -5.5px; width: 3px; height: 3px; border-radius: 50%; background: light-dark(rgb(20 24 60 / 0.7), rgb(255 255 255 / 0.85)); }
+    .control { position: absolute; top: 30px; left: 50%; z-index: 3; display: flex; align-items: center; gap: 9px; height: 28px; padding: 0 4px 0 12px; border-radius: 14px; background: rgb(14 15 30 / 0.88); color: #fff; font-size: 11px; font-weight: 500; white-space: nowrap; transform: translateX(-50%); animation: s-desk-in 260ms ease; }
+    .control button { height: 20px; padding: 0 9px; border-radius: 10px; background: rgb(255 255 255 / 0.18); color: #fff; font-size: 10.5px; font-weight: 550; }
+    .control button:hover { background: rgb(255 255 255 / 0.28); }
+
+    .cursor { position: absolute; top: -2px; left: -4px; z-index: 2; pointer-events: none; opacity: 1; transition: transform 700ms cubic-bezier(0.45, 0, 0.2, 1), opacity 200ms ease; }
+    .cursor.gone { opacity: 0; }
+    .cursor svg { display: block; filter: drop-shadow(0 2px 4px rgb(0 0 0 / 0.35)); transition: scale 120ms ease; transform-origin: 5px 3px; }
+    .cursor.press svg { scale: 0.78; }
+    .cursor span { position: absolute; top: 15px; left: 13px; padding: 1px 7px; border-radius: 6px; background: #c4623f; color: #fff; font-size: 10px; font-weight: 600; white-space: nowrap; }
+
+    @container stage (max-width: 37rem) {
+      .fw-body { flex-direction: column-reverse; }
+      .side { width: auto; height: 45.5%; padding: 9px 10px; box-shadow: inset 0 1px 0 var(--w-line); }
+      .side .fw-you { display: none; }
+      .fw-steps { margin-top: 8px; }
+      .fw-steps li { height: 22px; }
+      .answer { margin-top: 7px; line-height: 1.45; }
+      .again { position: absolute; top: 5px; right: 8px; margin: 0; }
+      .log, .dock, .proof, .menus { display: none; }
+      .site { right: 12px; bottom: 12px; left: 12px; width: auto; max-width: 21rem; margin: 0 auto; }
+      .site form { padding: 7px 12px 11px; }
+      .title { display: none; }
+      .line { height: 30px; }
+      .line .fw-thumb { width: 22px; height: 22px; }
+      .coupon { margin-top: 5px; }
+      .note { min-height: 19px; padding-top: 2px; }
+      .total { height: 22px; }
+      .control { top: 26px; }
+    }
+  }
+  .s-desk .paper.light, :root[data-theme='light'] .s-desk .paper.dark { display: none; }
+  :root[data-theme='light'] .s-desk .paper.light { display: block; }
+  .s-desk [data-cursor]:not([style]) { opacity: 0; }
+  @keyframes s-desk-in { from { opacity: 0; transform: translate(-50%, -6px); } }
 </style>

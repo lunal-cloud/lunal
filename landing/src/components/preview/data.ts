@@ -2,6 +2,8 @@
 // chats, the project's files and what the side panels show. Nothing here talks
 // to a server; it's a made-up project, `checkout-app`.
 
+import { colour } from '../../lib/colour'
+
 export type AgentName = 'Claude Code' | 'Codex' | 'Gemini' | 'OpenCode'
 
 export interface Chat {
@@ -20,8 +22,13 @@ export interface Chat {
 export interface Thread {
   id: string
   title: string
-  /** How long ago it ran; running threads show a live dot instead. */
-  when?: string
+  /** The environment it runs in, or its repo when it has none. */
+  env?: string
+  repo?: string
+  /** Its sandbox provider, as in lib/providers.ts. */
+  sandbox: string
+  /** How long ago it ran. */
+  when: string
   chats: Chat[]
 }
 
@@ -31,6 +38,9 @@ export const threads: Thread[] = [
   {
     id: 'flaky',
     title: 'Fix flaky checkout test',
+    env: 'checkout-app',
+    sandbox: 'Daytona',
+    when: '12m',
     chats: [
       {
         id: 'flaky-1',
@@ -70,6 +80,9 @@ export const threads: Thread[] = [
   {
     id: 'paginate',
     title: 'Paginate the orders API',
+    env: 'checkout-app',
+    sandbox: 'Modal',
+    when: '34m',
     chats: [
       {
         id: 'paginate-1',
@@ -91,6 +104,9 @@ export const threads: Thread[] = [
   {
     id: 'ratelimit',
     title: 'Rate limit the login route',
+    env: 'checkout-app',
+    sandbox: 'Daytona',
+    when: '1h',
     chats: [
       {
         id: 'ratelimit-1',
@@ -107,6 +123,8 @@ export const threads: Thread[] = [
   {
     id: 'darkmode',
     title: 'Dark mode for settings',
+    env: 'storefront',
+    sandbox: 'Vercel',
     when: '2h',
     chats: [
       {
@@ -124,6 +142,8 @@ export const threads: Thread[] = [
   {
     id: 'nplus1',
     title: 'Fix N+1 query in orders',
+    env: 'checkout-app',
+    sandbox: 'Daytona',
     when: '5h',
     chats: [
       {
@@ -141,6 +161,8 @@ export const threads: Thread[] = [
   {
     id: 'vite',
     title: 'Upgrade to Vite 7',
+    env: 'storefront',
+    sandbox: 'Modal',
     when: '1d',
     chats: [
       {
@@ -158,6 +180,8 @@ export const threads: Thread[] = [
   {
     id: 'webhooks',
     title: 'Retry failed webhooks',
+    env: 'checkout-app',
+    sandbox: 'Daytona',
     when: '2d',
     chats: [
       {
@@ -173,14 +197,16 @@ export const threads: Thread[] = [
   },
   {
     id: 'emails',
-    title: 'Translate onboarding emails',
+    title: 'Translate signup emails',
+    repo: 'acme/emails',
+    sandbox: 'Vercel',
     when: '3d',
     chats: [
       {
         id: 'emails-1',
-        title: 'Translate onboarding emails',
+        title: 'Translate signup emails',
         agent: 'Gemini',
-        ask: 'Translate the three onboarding emails into Spanish, French and German.',
+        ask: 'Translate the three signup emails into Spanish, French and German.',
         answer: `
           <p>Added <code>es</code>, <code>fr</code> and <code>de</code> versions of all three emails. They're picked from the user's locale, with English as the fallback.</p>`,
         usage: usage(22.6, 3.8, 2),
@@ -190,6 +216,8 @@ export const threads: Thread[] = [
   {
     id: 'images',
     title: 'Cache product images',
+    env: 'storefront',
+    sandbox: 'Modal',
     when: '4d',
     chats: [
       {
@@ -348,30 +376,6 @@ export default defineConfig({
   use: { baseURL: 'http://localhost:5173' },
   webServer: { command: 'pnpm dev', port: 5173 },
 })`,
-}
-
-// ── A little syntax colouring, done at build time ───────────────────────────
-
-const KEYWORDS = new Set('import from export default async await function return const let if else new true false null as on'.split(' '))
-
-const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-
-/** One line of code as HTML: strings, comments, keywords and numbers get a class. */
-function colour(line: string): string {
-  const pattern = /(\/\/.*$|#.*$)|('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`)|\b(\d+(?:\.\d+)?)\b|\b([A-Za-z_]\w*)\b/g
-  let html = ''
-  let last = 0
-  for (const match of line.matchAll(pattern)) {
-    html += escape(line.slice(last, match.index))
-    const [text, comment, string, number, word] = match
-    if (comment) html += `<span class="c-comment">${escape(text)}</span>`
-    else if (string) html += `<span class="c-string">${escape(text)}</span>`
-    else if (number) html += `<span class="c-number">${text}</span>`
-    else if (word && KEYWORDS.has(word)) html += `<span class="c-keyword">${text}</span>`
-    else html += escape(text)
-    last = match.index! + text.length
-  }
-  return html + escape(line.slice(last))
 }
 
 export interface CodeLine {

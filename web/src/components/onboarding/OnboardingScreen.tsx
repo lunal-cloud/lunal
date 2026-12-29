@@ -2,31 +2,35 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { IconType } from 'react-icons'
-import { FaGithub, FaReddit, FaStar, FaYoutube } from 'react-icons/fa'
+import { FaReddit, FaYoutube } from 'react-icons/fa'
 import { FaXTwitter } from 'react-icons/fa6'
 import { FcGoogle } from 'react-icons/fc'
-import { LuEllipsis, LuSparkles, LuUsers } from 'react-icons/lu'
+import { LuBot, LuEllipsis, LuUsers } from 'react-icons/lu'
 import { SiYcombinator } from 'react-icons/si'
-import { Link, useLocation } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
+import Community from '@/components/onboarding/Community'
 import GithubConnect from '@/components/onboarding/GithubConnect'
+import StartFrom from '@/components/onboarding/StartFrom'
 import ConnectorSelect from '@/components/onboarding/ConnectorSelect'
 import { Loading } from '@/components/ui/Spinner'
 import { cx } from '@/components/ui/cx'
-import { IconAdd, IconCheck, IconClose, IconLayers } from '@/icons'
-import { useEnvironments } from '@/hooks/useEnvironments'
+import { IconCheck, IconClose } from '@/icons'
+import { useEmptyProject } from '@/hooks/useEnvironments'
 import Button, { IconButton } from '@/components/ui/Button'
-import LunalLogo from '@/components/shared/LunalLogo'
 import { useGithubStatus } from '@/hooks/useGithub'
 import { useSaveOnboarding, type MeUser } from '@/hooks/useMe'
 import { useAgentCatalog, useCredentials, useProviderCatalog } from '@/hooks/useProviders'
-import { ONBOARDING_STEPS as STEPS, useOnboardingSteps, type OnboardingStep as StepId } from '@/hooks/useOnboarding'
+import { useOnboardingSteps } from '@/hooks/useOnboarding'
+import { githubConnected, type OnboardingStep as StepId } from '@/lib/onboarding'
 import { apiErrorMessage } from '@/lib/apiError'
 import { toast } from '@/lib/toast'
 
-const EASE = [0.22, 1, 0.36, 1] as const
+/** The GitHub step's, once there's nothing left to pick. */
+const GITHUB_CONNECTED = { title: 'GitHub is connected', subtitle: 'Agents can clone these repos and open pull requests.' }
+/** The same on a server without the GitHub App. */
+const GITHUB_OFF = { title: 'Connect GitHub', subtitle: 'Agents clone your repos and open pull requests.' }
 
-const REPO = 'lunal-cloud/lunal'
-const REPO_URL = `https://github.com/${REPO}`
+const EASE = [0.22, 1, 0.36, 1] as const
 
 const SOURCES = ['X (Twitter)', 'YouTube', 'Reddit', 'Hacker News', 'Google search', 'An AI assistant', 'A friend or colleague'] as const
 const OTHER = 'Other'
@@ -38,25 +42,26 @@ const SOURCE_ICONS: Record<string, { Icon: IconType; className?: string }> = {
   Reddit: { Icon: FaReddit, className: 'text-[#ff4500]' },
   'Hacker News': { Icon: SiYcombinator, className: 'text-[#ff6600]' },
   'Google search': { Icon: FcGoogle },
-  'An AI assistant': { Icon: LuSparkles, className: 'text-fg-muted' },
+  'An AI assistant': { Icon: LuBot, className: 'text-fg-muted' },
   'A friend or colleague': { Icon: LuUsers, className: 'text-fg-muted' },
   [OTHER]: { Icon: LuEllipsis, className: 'text-fg-muted' },
 }
 
 const COPY: Record<StepId, { title: string; subtitle: string }> = {
   heard: { title: 'Where did you hear about Lunal?', subtitle: 'It helps us know what’s working.' },
-  github: { title: 'Connect GitHub', subtitle: 'Agents clone your repos and open pull requests. You choose which repos.' },
+  github: { title: 'What will your agents work on?', subtitle: 'Your own repos, or something new. You can switch any time.' },
   agent: { title: 'Add a coding agent', subtitle: 'Your own subscription or API key: Claude Code, Codex and more.' },
   sandbox: { title: 'Choose a sandbox provider', subtitle: 'The machines your agents run in. They bill to your own account.' },
-  environment: { title: 'Add an environment', subtitle: 'The repos a task starts from, with their setup script and variables.' },
-  star: { title: 'One last thing', subtitle: 'If Lunal looks useful, a star on GitHub helps more people find it.' },
+  environment: { title: 'Where should tasks start?', subtitle: 'From a repo or an empty project. There’s nothing else to set up.' },
+  star: { title: 'Join the community', subtitle: 'Come say hi and hear what’s new. All optional.' },
 }
 
 /**
  * New accounts go through this before anything else, as a page in the app:
- * where they heard of us, GitHub, a coding agent, a sandbox provider, then an
- * environment. It reopens where it was left (GitHub sends you away and
- * back) until it's finished.
+ * where they heard of us, GitHub, a coding agent, a sandbox provider, then
+ * what tasks start from. GitHub can wait: without it, tasks start in an empty
+ * project and there's no such step. It reopens where it was left (GitHub
+ * sends you away and back) until it's finished.
  */
 export default function OnboardingScreen({
   me,
@@ -77,12 +82,14 @@ export default function OnboardingScreen({
   const save = useSaveOnboarding()
 
   const steps = useOnboardingSteps(me)
+  const STEPS = steps.steps
+  const emptyProject = useEmptyProject()
   const loading = steps.loading || agents.isLoading || providers.isLoading
   const done = steps.done
 
-  // Opens on the first step not done yet; from then on, Back and Continue move it.
-  const [step, setStep] = useState<StepId | null>(null)
-  const current = step ?? (loading ? null : steps.next)
+  // Opens on the first step not done yet, or the one it was opened for; from then on, Back and Continue move it.
+  const [step, setStep] = useState<StepId | null>(() => (location.state as { step?: StepId } | null)?.step ?? null)
+  const current = loading ? null : step && STEPS.includes(step) ? step : steps.next
   const index = current ? STEPS.indexOf(current) : 0
 
   // Where you heard of us: one of the choices (anything else saved before counts as Other).
@@ -102,6 +109,9 @@ export default function OnboardingScreen({
         await save.mutateAsync({ complete: true })
         onFinished()
         return
+      } else if (current === 'environment' && !done.environment) {
+        // Nothing picked: tasks start in an empty project.
+        return await startEmpty('star')
       }
       go(STEPS[index + 1]!)
     } catch (error) {
@@ -109,8 +119,23 @@ export default function OnboardingScreen({
     }
   }
 
-  const canContinue = current === 'heard' ? !!heardFrom : current ? done[current] || current === 'star' : false
-  const copy = current ? COPY[current] : null
+  /** In an empty project: the environment its tasks start in is made here, then on to the next step. */
+  const startEmpty = async (then: StepId) => {
+    try {
+      await emptyProject.open()
+      go(then)
+    } catch (error) {
+      toast.error("Couldn't set up an empty project", { description: apiErrorMessage(error) })
+    }
+  }
+
+  const canContinue = current === 'heard' ? !!heardFrom : current ? done[current] || current === 'environment' || current === 'star' : false
+  const copy =
+    current === 'github' && github.data?.configured === false
+      ? GITHUB_OFF
+      : current === 'github' && githubConnected(github.data)
+        ? GITHUB_CONNECTED
+        : current && COPY[current]
 
   // A press outside the card closes it. A native listener on the backdrop itself, so presses in
   // dialogs and menus the steps open (portaled to the body) never count as outside.
@@ -189,15 +214,34 @@ export default function OnboardingScreen({
 
                     <div className="mt-4">
                       {current === 'heard' && <HeardFrom choice={choice} onChoice={setChoice} />}
-                      {current === 'github' && <GithubConnect status={github.data} returnTo={location.pathname + location.search} />}
+                      {current === 'github' && (
+                        <GithubConnect
+                          status={github.data}
+                          returnTo={location.pathname + location.search}
+                          without={{
+                            chosen: steps.withoutGithub,
+                            pending: emptyProject.pending,
+                            onChoose: () => void startEmpty('agent'),
+                          }}
+                        />
+                      )}
                       {current === 'agent' && (
                         <ConnectorSelect kind="AGENT" catalog={agents.data ?? []} credentials={credentials.data ?? []} />
                       )}
                       {current === 'sandbox' && (
                         <ConnectorSelect kind="SANDBOX" catalog={providers.data ?? []} credentials={credentials.data ?? []} />
                       )}
-                      {current === 'environment' && <AddEnvironment />}
-                      {current === 'star' && <StarRepo />}
+                      {current === 'environment' && (
+                        <StartFrom
+                          empty={{
+                            exists: !!emptyProject.existing,
+                            pending: emptyProject.pending,
+                            onChoose: () => void startEmpty('star'),
+                          }}
+                          onPicked={() => go('star')}
+                        />
+                      )}
+                      {current === 'star' && <Community />}
                     </div>
                   </motion.div>
                 </AnimatePresence>
@@ -232,7 +276,12 @@ export default function OnboardingScreen({
                   />
                 ))}
               </span>
-              <Button variant="primary" size="sm" onClick={() => void next()} disabled={!canContinue || save.isPending}>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => void next()}
+                disabled={!canContinue || save.isPending || emptyProject.pending}
+              >
                 {current === 'star' ? 'Start using Lunal' : 'Continue'}
               </Button>
             </footer>
@@ -261,7 +310,7 @@ function HeardFrom({ choice, onChoice }: { choice: string; onChoice: (value: str
               className={cx(
                 'flex h-10 items-center gap-2.5 rounded-[9px] px-3.5 text-left text-[13.5px] transition-[box-shadow,background-color] duration-150',
                 // The chosen one's ring is its focus mark too: no second ring around it.
-                active ? 'bg-wash-strong shadow-card' : 'bg-surface shadow-card hover:shadow-card-hover',
+                active ? 'bg-wash-strong shadow-hairline' : 'bg-surface shadow-hairline hover:bg-surface-hover',
               )}
             >
               <Icon className={cx('size-4 shrink-0', className)} aria-hidden />
@@ -271,69 +320,6 @@ function HeardFrom({ choice, onChoice }: { choice: string; onChoice: (value: str
           )
         })}
       </div>
-    </div>
-  )
-}
-
-/** The environments made so far, and a way to make one (its form, then back here). */
-function AddEnvironment() {
-  const environments = useEnvironments()
-  const list = environments.data ?? []
-  return (
-    <div className="flex flex-col gap-3">
-      {list.length > 0 && (
-        <div className="rounded-xl bg-surface shadow-card">
-          {list.map((e, i) => (
-            <div key={e.id} className={cx('flex items-center gap-3 px-4 py-3', i > 0 && 'border-t border-border')}>
-              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-wash text-fg-muted [&>svg]:size-4">
-                <IconLayers />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13.5px] font-medium">{e.name}</span>
-                <span className="block truncate text-[12.5px] text-fg-muted">{e.repos.map((r) => r.fullName).join(', ')}</span>
-              </span>
-              <span className="grid size-5 shrink-0 place-items-center rounded-full bg-success-soft text-success">
-                <IconCheck className="size-3" />
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-      <Link
-        to="/environments/new?from=onboarding"
-        className="flex h-11 items-center gap-2.5 rounded-xl bg-surface px-4 text-[13.5px] font-medium shadow-card transition-shadow hover:shadow-card-hover"
-      >
-        <IconAdd className="size-4 text-fg-muted" />
-        {list.length ? 'Add another environment' : 'New environment'}
-      </Link>
-    </div>
-  )
-}
-
-/** The last step: Lunal's mark with a star on it, the repo, and a simple GitHub link. */
-function StarRepo() {
-  const [starred, setStarred] = useState(false)
-  return (
-    <div className="flex flex-col items-center pt-1 text-center">
-      <span className="relative grid size-20 place-items-center rounded-2xl bg-surface shadow-card">
-        <LunalLogo size={60} />
-        <span className="absolute -right-1.5 -bottom-1.5 grid size-6 place-items-center rounded-full bg-surface shadow-card">
-          <FaStar className="size-3.5 text-[#e3b341]" />
-        </span>
-      </span>
-      <p className="mt-3 text-[14px] font-medium">{REPO}</p>
-      <p className="mt-0.5 text-[12.5px] text-fg-muted">Run your coding agents in the cloud.</p>
-
-      <a
-        href={REPO_URL}
-        target="_blank"
-        rel="noreferrer"
-        onClick={() => setStarred(true)}
-        className="mt-5 inline-flex h-9 items-center gap-2 rounded-[9px] bg-brand px-4 text-[13px] font-medium text-on-brand shadow-card transition-[filter] hover:brightness-105"
-      >
-        <FaGithub className="size-4" />
-        {starred ? 'Thanks for the star!' : 'Star on GitHub'}
-      </a>
     </div>
   )
 }

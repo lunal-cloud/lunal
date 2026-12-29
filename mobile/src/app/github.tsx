@@ -10,20 +10,12 @@ import Icon from '@/components/Icon'
 import IconButton from '@/components/IconButton'
 import LoadFailed from '@/components/LoadFailed'
 import Loader from '@/components/Loader'
-import { showActions } from '@/components/Sheet'
 import { Text, TextInput } from '@/components/Text'
-import {
-  type GithubRepo,
-  type GithubStatus,
-  useDisconnectGithub,
-  useGithubRepos,
-  useGithubStatus,
-  useRefreshGithub,
-} from '@/hooks/useGithub'
+import { type GithubRepo, type GithubStatus, useGithubRepos, useGithubStatus, useRefreshGithub } from '@/hooks/useGithub'
 import { useGithubConnect } from '@/hooks/useGithubConnect'
+import { useGithubMenu } from '@/hooks/useGithubMenu'
 import { useRefresh } from '@/hooks/useRefresh'
 import { apiErrorMessage } from '@/lib/api'
-import { confirmDestructive, haptics, notify } from '@/lib/feedback'
 import { noFocusRing, useColors } from '@/lib/theme'
 import { shortAge } from '@/lib/time'
 
@@ -122,7 +114,7 @@ export default function Github() {
 function Account({ status }: { status: Extract<GithubStatus, { configured: true }> }) {
   const c = useColors()
   const github = useGithubConnect()
-  const disconnect = useDisconnectGithub()
+  const menu = useGithubMenu()
 
   if (!status.connected) {
     return (
@@ -141,22 +133,6 @@ function Account({ status }: { status: Extract<GithubStatus, { configured: true 
     )
   }
 
-  const leave = async () => {
-    if (
-      !(await confirmDestructive(
-        'Disconnect GitHub?',
-        'Running sandboxes keep their clones, but agents can’t push or open pull requests until you reconnect.',
-        'Disconnect',
-      ))
-    )
-      return
-    disconnect.mutate(undefined, {
-      onError: (error) => {
-        haptics.error()
-        notify("Couldn't disconnect GitHub", apiErrorMessage(error))
-      },
-    })
-  }
   return (
     <>
       <Section title="Your account">
@@ -169,21 +145,7 @@ function Account({ status }: { status: Extract<GithubStatus, { configured: true 
             status.needsReconnect ? (
               <Button small label="Reconnect" loading={github.busy} onPress={() => void github.connect()} />
             ) : (
-              <IconButton
-                label="GitHub options"
-                ios="ellipsis"
-                md="more_horiz"
-                onPress={() =>
-                  showActions('GitHub', [
-                    {
-                      label: 'Disconnect',
-                      destructive: true,
-                      icon: <Icon ios="link" md="link_off" color={c.danger} />,
-                      onPress: () => void leave(),
-                    },
-                  ])
-                }
-              />
+              <IconButton label="GitHub options" ios="ellipsis" md="more_horiz" loading={menu.pending} onPress={menu.open} />
             )
           }
         />

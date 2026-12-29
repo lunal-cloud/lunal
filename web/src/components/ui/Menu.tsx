@@ -203,6 +203,8 @@ export default function Menu({
                 transformOrigin: `${position.side} ${align === 'end' ? 'right' : 'left'}`,
                 // Never wider than the window (a phone). Not clipped: side lists (NestedMenu) sit outside it.
                 maxWidth: `calc(100vw - ${EDGE * 2}px)`,
+                // The height there is for it, for a long list inside to keep to.
+                ['--menu-room' as string]: `calc(100vh - ${position.y + EDGE}px)`,
               }}
               className={cx('z-50 bg-surface shadow-popover', dense ? 'rounded-[6px] p-1' : 'rounded-[11px] p-[5px]', width)}
             >

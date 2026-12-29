@@ -24,5 +24,17 @@ export const glyphs = {
   lock: jigg('lock'),
   search: jigg('search'),
   people: jigg('people'),
+  // An agent's tools, with the app's icons for them.
+  read: jigg('documentText'),
+  edit: jigg('documentEdit'),
+  bash: jigg('windowConsole'),
+  click: jigg('cursorClick'),
+  keyboard: jigg('keyboard'),
+  bug: jigg('bug'),
+  open: jigg('open'),
+  info: jigg('info'),
+  cart: jigg('cart'),
+  tag: jigg('tag'),
+  grid: jigg('grid'),
 }
 export type GlyphName = keyof typeof glyphs

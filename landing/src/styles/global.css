@@ -10,7 +10,7 @@
   --text: #404040;
   --muted: #6b6b6b;
   --faint: #a3a3a3;
-  /* The page: zinc (zinc-50 light; dark a step lighter than zinc-950). */
+  /* The page: zinc-50 in light, a neutral near-black in dark. */
   --paper: #fafafa;
   --surface: #ffffff;
   --tray: #f4f4f2;
@@ -31,7 +31,7 @@
   --text: #c8c8cc;
   --muted: #8b8b92;
   --faint: #74747c;
-  --paper: #0f0f11;
+  --paper: #151515;
   --surface: #19191b;
   --tray: #131314;
   --border: #2a2a2e;
@@ -92,6 +92,10 @@
     font: 15px/1.6 var(--font-sans);
     -webkit-font-smoothing: antialiased;
     overflow-x: clip;
+  }
+  /* Tailwind leaves buttons with the arrow cursor. */
+  button:not(:disabled) {
+    cursor: pointer;
   }
   a:focus-visible {
     outline: 2px solid var(--focus);

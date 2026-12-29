@@ -15,6 +15,7 @@ const user = {
   polarCustomerId: null as string | null,
   selfHostLicensedAt: new Date('2026-01-01T00:00:00Z') as Date | null,
   selfHostOrderId: 'order-a' as string | null,
+  appleTransactionId: null as string | null,
 }
 
 const matches = (where: Record<string, unknown>) =>
@@ -51,6 +52,7 @@ beforeEach(() => {
   user.polarCustomerId = null
   user.selfHostLicensedAt = new Date('2026-01-01T00:00:00Z')
   user.selfHostOrderId = 'order-a'
+  user.appleTransactionId = null
 })
 
 describe('admin license changes', () => {
@@ -111,5 +113,27 @@ describe('admin license changes', () => {
     await changeUser(user.id, { role: 'ADMIN' })
     expect(user.selfHostOrderId).toBe('order-a')
     expect(db.user.update).toHaveBeenCalledWith({ where: { id: user.id }, data: { role: 'ADMIN' } })
+  })
+})
+
+describe('a plan bought on the web and in the iOS app', () => {
+  test('is kept until both are refunded, in either order', async () => {
+    const { processPolarWebhook } = await import('../src/services/billing-service.ts')
+    const { takeBackApplePurchase } = await import('../src/services/apple-purchase-service.ts')
+    const webRefund = (delivery: string) => processPolarWebhook(delivery, { type: 'order.refunded', data: order('order-a', 'refunded') })
+
+    user.appleTransactionId = 'apple-a'
+    await webRefund('delivery-5')
+    expect(user.selfHostLicensedAt).toBeInstanceOf(Date)
+    expect(user.selfHostOrderId).toBeNull()
+    await takeBackApplePurchase('apple-a')
+    expect(user.selfHostLicensedAt).toBeNull()
+
+    Object.assign(user, { selfHostLicensedAt: new Date(), selfHostOrderId: 'order-a', appleTransactionId: 'apple-a' })
+    await takeBackApplePurchase('apple-a')
+    expect(user.selfHostLicensedAt).toBeInstanceOf(Date)
+    expect(user.appleTransactionId).toBeNull()
+    await webRefund('delivery-6')
+    expect(user.selfHostLicensedAt).toBeNull()
   })
 })

@@ -4,7 +4,7 @@ import { github, ogAlt, tagline, themeColor, xHandle } from '../data/site'
 
 // Link previews need absolute URLs. They come from `site` in astro.config.mjs;
 // until that is set, the tags fall back to root-relative paths.
-const ogImage = Astro.site ? new URL('/og.png?v=2', Astro.site).href : '/og.png?v=2'
+const ogImage = Astro.site ? new URL('/og.png?v=3', Astro.site).href : '/og.png?v=3'
 const pageUrl = Astro.site ? new URL('/soon/', Astro.site).href : undefined
 
 // Icons: Lucide (globe, terminal) and Simple Icons (Apple, Linux, Android); Windows drawn by hand.
@@ -54,7 +54,7 @@ const platforms = [
   </head>
   <body>
     <main>
-      <img class="logo" src="/logo.png" alt="" width="64" height="64" />
+      <img class="logo" src="/logo-mark.webp" alt="" width="64" height="64" />
       <h1>Lunal</h1>
       <p class="tagline">{tagline}</p>
 

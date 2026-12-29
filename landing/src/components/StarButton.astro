@@ -10,7 +10,7 @@ const format = new Intl.NumberFormat('en', { notation: 'compact' })
 ---
 
 <a
-  class="star-button inline-flex h-[2.125rem] min-w-[2.125rem] items-center justify-center gap-[0.4rem] rounded-[0.45rem] bg-[color-mix(in_srgb,var(--ink)_7%,var(--paper))] shadow-[inset_0_0_0_1px_var(--border)] px-3 text-[14px] font-semibold whitespace-nowrap text-ink transition-[background-color,transform] duration-150 ease-smooth hover:bg-[color-mix(in_srgb,var(--ink)_11%,var(--paper))] active:scale-[0.97] max-narrow:gap-1 max-narrow:px-2"
+  class="star-button inline-flex h-[2.125rem] min-w-[2.125rem] items-center justify-center gap-[0.4rem] rounded-full bg-[color-mix(in_srgb,var(--ink)_7%,var(--paper))] shadow-[inset_0_0_0_1px_var(--border)] px-3 text-[14px] font-semibold whitespace-nowrap text-ink transition-[background-color,transform] duration-150 ease-smooth hover:bg-[color-mix(in_srgb,var(--ink)_11%,var(--paper))] active:scale-[0.97] max-narrow:gap-1 max-narrow:px-2"
   href={github}
   target="_blank"
   rel="noopener"
@@ -18,7 +18,7 @@ const format = new Intl.NumberFormat('en', { notation: 'compact' })
 >
   <span class="slot relative size-4 flex-none">
     <Icon name="github" class="mark absolute inset-0 size-4" />
-    <Icon name="star" class="star absolute inset-0 size-4" />
+    <Icon name="star" class="star absolute -inset-0.5 size-5" />
   </span>
   <span class="max-narrow:hidden">Star</span>
   <span

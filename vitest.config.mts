@@ -30,6 +30,15 @@ export default defineConfig({
         },
       },
       { resolve: { alias }, test: { name: 'web', root: here('./web'), environment: 'node' } },
+      {
+        resolve: { alias },
+        test: {
+          name: 'cli',
+          root: here('./cli'),
+          environment: 'node',
+          exclude: ['**/node_modules/**', 'test/**/*.test.mjs'],
+        },
+      },
       // The contributor scripts in scripts/ (pnpm dev:setup, pnpm dev:doctor).
       { test: { name: 'scripts', root: here('./scripts'), environment: 'node' } },
       // The daemon runs on Bun. Its tests run here under Node, so they cover

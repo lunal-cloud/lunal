@@ -28,7 +28,7 @@ export const selectSlackRoute = (
   defaults: SlackTaskSelection & { effort?: string },
   selected: SlackTaskSelection = {},
 ): SlackRoute => {
-  if (!choices.environments.length) return { kind: 'blocked', message: 'Create a Lunal environment with a repository first.' }
+  if (!choices.environments.length) return { kind: 'blocked', message: 'Create a Lunal environment first.' }
   if (!choices.agents.length) return { kind: 'blocked', message: 'Connect a supported coding agent in Lunal first.' }
 
   const environmentId = selected.environmentId ?? defaults.environmentId

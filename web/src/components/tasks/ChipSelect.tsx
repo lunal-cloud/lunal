@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { IconCheck, IconChevronDown, IconSearch } from '@/icons'
-import Menu, { MenuItem, MenuSeparator } from '@/components/ui/Menu'
+import Menu, { MenuItem, MenuSeparator, type MenuTriggerProps } from '@/components/ui/Menu'
 import { cx } from '@/components/ui/cx'
 
 export interface ChipOption<T extends string> {
@@ -79,6 +79,8 @@ export default function ChipSelect<T extends string>({
   small = false,
   placeholder = 'Pick one',
   actions,
+  empty = 'Nothing matches.',
+  trigger,
 }: {
   /** What it picks, for screen readers and the tooltip. */
   label: string
@@ -96,9 +98,15 @@ export default function ChipSelect<T extends string>({
   placeholder?: string
   /** Last rows that do something else, like "New environment". */
   actions?: { label: string; icon?: ReactNode; onSelect: () => void }[]
+  /** Said in place of the list when there's nothing to pick (loading, none). A search that finds nothing says so itself. */
+  empty?: string
+  /** What opens it, instead of the chip or the field. */
+  trigger?: (props: MenuTriggerProps) => ReactNode
 }) {
   const [query, setQuery] = useState('')
   const current = options.find((option) => option.value === value)
+  // What the menu holds besides the list: its padding, the search field, a line and the actions.
+  const around = 10 + (searchable ? 39 : 0) + (actions?.length ? 11 + actions.length * 34 : 0)
   const shown = query ? options.filter((option) => option.label.toLowerCase().includes(query.trim().toLowerCase())) : options
 
   return (
@@ -108,32 +116,35 @@ export default function ChipSelect<T extends string>({
       className="min-w-0"
       width={menuWidth}
       onOpenChange={(open) => !open && setQuery('')}
-      trigger={(props) => (
-        <button
-          type="button"
-          data-chip={variant === 'chip' ? '' : undefined}
-          {...props}
-          aria-label={`${label}: ${current?.label ?? 'none'}`}
-          title={label}
-          className={
-            variant === 'field'
-              ? cx(
-                  'field group/chip flex w-full items-center gap-2 text-left [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-fg-subtle',
-                  small && 'field-sm',
-                )
-              : cx(
-                  'group/chip flex h-7 max-w-56 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[12.5px] font-medium text-fg-muted transition-colors',
-                  'hover:bg-wash hover:text-foreground aria-expanded:bg-wash aria-expanded:text-foreground [&>svg]:size-3.5 [&>svg]:shrink-0',
-                )
-          }
-        >
-          {icon}
-          <span className={cx('min-w-0 flex-1 truncate', mono && 'font-mono', !current && variant === 'field' && 'text-fg-subtle')}>
-            {current?.label ?? placeholder}
-          </span>
-          <IconChevronDown className="size-3! text-fg-subtle transition-transform duration-200 ease-soft group-aria-expanded/chip:rotate-180" />
-        </button>
-      )}
+      trigger={
+        trigger ??
+        ((props) => (
+          <button
+            type="button"
+            data-chip={variant === 'chip' ? '' : undefined}
+            {...props}
+            aria-label={`${label}: ${current?.label ?? 'none'}`}
+            title={label}
+            className={
+              variant === 'field'
+                ? cx(
+                    'field group/chip flex w-full items-center gap-2 text-left [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-fg-subtle',
+                    small && 'field-sm',
+                  )
+                : cx(
+                    'group/chip flex h-7 max-w-56 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[12.5px] font-medium text-fg-muted transition-colors',
+                    'hover:bg-wash hover:text-foreground aria-expanded:bg-wash aria-expanded:text-foreground [&>svg]:size-3.5 [&>svg]:shrink-0',
+                  )
+            }
+          >
+            {icon}
+            <span className={cx('min-w-0 flex-1 truncate', mono && 'font-mono', !current && variant === 'field' && 'text-fg-subtle')}>
+              {current?.label ?? placeholder}
+            </span>
+            <IconChevronDown className="size-3! text-fg-subtle transition-transform duration-200 ease-soft group-aria-expanded/chip:rotate-180" />
+          </button>
+        ))
+      }
     >
       {searchable && (
         <div className="mb-[5px] flex h-[34px] items-center gap-2 border-b border-border px-2.5 pb-[5px]">
@@ -154,7 +165,11 @@ export default function ChipSelect<T extends string>({
           />
         </div>
       )}
-      <div className="-m-[5px] max-h-72 overflow-y-auto p-[5px]">
+      {/* Shorter when the window is, so the rows under it stay in view. */}
+      <div
+        className="-m-[5px] overflow-y-auto p-[5px]"
+        style={{ maxHeight: `clamp(6rem, calc(var(--menu-room, 100vh) - ${around}px), 18rem)` }}
+      >
         {shown.map((option) => (
           <DetailRow key={option.value} detail={option.detail}>
             <MenuItem
@@ -168,7 +183,7 @@ export default function ChipSelect<T extends string>({
             </MenuItem>
           </DetailRow>
         ))}
-        {shown.length === 0 && <p className="px-2.5 py-2 text-[13px] text-fg-subtle">Nothing matches.</p>}
+        {shown.length === 0 && <p className="px-2.5 py-2 text-[13px] text-fg-subtle">{query ? 'Nothing matches.' : empty}</p>}
       </div>
       {actions && actions.length > 0 && (
         <>
