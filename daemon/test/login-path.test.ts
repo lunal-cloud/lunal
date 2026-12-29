@@ -247,19 +247,22 @@ test('earlier callers wait for the current lookup if the profile changes during 
   expect(spawn).toHaveBeenCalledTimes(2)
 })
 
-test('refreshes the shell after a command and only reuses npm for unchanged login settings', async () => {
+test('agent starts share one npm probe until the next command, even a no-op', async () => {
   writeFileSync(join(home, 'extra'), 'export NPM_CONFIG_PREFIX="$HOME/one"\n')
   useBash('set -u\nsource "$HOME/extra"\nnpm() { echo probe >> "$HOME/calls"; echo "$NPM_CONFIG_PREFIX"; }\n')
   await withLoginPath()
+  await withLoginPath()
+  expect(readFileSync(join(home, 'calls'), 'utf8')).toBe('probe\n')
   await runCommand({ command: 'true', timeoutMs: 1000 })
+  await Promise.all([withLoginPath(), withLoginPath()])
   await withLoginPath()
   expect(process.env.PATH?.split(delimiter)).toContain(join(home, 'one/bin'))
-  expect(readFileSync(join(home, 'calls'), 'utf8')).toBe('probe\n')
+  expect(readFileSync(join(home, 'calls'), 'utf8')).toBe('probe\nprobe\n')
   await runCommand({ command: 'echo \'export NPM_CONFIG_PREFIX="$HOME/two"\' > "$HOME/extra"', timeoutMs: 1000 })
   await withLoginPath()
   expect(process.env.PATH?.split(delimiter)).toContain(join(home, 'two/bin'))
   expect(process.env.PATH?.split(delimiter)).not.toContain(join(home, 'one/bin'))
-  expect(readFileSync(join(home, 'calls'), 'utf8')).toBe('probe\nprobe\n')
+  expect(readFileSync(join(home, 'calls'), 'utf8')).toBe('probe\nprobe\nprobe\n')
 })
 
 test.each([
@@ -271,7 +274,7 @@ test.each([
   const shims = join(home, 'tool shims')
   mkdirSync(shims)
   for (const version of ['one', 'two']) {
-    writeFileSync(join(shims, version), '#!/bin/sh\necho probe >> "$HOME/calls"\necho "$HOME/' + version + '"\n', { mode: 0o755 })
+    writeFileSync(join(shims, version), '#!/bin/sh\necho "$HOME/' + version + '"\n', { mode: 0o755 })
   }
   if (tool === 'node') writeFileSync(join(shims, 'npm'), '#!/bin/sh\nexec node\n', { mode: 0o755 })
   const switchTool = `ln -sf two "$HOME/tool shims/${tool}"`
@@ -283,9 +286,6 @@ test.each([
   await run(`ln -s one "$HOME/tool shims/${tool}"`)
   await withLoginPath()
   expect(process.env.PATH?.split(delimiter)).toContain(join(home, 'one/bin'))
-  await run('true')
-  await withLoginPath()
-  expect(readFileSync(join(home, 'calls'), 'utf8')).toBe('probe\n')
   await run(source === 'profile' ? 'touch "$HOME/select-two"' : switchTool)
   await withLoginPath()
   expect(process.env.PATH?.split(delimiter)).toContain(join(home, 'two/bin'))
@@ -293,5 +293,31 @@ test.each([
   await run('true')
   await withLoginPath()
   expect(process.env.PATH?.split(delimiter)).toContain(join(home, 'two/bin'))
-  expect(readFileSync(join(home, 'calls'), 'utf8')).toBe('probe\nprobe\n')
+})
+
+test('an unchanged npm wrapper can select a new prefix after a command', async () => {
+  writeFileSync(join(home, 'version'), 'one\n')
+  writeFileSync(join(home, 'npm'), '#!/bin/sh\nread version < "$HOME/version"\necho "$HOME/$version"\n', { mode: 0o755 })
+  useBash('export PATH="$HOME:$PATH"\n')
+  await withLoginPath()
+  expect(process.env.PATH?.split(delimiter)).toContain(join(home, 'one/bin'))
+  await runCommand({ command: 'echo two > "$HOME/version"', timeoutMs: 1000 })
+  await withLoginPath()
+  expect(process.env.PATH?.split(delimiter)).toContain(join(home, 'two/bin'))
+  expect(process.env.PATH?.split(delimiter)).not.toContain(join(home, 'one/bin'))
+})
+
+test('a login profile can switch the npmrc symlink during a refresh', async () => {
+  for (const name of ['one', 'two']) writeFileSync(join(home, name), 'prefix=' + join(home, name) + '\n')
+  useBash(`set -eu
+    if [ -f "$HOME/select-two" ]; then ln -sf two "$HOME/.npmrc"; fi
+    npm() { sed 's/^prefix=//' "$HOME/.npmrc"; }
+  `)
+  await runCommand({ command: 'ln -s one "$HOME/.npmrc"', timeoutMs: 1000 })
+  await withLoginPath()
+  expect(process.env.PATH?.split(delimiter)).toContain(join(home, 'one/bin'))
+  await runCommand({ command: 'touch "$HOME/select-two"', timeoutMs: 1000 })
+  await withLoginPath()
+  expect(process.env.PATH?.split(delimiter)).toContain(join(home, 'two/bin'))
+  expect(process.env.PATH?.split(delimiter)).not.toContain(join(home, 'one/bin'))
 })

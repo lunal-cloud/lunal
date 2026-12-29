@@ -1,4 +1,4 @@
-import { readdirSync, realpathSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { forgetGlobalRoot } from './agents/sdk.ts'
 import { configuredNpmPrefix, fileStamp, npmConfigKey, npmHome, npmPath } from './npm-config.ts'
@@ -12,7 +12,7 @@ import { nativePath, npmBinOf, WINDOWS } from './windows.ts'
 
 const READ_TIMEOUT_MS = 10_000
 const RETRY_MS = 30_000
-type NpmLookup = { tools: string[]; stamp: string; inputs: string; prefix?: string; config: NodeJS.ProcessEnv; key: string }
+type NpmLookup = { config: NodeJS.ProcessEnv; key: string }
 
 let stale = true
 let cached: { key: string; base: string; path: string; npm?: NpmLookup; retryAt?: number } | undefined
@@ -45,66 +45,43 @@ const profileKey = (env: NodeJS.ProcessEnv) => {
 const merge = (...paths: (string | undefined)[]) =>
   [...new Set(paths.flatMap((path) => path?.split(delimiter) ?? []).filter(Boolean))].join(delimiter)
 
-// A version manager can retarget a stable shim without changing PATH. Node's
-// resolved location determines npm's default prefix, even for identical binaries.
-const toolStamp = (tools: string[]) => {
-  try {
-    return JSON.stringify(
-      tools.map((tool) => {
-        const target = realpathSync.native(tool)
-        return [target, fileStamp(target)]
-      }),
-    )
-  } catch {
-    // An unresolved tool cannot safely identify a cached prefix.
-    return ''
-  }
-}
-
-const probePath = async (env: NodeJS.ProcessEnv, signal: AbortSignal, previous?: NpmLookup) => {
-  signal.throwIfAborted()
+const readPath = async (env: NodeJS.ProcessEnv, controller: AbortController) => {
   // Login profiles can print banners. Separate them from the values we need.
   const print = WINDOWS ? 'cygpath -wp "$PATH"' : 'printf "%s" "$PATH"'
-  // A command invalidates PATH, but spawning npm again is expensive. Only reuse its
-  // prefix when the login shell still sees the same tools and npm settings.
+  // A command can change which Node an unchanged wrapper runs. Ask npm once
+  // per login refresh and share the complete PATH until it goes stale.
   const script = `
     printf '\\0'; ${print}; printf '\\0'
     # Some profiles set nounset. The npm overrides below are optional.
     set +u
-    inputs=''
-    node_path=''
-    if npm_path=$(command -v npm); then
-      node_path=$(command -v node || :)
-      printf -v inputs '%q ' "$PATH" "$HOME" "$npm_path" "$node_path" "$PREFIX" \\
-        "$npm_config_prefix" "$NPM_CONFIG_PREFIX" "$npm_config_userconfig" "$NPM_CONFIG_USERCONFIG" \\
-        "$npm_config_globalconfig" "$NPM_CONFIG_GLOBALCONFIG"
-      if [ "$inputs" = "$LUNAL_NPM_INPUTS" ] && [ -n "$LUNAL_NPM_PREFIX" ]; then
-        printf '%s' "$LUNAL_NPM_PREFIX"
-      elif prefix=$(npm prefix -g 2>/dev/null); then
-        printf '%s' "$prefix"
-      fi
+    if command -v npm >/dev/null 2>&1 && prefix=$(npm prefix -g 2>/dev/null); then
+      printf '%s' "$prefix"
     fi
-    printf '\\0%s' "$inputs" "$HOME" "\${npm_config_userconfig:-$NPM_CONFIG_USERCONFIG}" \\
-      "\${npm_config_globalconfig:-$NPM_CONFIG_GLOBALCONFIG}" "\${npm_config_prefix:-$NPM_CONFIG_PREFIX}" "$npm_path" "$node_path" ''`
+    printf '\\0%s' "$HOME" "\${npm_config_userconfig:-$NPM_CONFIG_USERCONFIG}" \\
+      "\${npm_config_globalconfig:-$NPM_CONFIG_GLOBALCONFIG}" "\${npm_config_prefix:-$NPM_CONFIG_PREFIX}" ''`
   const proc = Bun.spawn(['bash', '-lc', script], {
-    env: { ...env, LUNAL_NPM_INPUTS: previous?.inputs ?? '', LUNAL_NPM_PREFIX: previous?.prefix ?? '' },
+    env,
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'ignore',
   })
   // A profile can start a background process that keeps stdout open after bash exits.
-  let abort!: () => void
+  const { signal } = controller
+  const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS)
   const cancelled = new Promise<never>((_, reject) => {
-    abort = () => {
-      reject(signal.reason)
-      proc.kill('SIGKILL')
-    }
-    signal.addEventListener('abort', abort, { once: true })
+    signal.addEventListener(
+      'abort',
+      () => {
+        reject(signal.reason)
+        proc.kill('SIGKILL')
+      },
+      { once: true },
+    )
   })
   try {
     const output = proc.stdout.pipeThrough(new TransformStream(), { signal })
     const [text, code] = await Promise.race([Promise.all([new Response(output).text(), proc.exited]), cancelled])
-    const [, path, prefix, inputs, home, user, global, override, npmPathname, nodePathname] = text.split('\0')
+    const [, path, prefix, home, user, global, override] = text.split('\0')
     if (code !== 0 || !path) return
     // A profile may point npm at files the daemon's own environment doesn't mention.
     const config = {
@@ -114,25 +91,10 @@ const probePath = async (env: NodeJS.ProcessEnv, signal: AbortSignal, previous?:
       npm_config_globalconfig: global,
       npm_config_prefix: override,
     }
-    const configured = await configuredNpmPrefix(config)
-    const npm = prefix?.trim() ? npmPath(prefix.trim(), config) : configured.prefix
+    const npm = prefix?.trim() ? npmPath(prefix.trim(), config) : (await configuredNpmPrefix(config)).prefix
     const local = npmHome(config)
-    const tools = [npmPathname, nodePathname]
-      .filter((tool): tool is string => !!tool)
-      .map(nativePath)
-      .filter(isAbsolute)
     return {
-      npm:
-        inputs === undefined
-          ? undefined
-          : {
-              tools,
-              stamp: toolStamp(tools),
-              inputs,
-              prefix: configured.dynamic ? undefined : prefix?.trim(),
-              config,
-              key: npmConfigKey(config),
-            },
+      npm: { config, key: npmConfigKey(config) },
       path: merge(
         path.trimEnd(),
         npm && isAbsolute(npm) ? npmBinOf(npm) : undefined,
@@ -141,22 +103,6 @@ const probePath = async (env: NodeJS.ProcessEnv, signal: AbortSignal, previous?:
         env.PATH,
       ),
     }
-  } finally {
-    signal.removeEventListener('abort', abort)
-  }
-}
-
-const readPath = async (env: NodeJS.ProcessEnv, controller: AbortController, previous?: NpmLookup) => {
-  const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS)
-  try {
-    const reuse = previous?.prefix && previous.stamp && previous.stamp === toolStamp(previous.tools)
-    const result = await probePath(env, controller.signal, reuse ? previous : undefined)
-    // The profile itself can retarget a shim. Never save the old prefix with
-    // the new tool identity. Retry once without reuse under the same deadline.
-    if (reuse && result?.npm?.inputs === previous.inputs && result.npm.stamp !== previous.stamp) {
-      return await probePath(env, controller.signal)
-    }
-    return result
   } finally {
     clearTimeout(timer)
   }
@@ -179,7 +125,7 @@ export const withLoginPath = async () => {
   stale = false
   const previous = reading
   const controller = new AbortController()
-  const promise: Promise<void> = readPath(env, controller, !dynamic && !changed && cached?.key === key ? npm : undefined)
+  const promise: Promise<void> = readPath(env, controller)
     .catch(() => undefined)
     .then((result) => {
       // A second start may have seen newer settings. Its PATH is the one both callers need.
