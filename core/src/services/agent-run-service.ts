@@ -374,8 +374,17 @@ export const chatHistory = async (chatId: string, leaveOut: string[]) => {
 const installedIn = new Set<string>()
 /** The update each sandbox's agent is on, by "sandboxId:kind". Also on the sandbox's row. */
 const updatedIn = new Map<string, string>()
-/** Installs under way: two chats starting at once wait for the same one. */
-const installing = new Map<string, Promise<Record<string, string>>>()
+/**
+ * Installs under way: two chats starting at once wait for the same one, and a
+ * run for one begun while its repos cloned. `phase` is what it's doing, once
+ * that takes a while; `tell` hears of it.
+ */
+interface Installing {
+  job: Promise<Record<string, string>>
+  phase: string | null
+  tell: ((phase: string) => Promise<unknown>)[]
+}
+const installing = new Map<string, Installing>()
 
 interface InstallInput {
   userId: string
@@ -395,12 +404,42 @@ export const ensureAgentInstalled = (input: InstallInput): Promise<Record<string
   const { runtime } = requireAgent(input.credential.provider)
   // One at a time per agent; an ACP agent is the one its key names.
   const id = `${input.sandboxId}:${runtime.kind}:${runtime.latest ? '' : input.credential.id}`
-  let job = installing.get(id)
-  if (!job) {
-    job = install(input).finally(() => installing.delete(id))
-    installing.set(id, job)
+  const running = installing.get(id)
+  if (running) {
+    if (input.onInstall) {
+      running.tell.push(input.onInstall)
+      if (running.phase) void input.onInstall(running.phase).catch(() => {})
+    }
+    return running.job
   }
-  return job
+  const entry: Installing = { job: Promise.resolve({}), phase: null, tell: input.onInstall ? [input.onInstall] : [] }
+  installing.set(id, entry)
+  const onInstall = async (phase: string) => {
+    entry.phase = phase
+    // One listener's message being gone doesn't stop the install for the others.
+    await Promise.allSettled(entry.tell.map((tell) => tell(phase)))
+  }
+  entry.job = install({ ...input, onInstall }).finally(() => installing.delete(id))
+  return entry.job
+}
+
+/**
+ * Gets the key's agent installed while something else is going on in the
+ * sandbox (its repos cloning). Never fails: the run checks again, and says
+ * what's wrong if it still can't be installed.
+ */
+export const installAgentAhead = async (
+  userId: string,
+  sandboxId: string,
+  agentCredentialId: string,
+  onInstall?: InstallInput['onInstall'],
+) => {
+  try {
+    const credential = await getCredential(userId, agentCredentialId, 'AGENT')
+    await ensureAgentInstalled({ userId, sandboxId, credential, onInstall })
+  } catch (error) {
+    console.warn('[agent] not installed ahead', sandboxId, error instanceof Error ? error.message : error)
+  }
 }
 
 const install = async (input: InstallInput) => {

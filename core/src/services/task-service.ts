@@ -20,6 +20,7 @@ import {
   chatHistory,
   closeAwaiting,
   dropHeldSteers,
+  installAgentAhead,
   replyToAgent,
   resumeAgentRun,
   startAgentRun,
@@ -382,6 +383,8 @@ export const createTask = async (
     if ((error as { code?: string })?.code === 'P2002') throw conflict('task_exists', 'That task already exists.')
     throw error
   })
+  timeStart(replyId, now)
+  timeMark(replyId, 'saved')
   void runSetup(userId, taskId, chatId, replyId, { id: promptId, content: input.prompt }, input.access ?? 'full')
   return task
 }
@@ -787,8 +790,18 @@ const readySandbox = async (userId: string, taskId: string) => {
  * Gets the task's sandbox ready to work in: made (or woken) if needed, its
  * work restored or cloned, git signed in, the environment's scripts run, and
  * what was running brought back. One at a time per task.
+ *
+ * With the key of the agent about to run (`agentCredentialId`), a new task's
+ * agent is installed while its repos clone. Not alongside saved work coming
+ * back, which writes to the agents' folders, nor the environment's scripts,
+ * which may install things of their own.
  */
-const readyTaskSandbox = (userId: string, taskId: string, phase: Phase) =>
+const readyTaskSandbox = (
+  userId: string,
+  taskId: string,
+  phase: Phase,
+  { agentCredentialId, mark = () => {} }: { agentCredentialId?: string; mark?: (step: string) => void } = {},
+) =>
   oneAtATime(taskId, async () => {
     // Read inside the queue: a chat set up just before may have made the sandbox. One query for all three.
     const task = await prisma.task.findFirst({ where: { id: taskId, userId }, include: { sandbox: true, environment: true } })
@@ -797,16 +810,32 @@ const readyTaskSandbox = (userId: string, taskId: string, phase: Phase) =>
     // Only said when it isn't connected already (a follow-up's sandbox usually is).
     if (!daemonStatus(sandbox.id).connected) await phase('Connecting to the sandbox')
     await ensureDaemon(userId, sandbox.id)
+    mark('connected')
     // A sandbox new to the task: its work comes back (or is cloned), and then its terminals.
     const fresh = !sandboxRepos(sandbox).length
+    const restoring = !!task.snapshotId && snapshotsEnabled
+    // What the install is doing, said only once it's what the task waits on.
+    let installPhase: string | null = null
+    const installed =
+      fresh && !restoring && agentCredentialId
+        ? installAgentAhead(userId, sandbox.id, agentCredentialId, async (doing) => void (installPhase = doing)).finally(
+            () => (installPhase = null),
+          )
+        : null
     const ready = fresh ? await prepareWork(userId, task, sandbox, phase) : sandbox
+    if (fresh) mark('work')
     // git logs in to GitHub by itself here (for a push from the terminal or by the agent).
     await ensureGitLogin(userId, ready)
     const environment = task.environment
     // Variables changed since its .env files were written.
     if (!fresh) await updateEnvFiles(userId, ready, environment)
     // The environment's setup and update scripts, unless they've already run here as they are now.
+    if (installed && !environmentScriptsDone(ready, environment)) {
+      if (installPhase) await phase(installPhase)
+      await installed
+    }
     await runEnvironmentScripts(userId, ready, environment, phase)
+    mark('scripts')
     // What was running before: the saved terminals, then the start scripts (dev servers). In the
     // background: the agent doesn't wait for them, and they never fail the run.
     void (async () => {
@@ -921,8 +950,12 @@ const runSetup = async (
     // A follow-up in a sandbox that's up and set up goes straight to the agent; anything else
     // (or that send failing) gets the sandbox ready first, as a first message does.
     const quick = ready && chat.agentSessionId ? ready : null
-    const setUp = () => readyTaskSandbox(userId, taskId, (phase) => setPhase(messageId, phase))
     const agentCredentialId = chat.agentCredentialId ?? task.agentCredentialId
+    const setUp = () =>
+      readyTaskSandbox(userId, taskId, (phase) => setPhase(messageId, phase), {
+        agentCredentialId,
+        mark: (step) => timeMark(messageId, step),
+      })
     const model = chat.agentCredentialId ? chat.model : (chat.model ?? task.model)
     // The task's first message: its title is still the prompt's first line, so let the agent name it.
     const autoTitle = titleFrom(prompt)
