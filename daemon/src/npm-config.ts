@@ -54,20 +54,38 @@ export const npmConfigKey = (env: Env) => {
   ])
 }
 
-/** Take the shortcut only for a simple, absolute prefix. Let npm evaluate more complex config. */
+const askNpm = { prefix: null, dynamic: true }
+
+const simplePath = (value: string, env: Env) => {
+  if (value !== value.trim() || /[$#;'"\r\n]/.test(value)) return null
+  const path = npmPath(value, env)
+  return isAbsolute(path) ? path : null
+}
+
+/** Only shortcut plain paths. npm folds environment keys in iteration order and
+ * parses npmrc as INI, including interpolation, sections and quoted keys. */
 export const configuredNpmPrefix = async (env: Env) => {
+  for (const [key, value] of Object.entries(env)) {
+    if (!value || !/^npm_config_(prefix|userconfig|globalconfig)$/i.test(key)) continue
+    const lower = key.toLowerCase()
+    const upper = key.toUpperCase()
+    if (key !== lower && key !== upper) return askNpm
+    if (env[lower] && env[upper] && env[lower] !== env[upper]) return askNpm
+    if (!simplePath(value, env)) return askNpm
+  }
+
   let prefix = env.npm_config_prefix || env.NPM_CONFIG_PREFIX
-  // A user prefix wins over the global one. Either file can interpolate an agent's environment.
   for (const file of [userConfig(env), globalConfig(env)]) {
     if (prefix) break
     if (!file) continue
-    const contents = await readFile(file, 'utf8').catch(() => '')
+    const contents = await readFile(file, 'utf8').catch((error) => (error.code === 'ENOENT' ? '' : null))
+    if (contents === null) return askNpm
     for (const line of contents.split(/\r?\n/)) {
-      const match = /^\s*prefix\s*=\s*(.*?)\s*$/i.exec(line)
-      if (match) prefix = match[1]!.replace(/^(['"])(.*)\1$/, '$2')
+      if (/^\s*([#;]|$)/.test(line)) continue
+      const match = /^\s*prefix\s*=\s*(.*?)\s*$/.exec(line)
+      if (!match || !simplePath(match[1]!, env)) return askNpm
+      prefix = match[1]
     }
   }
-  if (!prefix || /[$#;]/.test(prefix)) return { prefix: null, dynamic: !!prefix?.includes('$') }
-  prefix = npmPath(prefix, env)
-  return { prefix: isAbsolute(prefix) ? prefix : null, dynamic: false }
+  return { prefix: prefix ? npmPath(prefix, env) : null, dynamic: false }
 }

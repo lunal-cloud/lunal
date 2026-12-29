@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -32,9 +33,11 @@ const readGlobalRoot = async (env: Record<string, string | undefined>) => {
 const resolveGlobalRoot = async (env: Record<string, string | undefined>, path: string) => {
   const { prefix, dynamic } = await configuredNpmPrefix(env)
   if (prefix) return npmRoot(join(prefix, 'lib', 'node_modules'))
-  // Two agents can expand the same npmrc to different directories.
+  // Let npm evaluate complex settings separately for each agent.
   if (dynamic) return readGlobalRoot(env).catch(() => '')
-  const key = npmConfigKey(env)
+  // A wrapper can select Node using any agent variable. Compare the full
+  // environment without retaining its values in the root cache.
+  const key = createHash('sha256').update(JSON.stringify(env)).update(npmConfigKey(env)).digest('hex')
   const cached = globalRoot
   if (cached?.key === key) {
     const root = await cached.promise

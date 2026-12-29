@@ -188,8 +188,12 @@ export const piDriver: DriverFactory = (setup) => {
 
   const open = async (model: string | undefined) => {
     const env = { ...process.env, ...setup.env }
-    // Pi reads provider keys from the environment.
-    for (const [name, value] of Object.entries(setup.env)) process.env[name] = value
+    // Pi reads provider keys from the environment. Keep SDK location overrides
+    // local to this lookup so the next chat doesn't inherit this agent's npm config.
+    for (const [name, value] of Object.entries(setup.env)) {
+      if (/^(npm_config_.*|LUNAL_SDK_ROOT|PREFIX|DESTDIR)$/i.test(name)) continue
+      process.env[name] = value
+    }
     // A plan login's folder, or Pi's own when this key is an API key (an earlier chat may have set one).
     if (!setup.env.PI_CODING_AGENT_DIR) delete process.env.PI_CODING_AGENT_DIR
     const pi = await load(env)

@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { piDriver } from '../src/agents/pi.ts'
 import { loadSdk } from '../src/agents/sdk.ts'
 import { markPathStale } from '../src/login-path.ts'
 
@@ -88,7 +89,7 @@ test('shares in-flight npm lookups, retries failures and refreshes on config cha
   const calls = join(dir, 'calls')
   writeFileSync(
     join(dir, 'npm'),
-    '#!/bin/sh\necho root >> "$HOME/calls"\nread -r root < "$npm_config_userconfig" || exit 1\necho "$root"\n',
+    '#!/bin/sh\necho root >> "$HOME/calls"\nread -r _ root < "$npm_config_userconfig" || exit 1\necho "$root"\n',
     { mode: 0o755 },
   )
   const env = { HOME: dir, PATH: dir, npm_config_userconfig: config }
@@ -98,7 +99,7 @@ test('shares in-flight npm lookups, retries failures and refreshes on config cha
     const root = join(dir, name)
     mkdirSync(join(root, 'thing'), { recursive: true })
     writeFileSync(join(root, 'thing/index.mjs'), 'export const version = ' + JSON.stringify(name))
-    writeFileSync(config, root + '\n')
+    writeFileSync(config, '# ' + root + '\n')
     expect(await Promise.all([version(), version(), version()])).toEqual([name, name, name])
     expect(await version()).toBe(name)
   }
@@ -124,4 +125,49 @@ test.each(['user', 'global'])('the %s npmrc can select different roots for concu
     }),
   )
   expect(versions).toEqual(['one', 'two'])
+})
+
+test.each([
+  ['mixed prefix', { Npm_Config_Prefix: '/other' }, 'prefix=~/a'],
+  ['conflicting prefixes', { npm_config_prefix: '~/a', NPM_CONFIG_PREFIX: '~/b' }],
+  ['mixed userconfig', { Npm_Config_UserConfig: '~/custom.ini' }, 'prefix=~/a'],
+  ['conflicting globalconfig', { npm_config_globalconfig: '~/custom.ini', NPM_CONFIG_GLOBALCONFIG: '~/other.ini' }],
+  ['interpolated userconfig', { NPM_CONFIG_USERCONFIG: '${SELECTED}/config', NPM_CONFIG_GLOBALCONFIG: '~/custom.ini' }],
+  ['npmrc section', {}, '[other]\nprefix=~/a'],
+  ['quoted npmrc key', {}, 'prefix=~/a\n"prefix"=~/b'],
+  ['globalconfig in npmrc', {}, 'globalconfig=${SELECTED}/config'],
+  ['wrapper environment', {}],
+] as const)('lets npm resolve %s independently for each agent', async (_, overrides, contents) => {
+  for (const name of ['a', 'b']) {
+    const root = join(dir, name, 'lib/node_modules/thing')
+    mkdirSync(root, { recursive: true })
+    writeFileSync(join(root, 'index.mjs'), 'export const version = ' + JSON.stringify(name))
+  }
+  // The stub stands in for npm's config parser or a version manager wrapper.
+  writeFileSync(join(dir, 'npm'), '#!/bin/sh\necho "$HOME/$SELECTED/lib/node_modules"\n', { mode: 0o755 })
+  writeFileSync(join(dir, 'custom.ini'), 'prefix=~/a\n')
+  if (contents) writeFileSync(join(dir, '.npmrc'), contents + '\n')
+  const version = async (selected: string) => {
+    const env = { HOME: dir, PATH: dir, ...overrides, SELECTED: selected }
+    return (await loadSdk<{ version: string }>(env, 'thing/index.mjs', 'Missing.')).version
+  }
+  expect(await version('a')).toBe('a')
+  expect(await version('b')).toBe('b')
+  expect(await Promise.all([version('b'), version('a')])).toEqual(['b', 'a'])
+})
+
+test('Pi uses the requested SDK without leaving its location in the next discovery environment', async () => {
+  const root = join(dir, '@mariozechner/pi-coding-agent/dist')
+  mkdirSync(root, { recursive: true })
+  writeFileSync(join(root, 'index.js'), 'export function getAgentDir() { throw new Error("fixture loaded") }')
+  const env = { LUNAL_SDK_ROOT: dir, Npm_Config_Prefix: dir, NPM_CONFIG_USERCONFIG: join(dir, 'custom.ini') }
+  for (const key of [...Object.keys(env), 'PI_CODING_AGENT_DIR']) vi.stubEnv(key, undefined)
+  const driver = piDriver({ cwd: dir, env })
+  try {
+    await expect(driver.discover!(() => {})).rejects.toThrow('fixture loaded')
+    for (const key of Object.keys(env)) expect(process.env[key]).toBeUndefined()
+  } finally {
+    driver.close()
+    vi.unstubAllEnvs()
+  }
 })
