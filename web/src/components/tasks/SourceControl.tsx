@@ -357,16 +357,20 @@ function RepoChanges({
   const actions = { commit, addCoAuthor, checkout, merge, rebase, createBranch, branchFrom, renameBranch, deleteBranch }
   const more = { stash, applyStash, dropStash, createTag, deleteTag, addRemote, removeRemote, pull, push, sync, fetch, discardAll }
 
-  const outgoing = repo.ahead > 0 || repo.behind > 0 || !repo.upstream
+  // An empty project is on no GitHub repo: nowhere to push to, or pull from, until it's given a remote.
+  const remote = repo.remotes.length > 0
+  const outgoing = remote && (repo.ahead > 0 || repo.behind > 0 || !repo.upstream)
 
   return (
     <Section
       title={title ?? 'Changes'}
       actions={
         <>
-          <ToolButton label="Pull" onClick={() => void pull()} disabled={busy || locked}>
-            <IconDownload />
-          </ToolButton>
+          {remote && (
+            <ToolButton label="Pull" onClick={() => void pull()} disabled={busy || locked}>
+              <IconDownload />
+            </ToolButton>
+          )}
           <ToolButton label="Show Commit Graph" onClick={onShowGraph}>
             <IconBranch />
           </ToolButton>
@@ -466,7 +470,9 @@ function RepoChanges({
               <MenuItem onSelect={() => void commit()}>Commit</MenuItem>
               <MenuItem onSelect={() => void commit(true)}>Commit (Amend)</MenuItem>
               <MenuSeparator />
-              <MenuItem onSelect={() => void commit(false, 'push')}>Commit &amp; Push</MenuItem>
+              <MenuItem onSelect={() => void commit(false, 'push')} disabled={!remote}>
+                Commit &amp; Push
+              </MenuItem>
               <MenuItem onSelect={() => void commit(false, 'sync')} disabled={!repo.upstream}>
                 Commit &amp; Sync
               </MenuItem>
@@ -622,6 +628,7 @@ function MoreMenu({
 }) {
   const [sub, setSub] = useState<string | null>(null)
   const noStash = !repo.stashes.length
+  const noRemote = !repo.remotes.length
   const check = (on: boolean) => (on ? <IconCheck className="size-3.5" /> : undefined)
   return (
     <Menu
@@ -656,16 +663,16 @@ function MoreMenu({
         </MenuItem>
       </Side>
       <MenuSeparator />
-      <Item setSub={setSub} onSelect={() => more.pull()} off={disabled}>
+      <Item setSub={setSub} onSelect={() => more.pull()} off={disabled || noRemote}>
         Pull
       </Item>
-      <Item setSub={setSub} onSelect={() => more.push()} off={disabled}>
+      <Item setSub={setSub} onSelect={() => more.push()} off={disabled || noRemote}>
         Push
       </Item>
       <Item setSub={setSub} onSelect={actions.checkout} off={disabled}>
         Checkout to…
       </Item>
-      <Item setSub={setSub} onSelect={more.fetch} off={disabled}>
+      <Item setSub={setSub} onSelect={more.fetch} off={disabled || noRemote}>
         Fetch
       </Item>
       <MenuSeparator />
@@ -678,7 +685,9 @@ function MoreMenu({
           <Side sub={sub} setSub={setSub} id="commit" label="Commit">
             <MenuItem onSelect={() => void actions.commit()}>Commit</MenuItem>
             <MenuItem onSelect={() => void actions.commit(true)}>Commit (Amend)</MenuItem>
-            <MenuItem onSelect={() => void actions.commit(false, 'push')}>Commit &amp; Push</MenuItem>
+            <MenuItem onSelect={() => void actions.commit(false, 'push')} disabled={noRemote}>
+              Commit &amp; Push
+            </MenuItem>
             <MenuItem onSelect={() => void actions.commit(false, 'sync')} disabled={!repo.upstream}>
               Commit &amp; Sync
             </MenuItem>
@@ -700,7 +709,9 @@ function MoreMenu({
             </MenuItem>
           </Side>
           <Side sub={sub} setSub={setSub} id="pullpush" label="Pull, Push">
-            <MenuItem onSelect={() => void more.sync()}>Sync</MenuItem>
+            <MenuItem onSelect={() => void more.sync()} disabled={noRemote}>
+              Sync
+            </MenuItem>
             <MenuSeparator />
             <MenuItem onSelect={() => void more.pull()} disabled={!repo.upstream}>
               Pull
@@ -709,12 +720,16 @@ function MoreMenu({
               Pull (Rebase)
             </MenuItem>
             <MenuSeparator />
-            <MenuItem onSelect={() => void more.push()}>Push</MenuItem>
-            <MenuItem onSelect={() => void more.push(true)} danger>
+            <MenuItem onSelect={() => void more.push()} disabled={noRemote}>
+              Push
+            </MenuItem>
+            <MenuItem onSelect={() => void more.push(true)} disabled={noRemote} danger>
               Push (Force)
             </MenuItem>
             <MenuSeparator />
-            <MenuItem onSelect={() => void more.fetch()}>Fetch</MenuItem>
+            <MenuItem onSelect={() => void more.fetch()} disabled={noRemote}>
+              Fetch
+            </MenuItem>
           </Side>
           <Side sub={sub} setSub={setSub} id="branch" label="Branch">
             <MenuItem onSelect={() => void actions.merge()}>Merge…</MenuItem>
@@ -728,7 +743,7 @@ function MoreMenu({
               Delete Branch…
             </MenuItem>
             <MenuSeparator />
-            <MenuItem onSelect={() => void more.push()} disabled={!!repo.upstream}>
+            <MenuItem onSelect={() => void more.push()} disabled={!!repo.upstream || noRemote}>
               Publish Branch
             </MenuItem>
           </Side>
@@ -772,7 +787,7 @@ function MoreMenu({
               Delete Tag…
             </MenuItem>
             <MenuSeparator />
-            <MenuItem onSelect={onPushTags} disabled={!repo.tags.length}>
+            <MenuItem onSelect={onPushTags} disabled={!repo.tags.length || noRemote}>
               Push Tags
             </MenuItem>
           </Side>

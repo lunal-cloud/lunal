@@ -64,6 +64,24 @@ const schema = z
     /** Polar's sandbox (test payments) or production. */
     POLAR_SERVER: z.enum(['sandbox', 'production']).default('sandbox'),
 
+    /** The iOS app's bundle ID: whose Apple sign-ins and purchases these are. */
+    APPLE_BUNDLE_ID: z.string().trim().min(1).default('cloud.lunal.app'),
+    /**
+     * The Sign in with Apple key, to end that sign-in when an account is
+     * deleted (Apple asks for it). All three or none; without them it's left.
+     */
+    APPLE_TEAM_ID: z.string().trim().min(1).optional(),
+    APPLE_KEY_ID: z.string().trim().min(1).optional(),
+    /** The .p8 file's contents. `\\n` escapes are accepted for single-line env files. */
+    APPLE_PRIVATE_KEY: z
+      .string()
+      .transform((key) => key.replaceAll('\\n', '\n'))
+      .optional(),
+    /** The app's number in App Store Connect ("Apple ID"). Set: the Self-host plan can be bought in the iOS app, while billing is on. */
+    APPLE_APP_ID: z.coerce.number().int().positive().optional(),
+    /** The Self-host plan in App Store Connect: a non-consumable in-app purchase. */
+    APPLE_SELFHOST_PRODUCT_ID: z.string().trim().min(1).default('cloud.lunal.app.selfhost'),
+
     /** Frontend origins allowed by CORS and accepted as the token's `azp` claim. */
     WEB_ORIGINS: csv.default(['http://localhost:3000']),
     /** Number of reverse proxies in front of the app (for client IPs in rate limiting). */
@@ -160,6 +178,13 @@ const schema = z
       message: 'Set all of GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET and GITHUB_APP_PRIVATE_KEY, or none.',
       path: ['GITHUB_APP_SLUG'],
     },
+  )
+  .refine(
+    (value) => {
+      const set = [value.APPLE_TEAM_ID, value.APPLE_KEY_ID, value.APPLE_PRIVATE_KEY]
+      return set.every(Boolean) || !set.some(Boolean)
+    },
+    { message: 'Set all of APPLE_TEAM_ID, APPLE_KEY_ID and APPLE_PRIVATE_KEY, or none.', path: ['APPLE_KEY_ID'] },
   )
   .refine(
     (value) => {

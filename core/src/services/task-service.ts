@@ -32,7 +32,8 @@ import { callDaemon, daemonStatus } from './daemon-gateway.js'
 import { callSandbox, ensureDaemon } from './daemon-service.js'
 import { environmentRepos, environmentVars, getEnvironment, repoEnvironmentVars } from './environment-service.js'
 import type { RepoRef } from './github-service.js'
-import { prepareRepos, sandboxRepos, writeRepoEnvFiles } from './repo-service.js'
+import { notifyRunEnded } from './push-service.js'
+import { prepareProject, prepareRepos, sandboxRepos, writeRepoEnvFiles } from './repo-service.js'
 import { environmentScriptsDone, runEnvironmentScripts } from './script-service.js'
 import { ensureGitLogin, freshenGitLogin } from './git-login.js'
 import { checkSandboxKey, createSandbox, destroySandbox, refreshSandbox, toSandboxDto } from './sandbox-service.js'
@@ -137,11 +138,11 @@ const toChatDto = (chat: TaskChat) => ({
   createdAt: chat.createdAt,
 })
 
-/** The repos a task works in, in order. Older tasks have just the one. */
-export const taskRepos = (task: Pick<Task, 'repos' | 'repoFullName' | 'baseBranch'>): RepoRef[] =>
-  Array.isArray(task.repos) && task.repos.length
-    ? (task.repos as unknown as RepoRef[])
-    : [{ fullName: task.repoFullName, baseBranch: task.baseBranch }]
+/** The repos a task works in, in order: none for an empty project. Older tasks have just the one, by its name. */
+export const taskRepos = (task: Pick<Task, 'repos' | 'repoFullName' | 'baseBranch'>): RepoRef[] => {
+  if (Array.isArray(task.repos) && task.repos.length) return task.repos as unknown as RepoRef[]
+  return task.repoFullName ? [{ fullName: task.repoFullName, baseBranch: task.baseBranch }] : []
+}
 
 export const toTaskDto = (
   task: TaskWithSandbox & { layout?: TaskLayout | null; chats: TaskChat[]; messages: (TaskMessage & { attachments?: AttachmentInfo[] })[] },
@@ -316,7 +317,8 @@ export const createTask = async (
       : []
   // A branch given with an environment applies to its first repo.
   if (environment && input.branch && repos[0]) repos[0] = { ...repos[0], baseBranch: input.branch }
-  if (!repos.length) throw badRequest('no_environment', 'Pick an environment.')
+  // An environment without repos: the task starts in an empty project.
+  if (!repos.length && !environment) throw badRequest('no_environment', 'Pick an environment.')
   // Now, not when its sandbox starts: an OS the provider doesn't run, or an account that can't run Lunal's
   // sandboxes (Daytona's lower tiers), would only fail later, in the background, after a VM was made.
   await checkSandboxKey(userId, sandboxCredentialId, input.os)
@@ -335,8 +337,8 @@ export const createTask = async (
         userId,
         title: titleFrom(input.prompt),
         status: 'RUNNING',
-        repoFullName: repos[0]!.fullName,
-        baseBranch: repos[0]!.baseBranch,
+        repoFullName: repos[0]?.fullName ?? '',
+        baseBranch: repos[0]?.baseBranch ?? null,
         repos: repos as unknown as Prisma.InputJsonValue,
         environmentId: environment?.id ?? null,
         size: input.size ?? null,
@@ -671,7 +673,7 @@ const ensureSandbox = async (userId: string, task: Task & { sandbox?: Sandbox | 
 /**
  * Gets the task's repos into a fresh sandbox: its saved work when the last
  * sandbox was deleted unused, so the agent picks up where it left off; else
- * new clones, and the agent starts its sessions over.
+ * new clones (or an empty project), and the agent starts its sessions over.
  */
 const prepareWork = async (userId: string, task: Task, sandbox: Sandbox, phase: Phase) => {
   const ready = await getWorkReady(userId, task, sandbox, phase)
@@ -684,6 +686,7 @@ const prepareWork = async (userId: string, task: Task, sandbox: Sandbox, phase: 
 }
 
 const getWorkReady = async (userId: string, task: Task, sandbox: Sandbox, phase: Phase) => {
+  const repos = taskRepos(task)
   if (task.snapshotId && snapshotsEnabled) {
     await phase('Restoring your work')
     try {
@@ -696,13 +699,21 @@ const getWorkReady = async (userId: string, task: Task, sandbox: Sandbox, phase:
       ])
       return restored.sandbox
     } catch (error) {
+      // An empty project is only in its save: starting over would look like it was lost, and the next save would replace it.
+      if (!repos.length) {
+        console.error('[task] project restore failed', task.id, error instanceof HttpError ? error.message : error)
+        throw new HttpError(502, 'restore_failed', 'Couldn’t bring your project back. It’s still saved: send a message to try again.')
+      }
       // The save is kept: nothing is lost, and the task carries on from fresh clones.
       console.error('[task] restore failed, cloning instead', task.id, error instanceof HttpError ? error.message : error)
     }
   }
   // A fresh sandbox has none of the agent's sessions.
   await prisma.taskChat.updateMany({ where: { taskId: task.id }, data: { agentSessionId: null } })
-  const repos = taskRepos(task)
+  if (!repos.length) {
+    await phase('Setting up your project')
+    return prepareProject(userId, sandbox.id)
+  }
   await phase(repos.length === 1 ? `Cloning ${repos[0]!.fullName}` : `Cloning ${repos.length} repositories`)
   // On the base branch itself, unless its environment gives each task a branch (named from what it was first asked).
   const environment = task.environmentId
@@ -1044,7 +1055,10 @@ const endRun = (
       closeAwaiting(chatId)
       dropHeldSteers(messageId)
     })
-    .then(() => settleTask(taskId, outcome.status === 'DONE' ? 'IDLE' : 'FAILED'))
+    .then(async ([message]) => {
+      void notifyRunEnded(message).catch((error: unknown) => console.warn('[push]', error instanceof Error ? error.message : error))
+      await settleTask(taskId, outcome.status === 'DONE' ? 'IDLE' : 'FAILED')
+    })
     // The task or chat may have been deleted meanwhile.
     .catch(() => {})
 

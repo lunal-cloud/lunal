@@ -6,25 +6,28 @@ import Globe from './Globe.astro'
 import StarButton from './StarButton.astro'
 import JiggIcon from './JiggIcon.astro'
 import type { JiggName } from '../lib/jigg'
-import { changelog, home, nav, pricing, tryUrl } from '../data/site'
+import { changelog, home, nav, pricing, students, tryUrl } from '../data/site'
 
 const mobileIcons: Record<string, JiggName> = {
+  [`${home}#agents`]: 'bot',
   [`${home}#features`]: 'grid',
   [pricing]: 'tag',
+  [students]: 'hatGraduation',
   [changelog]: 'history',
+  [`${home}#faq`]: 'info',
 }
 ---
 
 <header class="relative z-10 px-6 max-mobile:px-4">
   <div class="mx-auto grid h-16 max-w-[72rem] grid-cols-[1fr_auto_1fr] items-center gap-4 max-mobile:grid-cols-[1fr_auto] max-narrow:gap-2">
     <a class="inline-flex items-center gap-2 justify-self-start text-[16px] font-semibold tracking-[-0.01em] text-ink" href={home} aria-label="Lunal home">
-      <img class="rounded-[0.45rem]" src="/logo-128.png" alt="" width="28" height="28" />
+      <img class="rounded-[0.45rem]" src="/logo-mark.webp" alt="" width="28" height="28" />
       <span>Lunal</span>
     </a>
-    <nav class="flex gap-1 max-mobile:hidden" aria-label="Sections">
+    <nav class="flex gap-1 max-tablet:gap-0 max-mobile:hidden" aria-label="Sections">
       {
         nav.map((link) => (
-          <a class="rounded-md px-3 py-1.5 text-[14px] font-medium text-muted transition-colors duration-150 hover:bg-ink/5 hover:text-ink" href={link.href}>
+          <a class:list={["rounded-full px-3 py-1.5 text-[14px] max-tablet:px-2 font-medium text-muted transition-colors duration-150 hover:bg-ink/5 hover:text-ink", link.label === 'FAQ' && "max-tablet:hidden"]} href={link.href}>
             {link.label}
           </a>
         ))
@@ -36,7 +39,7 @@ const mobileIcons: Record<string, JiggName> = {
         <Button href={tryUrl} target="_self" rel={undefined} variant="primary" size="small"><Globe />Try on Web</Button>
       </div>
       <details class="mobile-menu mobile:hidden">
-        <summary class="grid size-[2.125rem] cursor-pointer list-none place-items-center rounded-[0.45rem] bg-ink/[0.07] shadow-[inset_0_0_0_1px_var(--border)] text-ink transition-colors duration-150 hover:bg-ink/[0.11]">
+        <summary class="grid size-[2.125rem] cursor-pointer list-none place-items-center rounded-full bg-ink/[0.07] shadow-[inset_0_0_0_1px_var(--border)] text-ink transition-colors duration-150 hover:bg-ink/[0.11]">
           <span class="sr-only">Sections</span>
           <span class="menu-icon"><JiggIcon name="navigation" class="size-4" /></span>
           <span class="close-icon hidden"><JiggIcon name="dismiss" class="size-4" /></span>

@@ -1,4 +1,4 @@
-import { useAuth } from '@clerk/expo'
+import { useAuth, useUser } from '@clerk/expo'
 import { reloadAppAsync } from 'expo'
 import Constants from 'expo-constants'
 import { Image } from 'expo-image'
@@ -28,19 +28,20 @@ import {
   useProviderCatalog,
   withKeyModels,
 } from '@/hooks/useProviders'
+import { usePurchases } from '@/hooks/usePurchases'
 import { useRefresh } from '@/hooks/useRefresh'
 import { useSettings } from '@/hooks/useSettings'
 import { apiErrorMessage } from '@/lib/api'
+import { confirmWithApple } from '@/lib/appleAccount'
 import { themeById } from '@/lib/colorThemes'
 import { confirmDestructive, notify } from '@/lib/feedback'
+import { DISCORD, REPO } from '@/lib/community'
 import { openPage, PRIVACY_URL, TERMS_URL } from '@/lib/legal'
 import { ACCESS_OPTIONS, APPEARANCE_OPTIONS, useAccessMode, useAppearance, useColorTheme } from '@/lib/prefs'
 import { useColors } from '@/lib/theme'
 
 const SUPPORT_EMAIL = 'therinkit@gmail.com'
 const SUPPORT_X = 'https://x.com/damngruz'
-const SUPPORT_DISCORD = 'https://discord.gg/3jJSy3HWX9'
-const REPO = 'https://github.com/lunal-cloud/lunal'
 
 /** Settings: you, then a card per group, a line a row, each saying what it's on now. */
 export default function Settings() {
@@ -51,6 +52,7 @@ export default function Settings() {
   const environments = useEnvironments()
   const settings = useSettings()
   const billing = useBilling()
+  const { canBuy } = usePurchases()
   const [access, setAccess] = useAccessMode()
   const [appearance] = useAppearance()
   const mode = APPEARANCE_OPTIONS.find((option) => option.value === appearance)!.label
@@ -137,9 +139,22 @@ export default function Settings() {
             title="Plan"
             value={billing.data.studentUntil ? 'Self-host · Student' : billing.data.licensed ? 'Self-host' : 'None yet'}
             tile={<IconTile ios="key" md="key" />}
+            onPress={canBuy && !billing.data.licensed ? () => router.push('/plan') : undefined}
           />
         ) : null}
       </Section>
+
+      {/* Ours only: development builds, and admins in the released app. */}
+      {(__DEV__ || me.role === 'ADMIN') && (
+        <Section title="Testing">
+          <Row
+            first
+            title="Try onboarding"
+            tile={<IconTile ios="play" md="play_arrow" />}
+            onPress={() => router.push({ pathname: '/onboarding', params: { trial: '1' } })}
+          />
+        </Section>
+      )}
 
       <View style={styles.help}>
         <Section title="Help">
@@ -164,16 +179,12 @@ export default function Settings() {
             icon={<Icon ios="envelope" md="mail" size={20} color={c.foreground} />}
             onPress={() => openLink(`mailto:${SUPPORT_EMAIL}`, `Write to ${SUPPORT_EMAIL}.`)}
           />
-          <LinkBox
-            label="Discord"
-            icon={<PlaceIcon place="discord" size={20} color={c.foreground} />}
-            onPress={() => openLink(SUPPORT_DISCORD)}
-          />
+          <LinkBox label="Discord" icon={<PlaceIcon place="discord" size={20} color={c.foreground} />} onPress={() => openLink(DISCORD)} />
           <LinkBox label="X" icon={<PlaceIcon place="x" size={18} color={c.foreground} />} onPress={() => openLink(SUPPORT_X)} />
           <LinkBox
             label="GitHub"
             icon={<GitHubIcon size={20} color={c.foreground} />}
-            onPress={() => void WebBrowser.openBrowserAsync(REPO)}
+            onPress={() => void WebBrowser.openBrowserAsync(`https://github.com/${REPO}`)}
           />
         </View>
       </View>
@@ -320,6 +331,7 @@ function SignOut() {
 
 function DeleteAccount() {
   const { signOut } = useAuth()
+  const { user } = useUser()
   const remove = useDeleteAccount()
   const [busy, setBusy] = useState(false)
   const leave = async () => {
@@ -332,8 +344,11 @@ function DeleteAccount() {
     )
       return
     setBusy(true)
+    // Apple wants its sign-in ended too, which takes a code from its own sheet. Closing that keeps the account.
+    const apple = user?.externalAccounts.some((account) => account.provider === 'apple') ? await confirmWithApple() : undefined
+    if (apple?.canceled) return setBusy(false)
     try {
-      await remove.mutateAsync()
+      await remove.mutateAsync(apple?.code)
     } catch (error) {
       setBusy(false)
       return notify("Couldn't delete your account", apiErrorMessage(error))

@@ -1,0 +1,19 @@
+---
+// A small drawing of one of the demo shop's two products.
+interface Props { item: 'tote' | 'mug' }
+const { item } = Astro.props
+---
+
+<span class={`fw-thumb ${item}`} aria-hidden="true">
+  <svg viewBox="0 0 24 24" width="66%" height="66%" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    {item === 'tote' ? (
+      <path d="M8.5 11V7a3.5 3.5 0 0 1 7 0v4" stroke="#8a6a3c" stroke-width="1.6" />
+      <path d="M5.2 9h13.6l1 10.6a1 1 0 0 1-1 1.1H5.2a1 1 0 0 1-1-1.1z" fill="#b98f55" />
+      <path d="M9.5 14.2h5" stroke="#f3e6cb" stroke-width="1.4" />
+    ) : (
+      <path d="M16 10.2h1.6a2.9 2.9 0 0 1 0 5.8H16" stroke="#4f7488" stroke-width="1.8" />
+      <path d="M5 7.6h11.4v8.9a3.5 3.5 0 0 1-3.5 3.5H8.5A3.5 3.5 0 0 1 5 16.5z" fill="#6d95aa" />
+      <path d="M8.6 5.2c-.7-.9.7-1.5 0-2.4M12.6 5.2c-.7-.9.7-1.5 0-2.4" stroke="#8fb0c0" stroke-width="1.2" />
+    )}
+  </svg>
+</span>

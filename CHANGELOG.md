@@ -4,14 +4,35 @@ All notable changes to Lunal are documented here. Versions follow [Semantic Vers
 
 Each product has its own version and tag: `web-vX.Y.Z` (web app + core) and `cli-vX.Y.Z` (npm `lunal-cli`).
 
-The landing page's changelog (`/changelog`) is built from this file: each release is a `## web 0.1.0 - YYYY-MM-DD` (or `cli`) heading, an optional paragraph, then `- ` bullets.
+The landing page's changelog (`/changelog`) is built from this file: each release is a `## web 0.1.0 - YYYY-MM-DD` (or `cli`) heading, an optional `### Short title` (shown on the home page's changelog cards), an optional paragraph, then `- ` bullets.
+
 
 ## Unreleased
 
+- `lunal-cli login`: Ctrl-C now always cleans up and exits.
+- Replace All edits only the files you confirm and shows which ones it couldn't save. Bulk Git actions handle the selected paths in batches.
+
+## web 0.1.0-beta.38 - 2026-12-29
+
+### Start without GitHub
+
+- GitHub is optional now: pick **Start without GitHub** in onboarding, or **Empty project** on a new task, and the agent builds in an empty project on your sandbox. It's saved whole when an unused sandbox is deleted, and comes back with your next message.
+- Setting up an environment is optional too: pick a repo in one click during onboarding, or just continue and start in an empty project.
+- An environment can have no repositories: its tasks start in an empty project.
+- Onboarding is easier to follow, with one look for every step. You can disconnect GitHub and delete an environment right there, and it ends with where to find us: GitHub, Discord, X and more.
+- Christmas is over: the new task page is back to the dots, or to the background you'd picked. Christmas is still there in Settings → Appearance → Background.
+
+## web 0.1.0-beta.37 - 2026-12-29
+
+### A new look for lunal.cloud
+
+- The website is redesigned, with painted backgrounds, feature windows you can click through, and a preview of the app with the current sidebar.
+- The students page is redesigned too, with the steps and what you get as cards.
+- The website's pictures are less than half the size, so pages load faster, most of all on phones.
+- The browser tab reads "Lunal is waiting" while you're on another one, in the app and on the website.
 - A Self-host license granted by hand in admin stays when an old order is refunded.
 - Saved work comes back even if the base branch moved while the task slept, and a failed snapshot leaves no temporary commits behind.
 - Large environment and sandbox setups save instead of failing, and oversized request bodies say what's too large.
-- Replace All edits only the files you confirm and shows which ones it couldn't save. Bulk Git actions handle the selected paths in batches.
 
 ## web 0.1.0-beta.36 - 2026-12-26
 
@@ -21,6 +42,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Cleaning up old snapshots takes fewer requests to R2.
 
 ## web 0.1.0-beta.35 - 2026-12-25
+### A smoother Desktop view
 
 - The Desktop view is smoother and uses less data: up to 60 frames a second, sent as video where the sandbox and your browser can.
 - The Desktop view and terminals connect straight to the sandbox on more providers, instead of going through Lunal's server.
@@ -37,6 +59,8 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Instabox snapshots are ready to use as soon as they're saved, and Blaxel sandboxes are kept awake more reliably.
 
 ## web 0.1.0-beta.34 - 2026-12-25
+
+### Windows and Mac desktops
 
 - The sidebar can filter threads by environment: pick one or more from the filter button beside Threads. Grouped by environment, it's easier to read, with the environment you used last on top.
 - In a preview, a redirect like `?saved=1` keeps you on the current page instead of sending you back to the site’s root.
@@ -55,11 +79,15 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## web 0.1.0-beta.33 - 2026-12-24
 
+### A page for students
+
 - Students have their own page at lunal.cloud/students. Its button takes you through sign-in and on to verifying.
 - The student form sits beside the Self-host plan in Settings → Plan, with a link to it in the sidebar.
 - Santa's gift is now 75% off Furlo.
 
 ## web 0.1.0-beta.32 - 2026-12-24
+
+### Sign in with Apple, and free for students
 
 - Sign in with Apple, next to Google and GitHub.
 - Students get the Self-host plan free for a year. Verify your school email, or upload a student ID or enrollment letter, in Settings → Plan.

@@ -232,6 +232,29 @@ const stopChild = async (child: ChildProcess | null): Promise<void> => {
 /** The agent's sign-in running now, stopped with this CLI. */
 let running: ChildProcess | null = null
 
+/** Set when interrupted by a signal or prompt abort so cleanup and exit code stay authoritative. */
+let interrupted = false
+let exitCodeForSignal = 130
+let onInterruptCleanup: (() => Promise<void> | void) | null = null
+const isSignalInterrupt = (_code: number | null, signal: NodeJS.Signals | null) =>
+  interrupted || signal === 'SIGINT' || signal === 'SIGTERM'
+
+// Stopped: the agent first, so it can't write to the folder after it's gone.
+const triggerInterrupt = (signal?: NodeJS.Signals | null) => {
+  if (interrupted) return
+  interrupted = true
+  exitCodeForSignal = signal === 'SIGTERM' ? 143 : 130
+  const cleanup = onInterruptCleanup
+  void (async () => {
+    try {
+      await stopChild(running)
+      await cleanup?.()
+    } finally {
+      process.exit(exitCodeForSignal)
+    }
+  })()
+}
+
 /**
  * Runs it in this terminal (its sign-in talks to you), failing on a non-zero
  * exit. With `until`, it's stopped as soon as that holds: the login is saved.
@@ -264,17 +287,18 @@ const run = (
 
     if (options.until) {
       watch = setInterval(() => {
-        if (checkingUntil || stopping || settled) return
+        if (checkingUntil || stopping || settled || interrupted) return
         checkingUntil = true
         void options.until!()
           .then(async (ready) => {
-            if (!ready || stopping || settled) return
+            if (!ready || stopping || settled || interrupted) return
             stopping = true
             if (watch) {
               clearInterval(watch)
               watch = null
             }
             await stopChild(child)
+            if (interrupted) return
             finish(resolve)
           })
           .catch(() => {
@@ -287,12 +311,21 @@ const run = (
     }
 
     child.on('error', (err: Error) => {
+      if (interrupted) {
+        finish(() => {})
+        return
+      }
       finish(() => reject(err))
     })
 
-    child.on('close', (code: number | null) => {
-      if (stopping) {
+    child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
+      if (stopping && !interrupted) {
         finish(resolve)
+        return
+      }
+      if (isSignalInterrupt(code, signal)) {
+        finish(() => {})
+        triggerInterrupt(signal === 'SIGTERM' || code === 143 ? 'SIGTERM' : signal)
         return
       }
       finish(() => (code === 0 ? resolve() : reject(new Error(`Sign-in didn’t finish (exit ${code}).`))))
@@ -318,21 +351,38 @@ const runInTerminal = ([command, ...pre]: string[], args: string[]) =>
     let output = ''
     let settled = false
 
+    const onSigint = () => triggerInterrupt('SIGINT')
+    const onSigterm = () => triggerInterrupt('SIGTERM')
+    process.on('SIGINT', onSigint)
+    process.on('SIGTERM', onSigterm)
+
     const finish = (fn: () => void) => {
       if (settled) return
       settled = true
+      process.off('SIGINT', onSigint)
+      process.off('SIGTERM', onSigterm)
       if (running === child) running = null
       fn()
     }
 
     child.stdout!.on('data', (chunk: Buffer) => {
+      if (interrupted) return
       process.stderr.write(chunk)
       output += chunk.toString('utf8')
     })
     child.on('error', (err) => {
+      if (interrupted) {
+        finish(() => {})
+        return
+      }
       finish(() => reject(err))
     })
-    child.on('close', (code) => {
+    child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
+      if (isSignalInterrupt(code, signal)) {
+        finish(() => {})
+        triggerInterrupt(signal === 'SIGTERM' || code === 143 ? 'SIGTERM' : signal)
+        return
+      }
       finish(() => (code === 0 ? resolve(output) : reject(new Error(`Sign-in didn’t finish (exit ${code}).`))))
     })
   })
@@ -376,6 +426,12 @@ const choose = async (question: string, options: [value: string, label: string][
       const answer = Number((await prompt.question('Number: ')).trim())
       if (options[answer - 1]) return options[answer - 1]![0]
     }
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      triggerInterrupt('SIGINT')
+      return new Promise<never>(() => {})
+    }
+    throw err
   } finally {
     prompt.close()
   }
@@ -385,29 +441,25 @@ const choose = async (question: string, options: [value: string, label: string][
 const withTempDir = async <T>(use: (dir: string) => Promise<T>) => {
   const dir = await mkdtemp(join(tmpdir(), 'lunal-login-'))
   const cleanUp = () => rm(dir, { recursive: true, force: true })
-  let handlingSignal = false
-  // Stopped: the agent first, so it can't write to the folder after it's gone.
-  const onExit = () => {
-    if (handlingSignal) return
-    handlingSignal = true
-    void (async () => {
-      try {
-        await stopChild(running)
-        await cleanUp()
-      } finally {
-        process.exit(130)
-      }
-    })()
+  const prevCleanup = onInterruptCleanup
+  onInterruptCleanup = async () => {
+    await prevCleanup?.()
+    await cleanUp()
   }
-  process.once('SIGINT', onExit)
-  process.once('SIGTERM', onExit)
+  const onSigint = () => triggerInterrupt('SIGINT')
+  const onSigterm = () => triggerInterrupt('SIGTERM')
+  process.on('SIGINT', onSigint)
+  process.on('SIGTERM', onSigterm)
   try {
     return await use(dir)
   } finally {
-    process.off('SIGINT', onExit)
-    process.off('SIGTERM', onExit)
-    await stopChild(running)
-    await cleanUp()
+    process.off('SIGINT', onSigint)
+    process.off('SIGTERM', onSigterm)
+    onInterruptCleanup = prevCleanup
+    if (!interrupted) {
+      await stopChild(running)
+      await cleanUp()
+    }
   }
 }
 
@@ -450,6 +502,7 @@ const main = async () => {
     `Signing ${agent.name} in with your ${agent.plan}. This makes a new login just for Lunal: ${agent.name} on this machine stays as it is.\n`,
   )
   const login = await agent.login({ device: values.device })
+  if (interrupted) return
   const copied = !values['no-copy'] && copy(login)
   // Piped (lunal-cli login claude | …): just the login on stdout, nothing around it.
   if (!process.stdout.isTTY) {
@@ -474,6 +527,7 @@ const main = async () => {
 const paint = (code: string, text: string) => (process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b[${code}m${text}\x1b[0m` : text)
 
 main().catch((error: unknown) => {
+  if (interrupted) return
   say(`\n${error instanceof Error ? error.message : String(error)}`)
   process.exit(1)
 })

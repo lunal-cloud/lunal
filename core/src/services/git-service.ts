@@ -292,7 +292,11 @@ export const runGit = async (userId: string, taskId: string, input: { repo: stri
   const { sandboxId, repos } = await taskRepos(userId, taskId, { forWrite: true })
   const repo = findRepo(repos, input.repo)
   const { lines, env = {}, remote } = script(input.operation)
-  if (remote) {
+  // An empty project has no GitHub repo: only a remote the user gave it, with whatever sign-in git has there.
+  if (remote && repo.local) {
+    lines.unshift(`[ -n "$(git remote)" ] || { echo "This project isn’t on GitHub yet." >&2; exit 3; }`)
+    env.GIT_TERMINAL_PROMPT = '0'
+  } else if (remote) {
     const access = await getRepoAccess(userId, repo.fullName, remote)
     // GitHub auth as an HTTP header for this run only (git's GIT_CONFIG_* variables).
     Object.assign(env, {

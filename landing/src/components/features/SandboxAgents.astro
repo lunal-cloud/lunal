@@ -1,83 +1,344 @@
 ---
-// Feature 1. Three agents sharing one sandbox, and one agent working in three
-// sandboxes. Small on purpose: the stage it sits on is only about 30rem wide.
-import './scene.css'
+// Feature 1: three agents in one sandbox. Each has a chat tab, all three work
+// at once, and the panel beside them lists the agents, the files they share and
+// the terminal. The tabs switch chats, "+" starts one more, Gemini's question
+// can be answered, and the message box replies.
+import Window from './Window.astro'
 import Glyph from './Glyph.astro'
+import Step from './Step.astro'
 import AgentMark from '../AgentMark.astro'
 import ProviderMark from '../ProviderMark.astro'
 import { agents } from '../../lib/marks'
+import { entryIcon } from '../../lib/file-icons'
+import { files, hunk } from './project'
 
 const mark = (name: string) => agents.find((agent) => agent.name === name)!
-
-const lanes = [
-  { agent: 'Claude Code', verb: 'Editing', file: 'src/cart.ts', running: true },
-  { agent: 'Codex', verb: 'Writing', file: 'tests/coupon.spec.ts', running: true },
-  { agent: 'Gemini', verb: 'Reviewed', file: 'src/checkout.ts', running: false },
+const chats = [
+  { id: 'claude', agent: 'Claude Code', title: 'Fix the total', state: 'done' },
+  { id: 'codex', agent: 'Codex', title: 'Write tests', state: 'done' },
+  { id: 'gemini', agent: 'Gemini', title: 'Review', state: 'ask' },
+  { id: 'opencode', agent: 'OpenCode', title: 'New chat', state: 'idle' },
 ]
-const boxes = [
-  { provider: 'Daytona', repo: 'api' },
-  { provider: 'Modal', repo: 'web' },
-  { provider: 'Vercel', repo: 'docs' },
-]
+const says: Record<string, string> = { work: 'Working', done: 'Done', ask: 'Asks you', idle: 'New' }
+const cart = files.find((file) => file.name === 'cart.ts')!
+// Whose change each file is, and when it shows up, in ms after the start.
+const shared = [
+  { at: 1500, name: 'coupon.ts', agent: 'Claude Code' },
+  { at: 2000, name: 'cart.test.ts', agent: 'Codex' },
+  { at: 2500, name: 'cart.ts', agent: 'Claude Code' },
+].map((row) => ({ ...row, file: files.find((file) => file.name === row.name)! }))
 ---
 
-<div class="fx-scene sa" role="img"
-  aria-label="Top: Claude Code, Codex and Gemini each working in its own chat inside one Daytona sandbox. Bottom: Claude Code working in three sandboxes, one per repo.">
-  <div class="fx-win">
-    <div class="fx-bar">
-      <ProviderMark name="Daytona" size={15} uid="sa" />
-      <span class="fx-ink fx-grow">Daytona sandbox</span>
-      <span class="fx-dot" /><span class="fx-muted">Running</span>
+<Window class="s-agents" role="group" aria-label="Demo: three agents working in one sandbox" data-agents>
+  <Fragment slot="title"><Glyph name="branch" size={12} /><span class="ink">checkout-app</span><span class="faint">/</span>fix/coupon-expiry</Fragment>
+  <div class="fw-body">
+    <div class="chatside">
+      <div class="fw-tabs">
+        <div role="tablist" aria-label="Chats">
+          {chats.map((chat, i) => (
+            <button type="button" role="tab" aria-selected={String(i === 0)} aria-label={`${chat.agent}: ${chat.title}`} data-tab={chat.id} data-state={chat.state} hidden={chat.id === 'opencode'}>
+              <span class="spin"></span>
+              <span class="logo"><AgentMark mark={mark(chat.agent)} size={13} /></span>
+              <span class="label">{chat.title}</span>
+              <span class="dot"></span>
+            </button>
+          ))}
+        </div>
+        <button type="button" class="new" data-new aria-label="New chat"><Glyph name="plus" size={13} /></button>
+      </div>
+
+      <div class="chat" role="tabpanel" aria-label="Fix the total" data-chat="claude" data-until="5200">
+        <p class="fw-you">Expired coupons still lower the total. Fix it.</p>
+        <p class="meta"><span data-meta>Worked for 42s · 4 steps</span></p>
+        <ul class="fw-card fw-steps">
+          <Step icon="read" verb="Read" what="src/cart.ts, src/coupon.ts" data-at="500" />
+          <Step icon="edit" verb="Edit" what="src/coupon.ts" add={5} data-at="1500" />
+          <Step icon="edit" verb="Edit" what="src/cart.ts" add={1} del={1} data-at="2500" />
+          <Step icon="bash" verb="Bash" what="pnpm test" data-at="4000" />
+        </ul>
+        <p class="answer" data-at="5200">Expired coupons no longer change the total. Codex’s tests are in this sandbox too, so I ran them: <strong>2 of 2</strong> pass.</p>
+        <div class="fw-card" data-at="5400">
+          <p class="head"><Fragment set:html={entryIcon('cart.ts')} /><span class="grow">cart.ts</span><span class="mono add">+1</span><span class="mono del">−1</span></p>
+          <pre class="code" tabindex="0" aria-label="The change in cart.ts">{hunk(cart, 1).lines.map((line) => <code class:list={{ plus: line.mark === '+', minus: line.mark === '-' }}><span class="n">{line.after ?? line.before}</span><span class="m">{line.mark}</span><Fragment set:html={line.html} /></code>)}</pre>
+        </div>
+      </div>
+
+      <div class="chat" role="tabpanel" aria-label="Write tests" data-chat="codex" data-until="4300" hidden>
+        <p class="fw-you">Write tests for expired and live coupons.</p>
+        <p class="meta"><span data-meta>Worked for 31s · 3 steps</span></p>
+        <ul class="fw-card fw-steps">
+          <Step icon="read" verb="Read" what="src/cart.ts" data-at="700" />
+          <Step icon="edit" verb="Write" what="src/cart.test.ts" add={14} data-at="2000" />
+          <Step icon="bash" verb="Bash" what="pnpm test" data-at="3400" />
+        </ul>
+        <p class="answer" data-at="4300">Two tests: one for an expired coupon, one for a live one. Both pass with Claude Code’s fix.</p>
+        <div class="fw-card" data-at="4500">
+          <p class="head"><Fragment set:html={entryIcon('cart.test.ts')} /><span class="grow">cart.test.ts</span><span class="add">2 passed</span></p>
+          <ul class="tests">
+            <li><Glyph name="check" size={12} class="add" /><span class="grow cut">ignores an expired coupon</span><span class="faint">2 ms</span></li>
+            <li><Glyph name="check" size={12} class="add" /><span class="grow cut">applies a live coupon</span><span class="faint">1 ms</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="chat" role="tabpanel" aria-label="Review" data-chat="gemini" data-until="6200" hidden>
+        <p class="fw-you">Review the coupon change. Anything we missed?</p>
+        <p class="meta"><span data-meta>Worked for 26s · 2 steps</span></p>
+        <ul class="fw-card fw-steps">
+          <Step icon="read" verb="Read" what="src/cart.ts, src/coupon.ts" data-at="2900" />
+          <Step icon="search" verb="Grep" what="expires" data-at="4600" />
+        </ul>
+        <p class="answer" data-at="6200">The fix is right. One thing to decide: <code>expires</code> has no time, so a coupon stops when its last day <strong>starts</strong>.</p>
+        <div class="fw-card ask" data-ask data-at="6400">
+          <p class="head">When should a coupon stop working?</p>
+          <button type="button" data-pick="end"><kbd>1</kbd><span class="grow">When its last day ends</span><span class="faint">Recommended</span></button>
+          <button type="button" data-pick="start"><kbd>2</kbd><span class="grow">When its last day starts</span></button>
+        </div>
+        <template data-more="end">
+          <ul class="fw-card fw-steps">
+            <Step icon="edit" verb="Edit" what="src/coupon.ts" add={1} del={1} />
+            <Step icon="bash" verb="Bash" what="pnpm test" />
+          </ul>
+          <p class="answer">Done. A coupon now works through the whole of its last day, and both tests still pass.</p>
+        </template>
+        <template data-more="start">
+          <p class="answer">Then it’s right as it is, and there’s nothing to change.</p>
+        </template>
+      </div>
+
+      <div class="chat empty" role="tabpanel" aria-label="New chat" data-chat="opencode" hidden>
+        <div class="hello">
+          <AgentMark mark={mark('OpenCode')} size={22} />
+          <p class="ink">New chat with OpenCode</p>
+          <p class="muted">It shares this sandbox and its files with the other three.</p>
+        </div>
+      </div>
+
+      <form class="composer">
+        <input type="text" placeholder="Ask for a follow-up…" aria-label="Message the agent" autocomplete="off" maxlength="200" />
+        <div class="row">
+          {chats.map((chat, i) => <span class="who" data-who={chat.id} data-name={chat.agent} hidden={i !== 0}><AgentMark mark={mark(chat.agent)} size={12} />{chat.agent}</span>)}
+          <span class="who"><Glyph name="lock" size={12} />Full access</span>
+          <button type="submit" class="send" aria-label="Send"><Glyph name="send" size={13} /></button>
+        </div>
+      </form>
     </div>
 
-    <ul class="lanes">
-      {lanes.map((lane, i) => (
-        <li class:list={['lane', { on: i === 0 }]}>
-          <span class="mark"><AgentMark mark={mark(lane.agent)} size={14} /></span>
-          <span class="name fx-ink">{lane.agent}</span>
-          <span class="doing fx-grow fx-trunc"><span class="fx-muted">{lane.verb}</span> <span class="fx-mono">{lane.file}</span></span>
-          {lane.running ? <span class="fx-spin" /> : <Glyph name="check" size={13} class="fx-add" />}
-        </li>
-      ))}
-    </ul>
+    <aside class="box">
+      <div class="top">
+        <span class="mark"><ProviderMark name="Daytona" size={15} uid="s-agents" /></span>
+        <p><span class="ink">Daytona sandbox</span><span class="muted"><span class="live"></span>Running</span></p>
+      </div>
 
-    <p class="split fx-faint"><span>or one agent, many sandboxes</span></p>
-
-    <div class="multi">
-      <span class="mark"><AgentMark mark={mark('Claude Code')} size={14} /></span>
-      <span class="fx-ink">Claude Code</span>
-      <span class="arrow fx-faint"><Glyph name="right" size={13} /></span>
-      <ul class="boxes">
-        {boxes.map((box) => (
-          <li class="box">
-            <ProviderMark name={box.provider} size={13} uid="sa-multi" />
-            <span class="fx-mono">{box.repo}</span>
+      <p class="group">Agents<span class="count" data-agents-count>3</span></p>
+      <ul>
+        {chats.map((chat, i) => (
+          <li hidden={chat.id === 'opencode'}>
+            <button type="button" aria-pressed={String(i === 0)} data-tab={chat.id} data-state={chat.state}>
+              <AgentMark mark={mark(chat.agent)} size={13} />
+              <span class="ink cut">{chat.agent}</span>
+              <span class="grow"></span>
+              <span class="spin"></span>
+              <span class="says" data-says>{says[chat.state]}</span>
+            </button>
           </li>
         ))}
       </ul>
-    </div>
+
+      <p class="group">Changed files<span class="count">3</span></p>
+      <ul>
+        {shared.map(({ at, agent, file }) => (
+          <li class="file" data-at={at} title={`Changed by ${agent}`}>
+            <Fragment set:html={entryIcon(file.name)} />
+            <span class="ink cut">{file.name}</span>
+            <span class="grow"></span>
+            <span class="mono add">+{file.added}</span>
+            {file.removed > 0 && <span class="mono del">−{file.removed}</span>}
+            <AgentMark mark={mark(agent)} size={11} />
+          </li>
+        ))}
+      </ul>
+
+      <div class="fw-card term">
+        <p class="head"><Glyph name="terminal" size={12} class="muted" />pnpm dev</p>
+        <pre class="code"><span class="add">➜</span>  localhost:3000
+<span class="faint">hmr</span> src/coupon.ts
+<span class="faint">hmr</span> src/cart.ts</pre>
+      </div>
+    </aside>
   </div>
-</div>
+</Window>
 
-<style>
-  .sa { width: min(100%, 30rem); }
-  .lanes { display: grid; gap: 2px; padding: 8px; }
-  .lane { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 7px 8px; border-radius: 9px; }
-  .lane.on { background: var(--fx-wash-strong); }
-  .mark { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 7px; background: var(--surface); box-shadow: 0 0 0 0.5px var(--border-strong); }
-  .name { flex: none; width: 7.2em; white-space: nowrap; }
-  .doing { font-size: 0.96em; }
+<script>
+  import { appear, el, moving, reveal, wait, whenSeen } from '../../scripts/features'
 
-  .split { display: flex; align-items: center; gap: 10px; margin: 6px 14px 0; font-size: 0.92em; text-align: center; }
-  .split::before, .split::after { content: ''; flex: 1; height: 0.5px; background: var(--border-strong); }
-  .multi { display: flex; align-items: center; gap: 8px; padding: 12px 14px 14px; }
-  .arrow { display: grid; place-items: center; }
-  .boxes { display: flex; gap: 6px; min-width: 0; }
-  .box { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border-radius: 8px; box-shadow: 0 0 0 0.5px var(--border-strong); }
+  const scene = document.querySelector<HTMLElement>('[data-agents]')
+  if (scene) {
+    const $ = <T extends HTMLElement = HTMLElement>(selector: string) => scene.querySelector<T>(selector)!
+    const all = <T extends HTMLElement = HTMLElement>(selector: string) => [...scene.querySelectorAll<T>(selector)]
+    const chatOf = (id: string) => $(`[data-chat="${id}"]`)
+    const toEnd = (chat: HTMLElement) => (chat.scrollTop = chat.scrollHeight)
+    let open = 'claude'
 
-  @container stage (max-width: 30rem) {
-    .name { width: auto; }
-    .doing { display: none; }
-    .multi { flex-wrap: wrap; }
+    const show = (id: string) => {
+      open = id
+      for (const button of all('[data-tab]')) button.setAttribute(button.getAttribute('role') === 'tab' ? 'aria-selected' : 'aria-pressed', String(button.dataset.tab === id))
+      for (const chat of all('[data-chat]')) chat.hidden = chat.dataset.chat !== id
+      for (const who of all('[data-who]')) who.hidden = who.dataset.who !== id
+      toEnd(chatOf(id))
+    }
+    // An agent's state shows on its tab and in the panel.
+    const says: Record<string, string> = { work: 'Working', done: 'Done', ask: 'Asks you', idle: 'New' }
+    const setState = (id: string, state: string) => {
+      for (const button of all(`[data-tab="${id}"]`)) {
+        button.dataset.state = state
+        const label = button.querySelector('[data-says]')
+        if (label) label.textContent = says[state]!
+      }
+    }
+
+    if (moving) {
+      const parts = all('[data-at]')
+      const chats = all('[data-until]')
+      const ends = chats.map((chat) => ({
+        chat,
+        state: $(`[data-tab="${chat.dataset.chat}"]`).dataset.state!,
+        meta: chat.querySelector('[data-meta]')!,
+        worked: chat.querySelector('[data-meta]')!.textContent!,
+      }))
+      for (const part of parts) part.classList.add('later')
+      for (const { chat, meta } of ends) {
+        meta.textContent = 'Working…'
+        setState(chat.dataset.chat!, 'work')
+      }
+      whenSeen(scene, () => {
+        for (const part of parts)
+          setTimeout(() => {
+            appear(part)
+            const chat = part.closest<HTMLElement>('[data-chat]')
+            if (chat) toEnd(chat)
+          }, Number(part.dataset.at))
+        for (const { chat, state, meta, worked } of ends)
+          setTimeout(() => {
+            meta.textContent = worked
+            setState(chat.dataset.chat!, state)
+          }, Number(chat.dataset.until))
+      })
+    }
+
+    scene.addEventListener('click', async (event) => {
+      const button = (event.target as Element).closest<HTMLButtonElement>('button')
+      if (!button) return
+      if (button.dataset.tab) show(button.dataset.tab)
+      if ('new' in button.dataset) {
+        for (const tab of all('[data-tab="opencode"]')) (tab.closest('li') ?? tab).hidden = false
+        button.hidden = true
+        $('[data-agents-count]').textContent = '4'
+        show('opencode')
+        $('.composer input').focus({ preventScroll: true })
+      }
+      if (button.dataset.pick) {
+        const ask = button.parentElement!
+        const chat = chatOf('gemini')
+        for (const pick of ask.querySelectorAll<HTMLButtonElement>('[data-pick]')) pick.disabled = true
+        button.classList.add('picked')
+        const more = $<HTMLTemplateElement>(`template[data-more="${button.dataset.pick}"]`).content.cloneNode(true) as DocumentFragment
+        const parts = [...more.querySelectorAll('.fw-steps li, .answer')]
+        if (moving) for (const part of parts) part.classList.add('later')
+        ask.after(more)
+        setState('gemini', 'work')
+        await reveal(parts, 750, () => toEnd(chat))
+        setState('gemini', 'done')
+      }
+    })
+
+    $('form').addEventListener('submit', async (event) => {
+      event.preventDefault()
+      const input = $<HTMLInputElement>('.composer input')
+      const text = input.value.trim()
+      if (!text) return
+      input.value = ''
+      const id = open
+      const chat = chatOf(id)
+      const before = $(`[data-tab="${id}"]`).dataset.state!
+      chat.classList.remove('empty')
+      chat.querySelector('.hello')?.remove()
+      const reply = el('p', 'answer')
+      reply.append(el('span', 'muted', 'Thinking…'))
+      chat.append(el('p', 'fw-you', text), reply)
+      toEnd(chat)
+      setState(id, 'work')
+      await wait(1200)
+      setState(id, before === 'ask' ? 'ask' : 'done')
+      reply.textContent = `This is a demo, so I can’t run that here. In Lunal, ${$(`[data-who="${id}"]`).dataset.name} would start on it in this sandbox, next to the others.`
+      toEnd(chat)
+    })
+  }
+</script>
+
+<style is:global>
+  .s-agents {
+    .chatside { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+    [role='tablist'] { display: flex; gap: 2px; min-width: 0; }
+    .new { width: 25px; padding: 0 !important; justify-content: center; }
+    [data-state='work'] .logo, :not([data-state='work']) > .spin, .dot { display: none; }
+    [data-state='ask'] .dot { display: block; width: 5px; height: 5px; border-radius: 50%; background: var(--brand); }
+
+    .chat { flex: 1; min-height: 0; padding: 14px 16px 10px; overflow-y: auto; scrollbar-width: none; }
+    .meta { display: flex; align-items: center; gap: 10px; margin: 13px 0 8px; color: var(--muted); font-size: 11px; font-weight: 500; }
+    .meta::after { content: ''; flex: 1; height: 1px; background: var(--w-line); }
+    .answer { margin: 11px 0 10px; font-size: 12px; line-height: 1.6; text-wrap: pretty; overflow-wrap: anywhere; }
+    .answer + .fw-you { margin-top: 14px; }
+    .answer strong { color: var(--ink); font-weight: 600; }
+    .answer code { padding: 0.05em 0.35em; border-radius: 4px; background: var(--w-wash-strong); color: var(--ink); font-family: var(--mono); font-size: 0.9em; }
+    .chat .code { padding: 5px 0; overflow-x: auto; scrollbar-width: none; }
+    .chat .n { width: 2.6em; }
+    .tests li { display: flex; align-items: center; gap: 7px; height: 25px; padding: 0 10px 0 9px; }
+    .tests li + li { box-shadow: inset 0 1px 0 var(--w-line); }
+    .ask + * { margin-top: 12px; }
+    .ask button { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 10px 0 8px; color: var(--ink); text-align: left; }
+    .ask button:not(:last-child) { box-shadow: inset 0 -1px 0 var(--w-line); }
+    .ask button:not(:disabled):hover { background: var(--w-wash); }
+    .ask button:disabled:not(.picked) { opacity: 0.45; }
+    .ask kbd { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 5px; background: var(--w-wash-strong); color: var(--muted); font: 600 9.5px var(--font-sans); }
+    .ask .picked kbd { background: var(--brand); color: #fff; }
+    .empty { display: grid; place-items: center; }
+    .hello { display: grid; justify-items: center; gap: 2px; max-width: 15rem; text-align: center; }
+    .hello svg { margin-bottom: 8px; }
+    .hello .ink { font-size: 13px; font-weight: 550; }
+
+    .composer { flex: none; margin: 0 12px 12px; border-radius: 12px; background: var(--w-card); box-shadow: 0 0 0 1px var(--w-line), 0 6px 16px -10px rgb(0 0 0 / 0.4); transition: box-shadow 150ms; }
+    .composer:focus-within { box-shadow: 0 0 0 1px var(--w-line-strong), 0 6px 16px -10px rgb(0 0 0 / 0.4); }
+    .composer input { width: 100%; padding: 10px 13px 5px; background: none; color: var(--ink); font-size: 12px; outline: none; }
+    .composer input::placeholder { color: var(--faint); }
+    @media (hover: none) and (pointer: coarse) { .composer input { padding-left: 17.5px; } }
+    .row { display: flex; align-items: center; gap: 13px; padding: 0 7px 7px 13px; }
+    .who { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; font-weight: 500; }
+    .send { display: grid; place-items: center; width: 25px; height: 25px; margin-left: auto; border-radius: 50%; background: var(--ink); color: var(--w); transition: opacity 150ms; }
+    .send:hover { opacity: 0.85; }
+
+    .box { display: flex; flex-direction: column; width: 11.75rem; flex: none; padding: 11px 9px 10px; background: var(--w-side); box-shadow: inset 1px 0 0 var(--w-line); }
+    .top { display: flex; align-items: center; gap: 9px; padding: 0 3px; line-height: 1.35; }
+    .top .mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--w-card); box-shadow: 0 0 0 1px var(--w-line); color: var(--ink); }
+    .top p { display: grid; gap: 1px; }
+    .top .ink { font-weight: 550; }
+    .top .muted { display: flex; align-items: center; gap: 7px; padding-left: 3px; font-size: 10.5px; }
+    .box .group { margin: 16px 0 4px; padding: 0 5px; }
+    .box li > button, .file { display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; height: 25px; padding: 0 6px; border-radius: 6px; text-align: left; }
+    .box li > button:hover { background: var(--w-wash); }
+    .box li > button[aria-pressed='true'] { background: var(--w-wash-strong); }
+    .says { color: var(--muted); font-size: 10.5px; }
+    .box [data-state='done'] .says { color: var(--w-add); }
+    .box [data-state='ask'] .says { color: light-dark(var(--brand), #ff8fb2); font-weight: 550; }
+    .box .add + svg, .box .del + svg { opacity: 0.75; }
+    .term { margin-top: auto; }
+    .term .code { padding: 6px 10px 7px; font-size: 10px; line-height: 1.65; }
+
+    @container stage (max-width: 37rem) {
+      .box { display: none; }
+      .fw-tabs button:not([aria-selected='true']) .label { display: none; }
+      .chat { padding: 13px 12px 8px; }
+      .composer { margin: 0 9px 9px; }
+    }
   }
 </style>

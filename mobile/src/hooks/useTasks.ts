@@ -14,6 +14,7 @@ import { randomUUID } from 'expo-crypto'
 import { api } from '@/lib/api'
 import { restaged } from '@/lib/gitStatus'
 import { forgetChat } from '@/lib/lastChat'
+import { registerForPush } from '@/lib/push'
 import type { Sandbox } from '@/hooks/useProviders'
 import type { AttachmentInfo, AttachmentPayload } from '@/lib/attachments'
 
@@ -418,7 +419,11 @@ export const useCreateTask = () => {
       queryClient.removeQueries({ queryKey: taskKey(input.id), exact: true })
       queryClient.setQueriesData<TaskSummary[]>({ queryKey: TASKS_KEY }, (list) => list?.filter((t) => t.id !== input.id))
     },
-    onSuccess: store,
+    onSuccess: (task) => {
+      store(task)
+      // They have something to wait for now: the moment to ask whether to be told.
+      void registerForPush(true)
+    },
   })
 }
 
@@ -493,7 +498,10 @@ export const useSendMessage = (taskId: string) => {
       return saved
     },
     onError: (_error, _input, saved) => restore(queryClient, taskId, saved),
-    onSuccess: (sent) => store(sent.task),
+    onSuccess: (sent) => {
+      store(sent.task)
+      void registerForPush(true)
+    },
   })
 }
 

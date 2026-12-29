@@ -15,8 +15,10 @@ import { bottomSheet } from '@/components/BottomSheet'
 import { SheetHost } from '@/components/Sheet'
 import Button from '@/components/Button'
 import { Text } from '@/components/Text'
+import { PurchasesProvider } from '@/hooks/usePurchases'
 import { clerkPublishableKey } from '@/lib/config'
 import { applyAppearance, clearPrefs } from '@/lib/prefs'
+import { leavePush } from '@/lib/push'
 import { forgetQueries, keepQueries, restoreQueries } from '@/lib/queryCache'
 import { sansFont, useColors } from '@/lib/theme'
 
@@ -60,7 +62,9 @@ export default function RootLayout() {
             <ClerkProvider publishableKey={clerkPublishableKey} tokenCache={tokenCache}>
               <QueryClientProvider client={queryClient}>
                 <AccountCache />
-                <RootStack />
+                <PurchasesProvider>
+                  <RootStack />
+                </PurchasesProvider>
               </QueryClientProvider>
             </ClerkProvider>
           ) : (
@@ -153,8 +157,9 @@ function Screens() {
         <Stack.Screen name="connect" options={{ ...sheet, title: '' }} />
         <Stack.Screen name="reveal" options={{ ...sheet, title: '' }} />
         <Stack.Screen name="text" options={{ ...sheet, title: '' }} />
+        <Stack.Screen name="plan" options={{ ...sheet, title: '' }} />
         <Stack.Screen name="feedback" options={{ ...sheet, title: '' }} />
-        <Stack.Screen name="onboarding" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="onboarding" options={{ presentation: 'fullScreenModal', animation: 'fade', gestureEnabled: false }} />
         <Stack.Screen name="image" options={{ presentation: 'fullScreenModal', animation: 'fade' }} />
         <Stack.Screen name="usage" options={bottomSheet} />
         <Stack.Screen name="picker" options={bottomSheet} />
@@ -183,6 +188,8 @@ function AccountCache() {
       clearPrefs()
       forgetQueries()
     }
+    // Also when a session ended while the app was closed.
+    if (last.current !== current && (last.current || !current)) void leavePush()
     last.current = current
     return current ? keepQueries(queryClient, current) : undefined
   }, [isLoaded, userId, queryClient])

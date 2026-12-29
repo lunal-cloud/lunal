@@ -2,6 +2,7 @@ import type { Sandbox, Task } from '../generated/prisma/client.js'
 import { HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { requireProvider } from './credential-service.js'
+import { sandboxRepos } from './repo-service.js'
 import { ACTIVE_STATUSES, destroyOnProvider, isSandboxBusy, pauseOnProvider, refreshSandbox, SETTING_LIMITS } from './sandbox-service.js'
 import { pruneSnapshots, snapshotSandbox, snapshotsEnabled } from './snapshot-service.js'
 import { captureTerminals } from './terminal-resume.js'
@@ -13,6 +14,7 @@ import { Prisma } from '../generated/prisma/client.js'
  * longer than their owner's `sandboxDeleteDays`. With R2 configured, a task's
  * work and agent sessions are saved first and come back with its next
  * message; a sandbox whose save fails is kept and tried again next sweep.
+ * Without R2, one with an empty project is kept: the project is nowhere else.
  */
 
 const MINUTE_MS = 60_000
@@ -187,6 +189,7 @@ export const deleteStaleSandboxes = async () => {
   for (const { user, ...sandbox } of candidates) {
     if (sandbox.lastActiveAt.getTime() > Date.now() - user.sandboxDeleteDays * DAY_MS) continue
     if (isSandboxBusy(sandbox.id)) continue
+    if (!snapshotsEnabled && sandboxRepos(sandbox).some((repo) => repo.local)) continue
     const task = await prisma.task.findFirst({ where: { sandboxId: sandbox.id } })
     try {
       if ((await saveAndDelete(sandbox, task)).deleted) deleted++
