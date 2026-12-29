@@ -1,6 +1,6 @@
 import { readdirSync } from 'node:fs'
 import { delimiter, isAbsolute, join } from 'node:path'
-import { forgetGlobalRoot } from './agents/sdk.ts'
+import { forgetGlobalRoot, loginEnvironment } from './agents/sdk.ts'
 import { configuredNpmPrefix, fileStamp, npmConfigKey, npmHome, npmPath } from './npm-config.ts'
 import { nativePath, npmBinOf, WINDOWS } from './windows.ts'
 
@@ -112,7 +112,7 @@ export const withLoginPath = async () => {
   // Start from the inherited PATH on refresh so removed entries don't accumulate.
   const current = process.env.PATH ?? ''
   const base = current === cached?.path ? cached.base : current
-  const env: NodeJS.ProcessEnv = { ...process.env, PATH: base }
+  const env: NodeJS.ProcessEnv = loginEnvironment(base)
   const key = JSON.stringify([profileKey(env), env.PNPM_HOME, npmConfigKey(env)])
   // Bash can expand variables and commands in BASH_ENV before it reads the file.
   const dynamic = env.BASH_ENV && (!isAbsolute(env.BASH_ENV) || /[$`]/.test(env.BASH_ENV))

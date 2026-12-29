@@ -18,6 +18,17 @@ const execFileAsync = promisify(execFile)
 const loaded = new Map<string, Promise<unknown>>()
 let globalRoot: { key: string; promise: Promise<string> } | undefined
 
+// Pi publishes provider settings to process.env. Capture the daemon environment
+// before the first SDK request writes there, after loadConfig removes the token.
+// Only PATH is refreshed by the daemon between requests.
+let inherited: NodeJS.ProcessEnv | undefined
+export const loginEnvironment = (path: string | undefined) => ({ ...(inherited ?? process.env), PATH: path })
+
+export const sdkEnvironment = (overrides: Record<string, string>) => {
+  inherited ??= { ...process.env }
+  return { ...loginEnvironment(process.env.PATH), ...overrides }
+}
+
 /** A command can replace npm or move globally installed packages without changing the daemon's environment. */
 export const forgetGlobalRoot = () => {
   globalRoot = undefined

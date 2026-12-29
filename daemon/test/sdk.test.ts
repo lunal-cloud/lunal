@@ -171,3 +171,43 @@ test('Pi uses the requested SDK without leaving its location in the next discove
     vi.unstubAllEnvs()
   }
 })
+
+test('overlapping and failed Pi lookups use only inherited settings, the current PATH and their own overrides', async () => {
+  vi.resetModules()
+  const { piDriver } = await import('../src/agents/pi.ts')
+  for (const key of Object.keys(process.env)) {
+    if (/^npm_config_/i.test(key)) vi.stubEnv(key, undefined)
+  }
+  vi.stubEnv('HOME', dir)
+  vi.stubEnv('PATH', dir)
+  vi.stubEnv('LUNAL_SDK_ROOT', undefined)
+  vi.stubEnv('PI_CODING_AGENT_DIR', undefined)
+  vi.stubEnv('SDK_SELECTOR', 'inherited')
+  vi.stubEnv('SDK_EXTRA', undefined)
+  try {
+    writeFileSync(join(dir, '.npmrc'), 'globalconfig=${SDK_SELECTOR}.rc\n')
+    for (const name of ['inherited', 'override', 'fresh']) {
+      const root = join(dir, name, '@mariozechner/pi-coding-agent/dist')
+      mkdirSync(root, { recursive: true })
+      writeFileSync(join(root, 'index.js'), `export function getAgentDir() { throw new Error("loaded ${name}") }`)
+    }
+    writeFileSync(join(dir, 'npm'), '#!/bin/sh\necho "$HOME/${SDK_EXTRA:-$SDK_SELECTOR}"\n', { mode: 0o755 })
+    const discover = async (env: Record<string, string>, error: string) => {
+      const driver = piDriver({ cwd: dir, env })
+      try {
+        await expect(driver.discover!(() => {})).rejects.toThrow(error)
+      } finally {
+        driver.close()
+      }
+    }
+    await Promise.all([discover({ SDK_SELECTOR: 'override' }, 'loaded override'), discover({}, 'loaded inherited')])
+    await discover({ SDK_EXTRA: 'missing' }, 'Pi isn’t installed')
+    await discover({}, 'loaded inherited')
+    writeFileSync(join(dir, 'fresh/npm'), '#!/bin/sh\necho "$HOME/fresh"\n', { mode: 0o755 })
+    vi.stubEnv('PATH', join(dir, 'fresh'))
+    await discover({ PATH: dir }, 'loaded inherited')
+    await discover({}, 'loaded fresh')
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})

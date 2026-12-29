@@ -2,7 +2,7 @@ import type { SDKAgent, SDKCustomTool, Run } from '@cursor/sdk'
 import type { AccessMode, AgentModel, StepBody, StepKind, TodoItem } from '@lunal/shared'
 import { promptText, reason, type Driver, type DriverFactory, type Emit, type RunOutcome } from './driver.ts'
 import { lunalStep, lunalTools } from './lunal-tools.ts'
-import { loadSdk } from './sdk.ts'
+import { loadSdk, sdkEnvironment } from './sdk.ts'
 
 /*
  * Cursor through its SDK, which runs Cursor's agent itself (no CLI): a local
@@ -164,7 +164,7 @@ export const cursorDriver: DriverFactory = (setup) => {
   const readModels = async () => {
     if (modelsRead) return
     modelsRead = true
-    const { Cursor } = await load({ ...process.env, ...setup.env })
+    const { Cursor } = await load(sdkEnvironment(setup.env))
     const listed = await Promise.race([
       Cursor.models.list({ apiKey: setup.env.CURSOR_API_KEY }).catch(() => null),
       Bun.sleep(5_000).then(() => null),
@@ -178,7 +178,7 @@ export const cursorDriver: DriverFactory = (setup) => {
   }
 
   const open = async (model: string | undefined) => {
-    const env = { ...process.env, ...setup.env }
+    const env = sdkEnvironment(setup.env)
     const { Agent } = await load(env)
     const options = {
       apiKey: setup.env.CURSOR_API_KEY,
