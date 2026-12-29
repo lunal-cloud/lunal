@@ -261,3 +261,25 @@ test('refreshes the shell after a command and only reuses npm for unchanged logi
   expect(process.env.PATH?.split(delimiter)).not.toContain(join(home, 'one/bin'))
   expect(readFileSync(join(home, 'calls'), 'utf8')).toBe('probe\nprobe\n')
 })
+
+test.each(['node', 'npm'])('switching the %s symlink after a command refreshes the global bin directory', async (tool) => {
+  const shims = join(home, 'tool shims')
+  mkdirSync(shims)
+  for (const version of ['one', 'two']) {
+    writeFileSync(join(shims, version), '#!/bin/sh\necho probe >> "$HOME/calls"\necho "$HOME/' + version + '"\n', { mode: 0o755 })
+  }
+  if (tool === 'node') writeFileSync(join(shims, 'npm'), '#!/bin/sh\nexec node\n', { mode: 0o755 })
+  useBash('set -eu\nexport PATH="$HOME/tool shims:$PATH"\n')
+  const run = (command: string) => runCommand({ command, timeoutMs: 1000 })
+  await run(`ln -s one "$HOME/tool shims/${tool}"`)
+  await withLoginPath()
+  expect(process.env.PATH?.split(delimiter)).toContain(join(home, 'one/bin'))
+  await run('true')
+  await withLoginPath()
+  expect(readFileSync(join(home, 'calls'), 'utf8')).toBe('probe\n')
+  await run(`ln -sf two "$HOME/tool shims/${tool}"`)
+  await withLoginPath()
+  expect(process.env.PATH?.split(delimiter)).toContain(join(home, 'two/bin'))
+  expect(process.env.PATH?.split(delimiter)).not.toContain(join(home, 'one/bin'))
+  expect(readFileSync(join(home, 'calls'), 'utf8')).toBe('probe\nprobe\n')
+})

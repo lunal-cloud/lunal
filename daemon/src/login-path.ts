@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs'
+import { readdirSync, realpathSync } from 'node:fs'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { forgetGlobalRoot } from './agents/sdk.ts'
 import { configuredNpmPrefix, fileStamp, npmConfigKey, npmHome, npmPath } from './npm-config.ts'
@@ -12,7 +12,7 @@ import { nativePath, npmBinOf, WINDOWS } from './windows.ts'
 
 const READ_TIMEOUT_MS = 10_000
 const RETRY_MS = 30_000
-type NpmLookup = { inputs: string; prefix?: string; config: NodeJS.ProcessEnv; key: string }
+type NpmLookup = { tools: string[]; stamp: string; inputs: string; prefix?: string; config: NodeJS.ProcessEnv; key: string }
 
 let stale = true
 let cached: { key: string; base: string; path: string; npm?: NpmLookup; retryAt?: number } | undefined
@@ -45,6 +45,22 @@ const profileKey = (env: NodeJS.ProcessEnv) => {
 const merge = (...paths: (string | undefined)[]) =>
   [...new Set(paths.flatMap((path) => path?.split(delimiter) ?? []).filter(Boolean))].join(delimiter)
 
+// A version manager can retarget a stable shim without changing PATH. Node's
+// resolved location determines npm's default prefix, even for identical binaries.
+const toolStamp = (tools: string[]) => {
+  try {
+    return JSON.stringify(
+      tools.map((tool) => {
+        const target = realpathSync.native(tool)
+        return [target, fileStamp(target)]
+      }),
+    )
+  } catch {
+    // An unresolved tool cannot safely identify a cached prefix.
+    return ''
+  }
+}
+
 const readPath = async (env: NodeJS.ProcessEnv, controller: AbortController, previous?: NpmLookup) => {
   // Login profiles can print banners. Separate them from the values we need.
   const print = WINDOWS ? 'cygpath -wp "$PATH"' : 'printf "%s" "$PATH"'
@@ -55,8 +71,10 @@ const readPath = async (env: NodeJS.ProcessEnv, controller: AbortController, pre
     # Some profiles set nounset. The npm overrides below are optional.
     set +u
     inputs=''
-    if command -v npm >/dev/null 2>&1; then
-      printf -v inputs '%q ' "$PATH" "$HOME" "$(command -v npm)" "$PREFIX" \\
+    node_path=''
+    if npm_path=$(command -v npm); then
+      node_path=$(command -v node || :)
+      printf -v inputs '%q ' "$PATH" "$HOME" "$npm_path" "$node_path" "$PREFIX" \\
         "$npm_config_prefix" "$NPM_CONFIG_PREFIX" "$npm_config_userconfig" "$NPM_CONFIG_USERCONFIG" \\
         "$npm_config_globalconfig" "$NPM_CONFIG_GLOBALCONFIG"
       if [ "$inputs" = "$LUNAL_NPM_INPUTS" ] && [ -n "$LUNAL_NPM_PREFIX" ]; then
@@ -66,9 +84,10 @@ const readPath = async (env: NodeJS.ProcessEnv, controller: AbortController, pre
       fi
     fi
     printf '\\0%s' "$inputs" "$HOME" "\${npm_config_userconfig:-$NPM_CONFIG_USERCONFIG}" \\
-      "\${npm_config_globalconfig:-$NPM_CONFIG_GLOBALCONFIG}" "\${npm_config_prefix:-$NPM_CONFIG_PREFIX}" ''`
+      "\${npm_config_globalconfig:-$NPM_CONFIG_GLOBALCONFIG}" "\${npm_config_prefix:-$NPM_CONFIG_PREFIX}" "$npm_path" "$node_path" ''`
+  const reuse = previous?.prefix && previous.stamp && previous.stamp === toolStamp(previous.tools)
   const proc = Bun.spawn(['bash', '-lc', script], {
-    env: { ...env, LUNAL_NPM_INPUTS: previous?.inputs ?? '', LUNAL_NPM_PREFIX: previous?.prefix ?? '' },
+    env: { ...env, LUNAL_NPM_INPUTS: previous?.inputs ?? '', LUNAL_NPM_PREFIX: reuse ? previous.prefix : '' },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'ignore',
@@ -89,7 +108,7 @@ const readPath = async (env: NodeJS.ProcessEnv, controller: AbortController, pre
   try {
     const output = proc.stdout.pipeThrough(new TransformStream(), { signal })
     const [text, code] = await Promise.race([Promise.all([new Response(output).text(), proc.exited]), cancelled])
-    const [, path, prefix, inputs, home, user, global, override] = text.split('\0')
+    const [, path, prefix, inputs, home, user, global, override, npmPathname, nodePathname] = text.split('\0')
     if (code !== 0 || !path) return
     // A profile may point npm at files the daemon's own environment doesn't mention.
     const config = {
@@ -102,11 +121,22 @@ const readPath = async (env: NodeJS.ProcessEnv, controller: AbortController, pre
     const configured = await configuredNpmPrefix(config)
     const npm = prefix?.trim() ? npmPath(prefix.trim(), config) : configured.prefix
     const local = npmHome(config)
+    const tools = [npmPathname, nodePathname]
+      .filter((tool): tool is string => !!tool)
+      .map(nativePath)
+      .filter(isAbsolute)
     return {
       npm:
         inputs === undefined
           ? undefined
-          : { inputs, prefix: configured.dynamic ? undefined : prefix?.trim(), config, key: npmConfigKey(config) },
+          : {
+              tools,
+              stamp: toolStamp(tools),
+              inputs,
+              prefix: configured.dynamic ? undefined : prefix?.trim(),
+              config,
+              key: npmConfigKey(config),
+            },
       path: merge(
         path.trimEnd(),
         npm && isAbsolute(npm) ? npmBinOf(npm) : undefined,
