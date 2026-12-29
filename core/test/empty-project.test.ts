@@ -174,7 +174,8 @@ describe.skipIf(process.platform === 'win32')('empty project', () => {
     symlinkSync('file.txt', join(app, 'current'))
     git(app, 'add -A')
     git(app, 'commit -qm first')
-    symlinkSync('missing.txt', join(app, 'broken'))
+    const dangling = ['broken', 'line\nbreak', 'literal\\tname']
+    for (const name of dangling) symlinkSync('missing.txt', join(app, name))
     write(join(app, 'node_modules/pkg/index.js'), 'rebuilt')
     symlinkSync('node_modules/pkg', join(app, 'package'))
     symlinkSync('../current', join(app, 'node_modules/ignored'))
@@ -182,7 +183,7 @@ describe.skipIf(process.platform === 'win32')('empty project', () => {
     saveAndRestore(p)
 
     expect(readlinkSync(join(app, 'current'))).toBe('file.txt')
-    expect(readlinkSync(join(app, 'broken'))).toBe('missing.txt')
+    for (const name of dangling) expect(readlinkSync(join(app, name))).toBe('missing.txt')
     expect(readlinkSync(join(app, 'package'))).toBe('node_modules/pkg')
     expect(existsSync(join(app, 'node_modules'))).toBe(false)
     expect(git(app, 'diff --name-only')).toBe('')
