@@ -74,6 +74,7 @@ import {
   newChatId,
   useNewChats,
 } from '@/hooks/useTasks'
+import { EMPTY_PROJECT } from '@/hooks/useEnvironments'
 import { useHarnesses } from '@/hooks/useHarnesses'
 import { effortChoices, resolveModel } from '@/hooks/useProviders'
 import { useAccessMode } from '@/lib/accessMode'
@@ -948,6 +949,8 @@ function TaskHeader({
   onCloseBrowser: (id: string) => void
   onNewBrowser: () => void
 }) {
+  /** Under the title: its repo, if it has one. */
+  const from = task.repoFullName || EMPTY_PROJECT
   const pullRequests = (task.sandbox?.repos ?? []).flatMap((repo) =>
     repo.pullRequestUrl ? [{ repo: repo.fullName, url: repo.pullRequestUrl }] : [],
   )
@@ -1095,9 +1098,9 @@ function TaskHeader({
         <>
           <div className="flex h-12 items-center gap-1">
             <MenuButton />
-            <div className="min-w-0 flex-1 px-1" title={`${task.title}\n${task.repoFullName}`}>
+            <div className="min-w-0 flex-1 px-1" title={`${task.title}\n${from}`}>
               <h1 className="truncate text-sm leading-5 font-medium tracking-[-0.01em]">{task.title}</h1>
-              <p className="truncate text-[12px] leading-4 text-fg-subtle">{task.repoFullName}</p>
+              <p className="truncate text-[12px] leading-4 text-fg-subtle">{from}</p>
             </div>
             {pullRequestLinks}
             {sidebarButton}
@@ -1115,10 +1118,7 @@ function TaskHeader({
       ) : (
         <>
           <div className="flex min-w-0 flex-1 items-center gap-3">
-            <h1
-              className="max-w-[40%] min-w-0 shrink-0 truncate text-sm font-medium tracking-[-0.01em]"
-              title={`${task.title}\n${task.repoFullName}`}
-            >
+            <h1 className="max-w-[40%] min-w-0 shrink-0 truncate text-sm font-medium tracking-[-0.01em]" title={`${task.title}\n${from}`}>
               {task.title}
             </h1>
             {viewTabs}

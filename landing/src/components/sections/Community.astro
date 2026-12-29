@@ -1,20 +1,25 @@
 ---
 // The closing call to action: the logo, a heading and one line, the Try and
-// Star buttons, and the platforms Lunal is coming to. Sits above the footer on
-// every page but /students, which ends with its own button.
+// Discord buttons, and the platforms Lunal is coming to. Sits above the footer on
+// every page, over the clouds Base.astro draws behind both.
+import Sources from '../Sources.astro'
 import Button from '../Button.astro'
 import Globe from '../Globe.astro'
 import Icon from '../Icon.astro'
 import ComingTo from '../ComingTo.astro'
-import DotField from '../DotField.astro'
-import { github, tryUrl } from '../../data/site'
+import ceiling from '../../assets/ceiling-wide.webp'
+import { discord, tryUrl } from '../../data/site'
 ---
 
-<section id="community" class="px-6 pt-64 max-mobile:px-4 max-mobile:pt-40">
+<section id="community" class="px-6 pt-[10.7rem] max-mobile:px-4 max-mobile:pt-28">
   <div class="community-card relative isolate mx-auto overflow-hidden max-w-[72rem] rounded-[1.25rem] px-8 py-20 text-center max-mobile:rounded-[0.875rem] max-mobile:px-5 max-mobile:py-14" data-reveal-group>
-    <DotField class="community-dots absolute inset-0 -z-10 h-full w-full" />
+    <picture class="contents"><Sources name="ceiling-wide" /><img class="community-ceiling" src={ceiling.src} width={ceiling.width} height={ceiling.height} alt="" loading="lazy" decoding="async" /></picture>
     <div class="flex flex-col items-center">
-      <img class="community-logo rounded-[0.875rem]" src="/logo-128.png" alt="" width="80" height="80" data-reveal style="--rise: 10px" />
+      <!-- The statue cut out like a sticker, as on the app's sign-in: outlined in black, or white in dark. -->
+      <span class="block size-24" data-reveal style="--rise: 10px">
+        <img class="logo-light" src="/logo-cut.webp" alt="" width="96" height="96" loading="lazy" decoding="async" />
+        <img class="logo-dark" src="/logo-cut-dark.webp" alt="" width="96" height="96" loading="lazy" decoding="async" />
+      </span>
       <h2 class="mt-6 text-[clamp(1.5rem,2.8vw,2rem)] leading-[1.15] font-semibold tracking-[-0.025em] text-balance" data-reveal style="--rise: 14px; --delay: 60ms">
         Start your first task today
       </h2>
@@ -23,7 +28,7 @@ import { github, tryUrl } from '../../data/site'
       </p>
       <div class="mt-8 flex flex-wrap items-center justify-center gap-2.5" data-reveal style="--rise: 8px; --delay: 160ms">
         <Button href={tryUrl} target="_self" rel={undefined} variant="primary"><Globe />Try on Web</Button>
-        <Button href={github}><Icon name="github" />Star on GitHub</Button>
+        <Button href={discord} class="!bg-ink/10 !shadow-none hover:!bg-ink/15"><Icon name="discord" />Join our Discord</Button>
       </div>
       <ComingTo id="community-platforms" center class="mt-8 text-muted" data-reveal style="--rise: 0px; --delay: 220ms" />
     </div>
@@ -31,44 +36,26 @@ import { github, tryUrl } from '../../data/site'
 </section>
 
 <style>
-  /* A faint pink wash under the dots, like the feature boxes have. */
   .community-card {
     background: color-mix(in srgb, var(--dots) 7%, var(--paper));
   }
   :global(:root[data-theme='dark']) .community-card {
-    background: color-mix(in srgb, var(--dots) 8%, var(--paper));
+    background: #191216;
   }
-  /* The border is a ring a shade off the page's background colour (a little
-     of the text colour mixed in), drawn over the dots, so it's close to the
-     page without vanishing, in both themes. */
-  .community-card::after {
-    content: '';
+  .community-ceiling {
     position: absolute;
+    z-index: -10;
     inset: 0;
-    border-radius: inherit;
-    pointer-events: none;
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 8%, var(--paper));
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0.12;
   }
-  :global(:root[data-theme='dark']) .community-card::after {
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 11%, var(--paper));
+  .logo-dark,
+  :global(:root[data-theme='dark']) .logo-light {
+    display: none;
   }
-  /* The hero's dot field at 60% strength, parting around the middle so the
-     heading, buttons and platforms stay easy to read. Masks, not opacity: the
-     reveal animates opacity. */
-  .community-dots {
-    --soft: linear-gradient(rgb(0 0 0 / 0.6), rgb(0 0 0 / 0.6));
-    --clear: radial-gradient(ellipse 34rem 15rem at 50% 50%, rgb(0 0 0 / 0.3) 30%, #000 100%);
-    -webkit-mask-image: var(--soft), var(--clear);
-    -webkit-mask-composite: source-in;
-    mask-image: var(--soft), var(--clear);
-    mask-composite: intersect;
-  }
-  :global(:root[data-theme='dark']) .community-dots {
-    --soft: linear-gradient(rgb(0 0 0 / 0.45), rgb(0 0 0 / 0.45));
-  }
-  .community-logo {
-    box-shadow:
-      0 0 0 1px var(--border),
-      0 10px 30px -12px rgb(0 0 0 / 0.3);
+  :global(:root[data-theme='dark']) .logo-dark {
+    display: block;
   }
 </style>

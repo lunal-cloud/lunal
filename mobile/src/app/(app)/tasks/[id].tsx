@@ -28,6 +28,7 @@ import type { PendingSteer } from '@/components/tasks/timeline'
 import { useAccessMenu, useAgentMenu } from '@/components/tasks/useAgentMenu'
 import { useBranchMenu } from '@/hooks/useBranchMenu'
 import { useHarnesses } from '@/hooks/useHarnesses'
+import { useNeedsPlan } from '@/hooks/useNeedsPlan'
 import { effortChoices, resolveModel } from '@/hooks/useProviders'
 import {
   fileIndexQuery,
@@ -48,7 +49,7 @@ import {
 import { apiErrorCode, apiErrorMessage } from '@/lib/api'
 import { useAttachments } from '@/lib/attachments'
 import { confirmDestructive, haptics, notify } from '@/lib/feedback'
-import { lastChat, rememberChat } from '@/lib/lastChat'
+import { lastChat, onOpenChat, rememberChat } from '@/lib/lastChat'
 import { type LiveRun, useLivePart } from '@/lib/liveRun'
 import { getPref, setPref, useAccessMode } from '@/lib/prefs'
 import { useColors } from '@/lib/theme'
@@ -119,6 +120,16 @@ function OpenTask({ task }: { task: Task }) {
     if (!isPendingChat(id)) rememberChat(task.id, id)
   }
 
+  // Opened from a notification or search, on a chat of theirs.
+  useEffect(
+    () =>
+      onOpenChat(task.id, (id) => {
+        setChatId(id)
+        setTyping(false)
+      }),
+    [task.id],
+  )
+
   // The agent changes files while it runs: read them again when a run ends. Its account's limits change too.
   const [lastStatus, setLastStatus] = useState(task.status)
   const ended = lastStatus === 'RUNNING' && task.status !== 'RUNNING'
@@ -131,6 +142,7 @@ function OpenTask({ task }: { task: Task }) {
   }, [ended, queryClient, task.id])
 
   const send = useSendMessage(task.id)
+  const needsPlan = useNeedsPlan()
   const stop = useStopRun(task.id)
   const createChat = useCreateChat(task.id)
   const closeChat = useCloseChat(task.id)
@@ -224,7 +236,8 @@ function OpenTask({ task }: { task: Task }) {
       if (!getPref(key)) setPref(key, text)
       files.restore()
       haptics.error()
-      notify("Couldn't send", apiErrorMessage(error))
+      if (apiErrorCode(error) === 'license_required') needsPlan()
+      else notify("Couldn't send", apiErrorMessage(error))
     }
   }
 

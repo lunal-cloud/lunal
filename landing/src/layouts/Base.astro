@@ -2,8 +2,10 @@
 // The page shell: <head>, fonts, global styles, nav and footer. Pages render
 // their sections into the slot.
 import '@fontsource-variable/inter'
+import interLatin from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url'
 import '../styles/global.css'
 import Footer from '../components/Footer.astro'
+import CloudBand from '../components/CloudBand.astro'
 import Community from '../components/sections/Community.astro'
 import Nav from '../components/Nav.astro'
 import Reveal from '../components/Reveal.astro'
@@ -14,18 +16,16 @@ interface Props {
   description?: string
   /** Keep the page out of search results (the 404 page). */
   noindex?: boolean
-  /** The closing card above the footer. Off where the page ends with its own button. */
-  community?: boolean
 }
 
-const { title = siteTitle, description = siteDescription, noindex = false, community = true } = Astro.props
+const { title = siteTitle, description = siteDescription, noindex = false } = Astro.props
 
 // Link previews need absolute URLs. They come from `site` in astro.config.mjs;
 // until that is set, the tags fall back to root-relative paths.
 // Apps keep a preview image by its address, for days: raise ?v= whenever og.png changes
 // (here, soon.astro and web/index.html).
 const absolute = (path: string) => (Astro.site ? new URL(path, Astro.site).href : path)
-const ogImage = absolute('/og.png?v=2')
+const ogImage = absolute('/og.png?v=3')
 const pageUrl = Astro.site ? new URL(Astro.url.pathname, Astro.site).href : undefined
 const home = Astro.site?.href
 
@@ -93,6 +93,7 @@ const structuredData = {
     <meta name="twitter:image" content={ogImage} />
     <meta name="twitter:image:alt" content={ogAlt} />
     <title>{title}</title>
+    <link rel="preload" href={interLatin} as="font" type="font/woff2" crossorigin />
     {Astro.url.pathname === '/' && <script is:inline type="application/ld+json" set:html={JSON.stringify(structuredData)} />}
     <!-- Lets Reveal hide [data-reveal] elements until they enter. Without JS nothing is hidden. -->
     <script is:inline>document.documentElement.classList.add('motion')</script>
@@ -139,8 +140,12 @@ const structuredData = {
     <main id="main">
       <slot />
     </main>
-    {community && <Community />}
-    <Footer />
+    <!-- The clouds hang behind the closing card and fade out behind the footer. -->
+    <div class="relative isolate mt-[7.4rem] max-mobile:mt-20">
+      <CloudBand side="top" />
+      <Community />
+      <Footer />
+    </div>
     <Reveal />
     <script>
       import '../scripts/jiggle'

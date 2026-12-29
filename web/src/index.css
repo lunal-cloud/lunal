@@ -198,13 +198,7 @@
   --animate-spin-arc: spin 750ms linear infinite;
   --animate-dot-bounce: dot-bounce 1.1s cubic-bezier(0.22, 1, 0.36, 1) infinite;
   --animate-coin-spin: coin-spin 2.4s linear infinite;
-  --animate-bridge-flow: bridge-flow 0.8s linear infinite;
 
-  /* Dashes running from Lunal toward GitHub (onboarding, before they're connected). */
-  @keyframes bridge-flow {
-    from { background-position: 0 0; }
-    to { background-position: 12px 0; }
-  }
   @keyframes coin-spin {
     from { transform: rotateY(0deg); }
     to { transform: rotateY(360deg); }

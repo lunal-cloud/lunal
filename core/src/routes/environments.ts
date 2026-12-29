@@ -29,6 +29,7 @@ const envVarName = z.string().regex(ENV_VAR_NAME, 'Invalid variable name.').max(
 const repoKey = (valid: (key: string) => boolean, message: string) => z.string().max(512).refine(valid, message)
 const fields = {
   name: z.string().trim().max(80),
+  /** None: tasks start in an empty project. */
   repos: z
     .array(
       z.object({
@@ -36,7 +37,6 @@ const fields = {
         baseBranch: z.string().regex(BRANCH_PATTERN, 'Invalid branch name.').nullable(),
       }),
     )
-    .min(1, 'Add a repository.')
     .max(MAX_REPOS, `Up to ${MAX_REPOS} repositories.`),
   setupScript: script,
   updateScript: script,

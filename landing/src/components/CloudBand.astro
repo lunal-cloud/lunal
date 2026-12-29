@@ -1,0 +1,70 @@
+---
+// The raspberry sky with a bank of clouds. Under the hero it rises from the
+// section's bottom edge over the app preview; at the end of the page it hangs
+// upside down from the top, behind the closing card and the footer. Purely
+// decorative. The caller's box must be positioned.
+import Sources from './Sources.astro'
+import clouds from '../assets/clouds.webp'
+
+interface Props {
+  side: 'bottom' | 'top'
+}
+const { side } = Astro.props
+---
+
+<div class:list={['band', side]} aria-hidden="true">
+  <div class="sky"></div>
+  {side === 'top' && <div class="sky short"></div>}
+  <picture class="contents"><Sources name="clouds" /><img class="clouds" src={clouds.src} width={clouds.width} height={clouds.height} alt="" loading={side === 'top' ? 'lazy' : undefined} fetchpriority="low" decoding="async" /></picture>
+</div>
+
+<style>
+  .band {
+    position: absolute;
+    inset-inline: 0;
+    overflow: hidden;
+    pointer-events: none;
+    /* The sky's steps on its way out: solid pink, then darker as it thins, so it
+       sinks into the dark page. On the light page it stays pink all the way. */
+    --s1: rgb(253 116 156 / 0.75);
+    --s2: rgb(253 116 156 / 0.5);
+    --s3: rgb(253 116 156 / 0.25);
+    --s4: rgb(253 116 156 / 0);
+  }
+  :global(:root[data-theme='dark']) .band {
+    --s1: rgb(196 92 123 / 0.75);
+    --s2: rgb(140 67 90 / 0.5);
+    --s3: rgb(83 42 56 / 0.25);
+    --s4: rgb(26 18 23 / 0);
+  }
+  .bottom { --to: top; bottom: 0; height: 50.75rem; }
+  .top { --to: bottom; top: 0; height: 90.375rem; max-height: 100%; z-index: -1; }
+
+  .sky {
+    position: absolute;
+    inset: 0;
+    opacity: 0.86;
+    background: linear-gradient(to var(--to), #fd749c 15%, var(--s1) 29.25%, var(--s2) 43.5%, var(--s3) 57.75%, var(--s4) 72%);
+  }
+  .short { bottom: auto; height: 46.5rem; }
+
+  /* A little wider than the page, so its ragged ends stay outside. */
+  .clouds {
+    position: absolute;
+    left: 51%;
+    width: max(111.7%, 60rem);
+    max-width: none;
+    height: auto;
+    max-height: 40rem;
+    object-fit: cover;
+    object-position: top;
+    translate: -50% 0;
+    opacity: 0.28;
+  }
+  .bottom .clouds { bottom: 0; }
+  .top .clouds { top: 0; scale: 1 -1; }
+
+  @media (max-width: 760px) {
+    .bottom { height: 36rem; }
+  }
+</style>

@@ -1,0 +1,12 @@
+# Files here have a hash of their content in the name, so a browser can keep them.
+/_astro/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/logo-mark.webp
+  Cache-Control: public, max-age=604800
+/logo-cut.webp
+  Cache-Control: public, max-age=604800
+/logo-cut-dark.webp
+  Cache-Control: public, max-age=604800
+/avatars/*
+  Cache-Control: public, max-age=604800

@@ -50,4 +50,14 @@ export default function AboveKeyboard({
   )
 }
 
+/**
+ * For a message in the middle of a screen that stays put, a search field over it: the middle of
+ * what the keyboard leaves. Moved, not laid out again, which stretches its text on the way.
+ */
+export function Centered({ children }: { children: ReactNode }) {
+  const { height } = useReanimatedKeyboardAnimation()
+  const moved = useAnimatedStyle(() => ({ transform: [{ translateY: -Math.abs(height.value) / 2 }] }))
+  return <Animated.View style={[styles.fill, moved]}>{children}</Animated.View>
+}
+
 const styles = StyleSheet.create({ fill: { flex: 1 }, clip: { flex: 1, overflow: 'hidden' } })

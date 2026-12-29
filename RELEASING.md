@@ -2,7 +2,7 @@
 
 ## Web
 
-For a new web release, set the same version in the root, web, core, daemon, and shared package manifests. Add release notes under a matching `## web <version> - YYYY-MM-DD` heading in `CHANGELOG.md`. Open the production PR and wait for its CI result. After deployment, the web release workflow checks the live site's `/version.json` before creating the tag and release. If a run already created the tag, rerun it on the same commit to finish the release.
+For a new web release, set the same version in the root, web, core, daemon, and shared package manifests. Add release notes under a matching `## web <version> - YYYY-MM-DD` heading in `CHANGELOG.md`. Start them with a short `### Title` line: the landing page's changelog cards show it. Open the production PR and wait for its CI result. After deployment, the web release workflow checks the live site's `/version.json` before creating the tag and release. If a run already created the tag, rerun it on the same commit to finish the release.
 
 ## CLI
 

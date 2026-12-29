@@ -2,14 +2,17 @@ import { Image } from 'expo-image'
 import { useEffect, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller'
+import Animated, { FadeIn } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AppleIcon, GitHubIcon, GoogleIcon } from '@/components/BrandIcons'
 import Button from '@/components/Button'
+import Intro from '@/components/onboarding/Intro'
 import { Text } from '@/components/Text'
 import TextField from '@/components/TextField'
 import { type AuthResult, useEmailAuth } from '@/hooks/useEmailAuth'
 import { type OAuthProvider, useOAuth } from '@/hooks/useOAuth'
 import { takeAuthNotice } from '@/lib/authNotice'
+import { isWelcomed } from '@/lib/goals'
 import { openPage, PRIVACY_URL, TERMS_URL } from '@/lib/legal'
 import { useColors } from '@/lib/theme'
 
@@ -21,13 +24,24 @@ import { useColors } from '@/lib/theme'
 type Step = 'signin' | 'signup' | 'verify' | 'forgot' | 'reset'
 type CodeFor = 'signup' | 'signin'
 
-export default function SignIn() {
+/** Signed out: what Lunal does the first time on this phone, then signing in. */
+export default function SignedOut() {
+  const [step, setStep] = useState<'intro' | 'signin' | 'signup'>(isWelcomed() ? 'signin' : 'intro')
+  if (step === 'intro') return <Intro onDone={setStep} />
+  return (
+    <Animated.View entering={FadeIn.duration(220)} style={{ flex: 1 }}>
+      <SignIn first={step} />
+    </Animated.View>
+  )
+}
+
+function SignIn({ first }: { first: 'signin' | 'signup' }) {
   const c = useColors()
   const insets = useSafeAreaInsets()
   const auth = useEmailAuth()
   const { signInWith, pending: oauthPending } = useOAuth()
 
-  const [step, setStep] = useState<Step>('signin')
+  const [step, setStep] = useState<Step>(first)
   const [codeFor, setCodeFor] = useState<CodeFor>('signup')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')

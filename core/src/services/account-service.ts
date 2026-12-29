@@ -1,3 +1,4 @@
+import { appleSignInConfigured, revokeAppleSignIn } from '../lib/apple.js'
 import { clerk } from '../lib/clerk.js'
 import { HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
@@ -16,9 +17,10 @@ const warn = (what: string) => (error: unknown) => console.warn('[account] could
  * snapshots on the providers (with its own keys), its saved work, pictures
  * and student documents in R2, the GitHub grant, its Clerk sign-in, then every row (they cascade).
  * Cleanup on the providers is best effort: a key that no longer works leaves
- * that provider's things behind.
+ * that provider's things behind. `appleCode`, from the iOS app, also ends their
+ * Sign in with Apple.
  */
-export const deleteUserCompletely = async (id: string) => {
+export const deleteUserCompletely = async (id: string, appleCode?: string) => {
   const user = await prisma.user.findUnique({ where: { id }, select: { clerkId: true, blocked: true } })
   if (!user) throw new HttpError(404, 'not_found', 'User not found')
   // Nothing new starts while it's taken apart.
@@ -32,6 +34,7 @@ export const deleteUserCompletely = async (id: string) => {
     }),
   ])
   await Promise.all([
+    appleCode && appleSignInConfigured && revokeAppleSignIn(appleCode).catch(warn('end Sign in with Apple')),
     ...sandboxes.map((sandbox) => destroyOnProvider(id, sandbox).catch(warn(`destroy sandbox ${sandbox.id}`))),
     ...snapshots.map((snapshot) =>
       deleteProviderSnapshot(id, snapshot.credentialId, snapshot.externalId!).catch(warn('delete an environment snapshot')),

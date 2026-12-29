@@ -1,5 +1,7 @@
 import { Router } from 'express'
+import { z } from 'zod'
 import { requireAuth } from '../middleware/auth.js'
+import { appleProductId, claimApplePurchase } from '../services/apple-purchase-service.js'
 import { billingStatus, createCheckout, createPortal, publicPrice } from '../services/billing-service.js'
 
 export const billingRouter = Router()
@@ -18,7 +20,15 @@ billingRouter.use(requireAuth)
 
 /** The user's plan: whether they hold the Self-host license, and its price. */
 billingRouter.get('/', async (req, res) => {
-  res.json({ data: await billingStatus(req.user!.id) })
+  // appleProductId: what the iOS app sells, null when it can't.
+  res.json({ data: { ...(await billingStatus(req.user!.id)), appleProductId } })
+})
+
+/** A purchase made (or restored) in the iOS app, as Apple signed it: gives the plan. */
+billingRouter.post('/apple', async (req, res) => {
+  const { transaction } = z.object({ transaction: z.string().min(1).max(50_000) }).parse(req.body)
+  await claimApplePurchase(req.user!, transaction)
+  res.json({ data: { licensed: true } })
 })
 
 /** Starts a Polar checkout for the license. */

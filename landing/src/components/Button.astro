@@ -1,6 +1,5 @@
 ---
 // A link styled as a button. External links open in a new tab.
-import JiggIcon from './JiggIcon.astro'
 interface Props {
   // Without an href it renders a <button>.
   href?: string
@@ -25,20 +24,21 @@ const variants = {
   glass: 'bg-white/15 text-white shadow-[inset_0_0_0_1px_rgb(255_255_255/0.28)] backdrop-blur-md hover:bg-white/25',
 }
 const sizes = {
-  default: 'h-10 rounded-[0.5rem] px-3.5 text-[15px]',
-  small: 'h-[2.125rem] rounded-[0.45rem] px-3.5 text-[14px]',
+  default: 'h-10 rounded-full px-4 text-[15px]',
+  small: 'h-[2.125rem] rounded-full px-3.5 text-[14px]',
 }
 ---
 
 <style is:global>
   /* Raspberry with a little depth: lit from above, a darker rim and a
-     hairline of light along the top edge. */
+     hairline of light along the top edge. The rim is inside, so it's exactly
+     as tall as the gray button beside it. */
   .btn-primary {
     background: linear-gradient(to bottom, color-mix(in srgb, var(--brand) 88%, #fff), var(--brand) 60%, color-mix(in srgb, var(--brand) 92%, #000));
     box-shadow:
-      0 0 0 1px color-mix(in srgb, var(--brand) 75%, #000),
-      inset 0 1px 0 rgb(255 255 255 / 0.28),
-      inset 0 -1px 0 rgb(0 0 0 / 0.12);
+      inset 0 0 0 1px color-mix(in srgb, var(--brand) 75%, #000),
+      inset 0 2px 0 rgb(255 255 255 / 0.28),
+      inset 0 -2px 0 rgb(0 0 0 / 0.12);
     text-shadow: 0 1px 0 rgb(0 0 0 / 0.12);
   }
   .btn-primary:hover {
@@ -62,5 +62,6 @@ const sizes = {
   ]}
 >
   <slot />
-  {arrow && <JiggIcon name="arrowRight" class="transition-transform duration-200 ease-smooth group-hover:translate-x-0.5" />}
+  {/* FiArrowRight from react-icons, inlined: this site has no React. */}
+  {arrow && <svg class="transition-transform duration-200 ease-smooth group-hover:translate-x-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></svg>}
 </Tag>

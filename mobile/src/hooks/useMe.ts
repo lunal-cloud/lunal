@@ -36,8 +36,14 @@ export const useGetMe = () => {
   })
 }
 
-/** Deletes the account and everything it has. Its sandboxes go first, which can take a while. */
-export const useDeleteAccount = () => useMutation({ mutationFn: () => api.delete('/auth/me', { timeout: 180_000 }) })
+/**
+ * Deletes the account and everything it has. Its sandboxes go first, which can
+ * take a while. `appleCode` (from Apple's sheet) also ends Sign in with Apple.
+ */
+export const useDeleteAccount = () =>
+  useMutation({
+    mutationFn: (appleCode?: string) => api.raw('DELETE', '/auth/me', appleCode ? { appleCode } : undefined, { timeout: 180_000 }),
+  })
 
 /** Saves onboarding's answers; `complete` finishes it (the server checks everything's connected). */
 export const useSaveOnboarding = () => {

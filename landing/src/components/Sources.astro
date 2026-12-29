@@ -1,0 +1,18 @@
+---
+// The AVIF versions of a picture in src/assets, for the <picture> around its
+// <img>: half the size of the WebP, which stays as the fallback. Phones get a
+// smaller one. scripts/images.py makes them.
+interface Props {
+  name: 'ceiling' | 'ceiling-wide' | 'ceiling-pink' | 'clouds' | 'table' | 'desk-dark' | 'desk-light'
+}
+const { name } = Astro.props
+const files = import.meta.glob<string>('../assets/*.avif', { eager: true, query: '?url', import: 'default' })
+---
+
+<source type="image/avif" media="(max-width: 760px)" srcset={files[`../assets/${name}-sm.avif`]} />
+<source type="image/avif" srcset={files[`../assets/${name}.avif`]} />
+
+<style>
+  /* Their <picture> has no box of its own, so in a grid or flex parent these would take a place. */
+  source { display: none; }
+</style>

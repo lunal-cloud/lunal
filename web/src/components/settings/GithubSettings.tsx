@@ -11,12 +11,10 @@ import PhoneText from '@/components/ui/PhoneText'
 import SearchField from '@/components/ui/SearchField'
 import { Loading } from '@/components/ui/Spinner'
 import { buttonClass } from '@/components/ui/classes'
-import { useDisconnectGithub, useGithubRepos, useGithubStatus, type GithubInstallation } from '@/hooks/useGithub'
-import { apiErrorMessage } from '@/lib/apiError'
+import { useAskDisconnectGithub } from '@/hooks/useAskDisconnectGithub'
+import { useGithubRepos, useGithubStatus, type GithubInstallation } from '@/hooks/useGithub'
 import { setGithubReturnTo } from '@/lib/githubReturn'
 import { shortAge } from '@/lib/time'
-import { toast } from '@/lib/toast'
-import { confirm } from '@/components/ui/ConfirmDialog'
 
 const RETURN_TO = '/settings/integrations/github'
 const back = () => setGithubReturnTo(RETURN_TO)
@@ -64,23 +62,8 @@ const Text = ({ title, line }: { title: React.ReactNode; line?: React.ReactNode 
 /** The GitHub page: your account, where the app is installed, and the repositories it reaches. */
 export default function GithubSettings() {
   const status = useGithubStatus()
-  const disconnect = useDisconnectGithub()
+  const disconnect = useAskDisconnectGithub()
   const data = status.data
-
-  const onDisconnect = async () => {
-    const ok = await confirm({
-      title: 'Disconnect GitHub?',
-      description: 'Running sandboxes keep their clones, but agents can’t push or open pull requests until you reconnect.',
-      confirmLabel: 'Disconnect',
-    })
-    if (!ok) return
-    try {
-      await disconnect.mutateAsync()
-      toast.success('GitHub disconnected')
-    } catch (error) {
-      toast.error("Couldn't disconnect GitHub", { description: apiErrorMessage(error) })
-    }
-  }
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pt-3 pb-8 md:py-8">
@@ -152,12 +135,12 @@ export default function GithubSettings() {
                 )}
                 <Menu
                   trigger={(props) => (
-                    <IconButton {...props} label="GitHub options" loading={disconnect.isPending}>
+                    <IconButton {...props} label="GitHub options" loading={disconnect.pending}>
                       <IconMore />
                     </IconButton>
                   )}
                 >
-                  <MenuItem icon={<IconUnlink />} danger onSelect={onDisconnect}>
+                  <MenuItem icon={<IconUnlink />} danger onSelect={() => void disconnect.ask()}>
                     Disconnect
                   </MenuItem>
                 </Menu>

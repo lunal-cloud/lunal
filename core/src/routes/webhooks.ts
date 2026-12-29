@@ -2,6 +2,7 @@ import { verifyWebhook } from '@clerk/express/webhooks'
 import express, { Router } from 'express'
 import { env } from '../config/env.js'
 import { prisma } from '../lib/prisma.js'
+import { appleProductId, processAppleNotification } from '../services/apple-purchase-service.js'
 import { billingEnabled, processPolarWebhook, verifyPolarWebhook } from '../services/billing-service.js'
 import { deleteUserByClerkId, syncUserFromClerk } from '../services/user-service.js'
 
@@ -71,4 +72,20 @@ webhooksRouter.post('/polar', express.raw({ type: 'application/json', limit: '51
   }
   const handled = await processPolarWebhook(headers.id!, event)
   res.json({ received: true, ...(!handled && { duplicate: true }) })
+})
+
+// The App Store (Server Notifications V2): refunds of the plan bought in the iOS app. The body itself is signed.
+webhooksRouter.post('/apple', express.json({ limit: '512kb' }), async (req, res) => {
+  if (!appleProductId) {
+    res.status(503).json({ error: { code: 'webhooks_disabled', message: 'In-app purchases are not configured.' } })
+    return
+  }
+  const signedPayload: unknown = req.body?.signedPayload
+  if (typeof signedPayload !== 'string') {
+    res.status(400).json({ error: { code: 'invalid_body', message: 'signedPayload is missing.' } })
+    return
+  }
+  // Handling one again changes nothing, so deliveries aren't recorded.
+  await processAppleNotification(signedPayload)
+  res.json({ received: true })
 })

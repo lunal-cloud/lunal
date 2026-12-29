@@ -9,7 +9,8 @@ import { deleteProviderSnapshot } from './sandbox-service.js'
 /*
  * Environments: one or more repos plus what it takes to work on them (a setup
  * script, an update script, env vars). New tasks pick an environment instead
- * of a repo.
+ * of a repo. One without repos starts its tasks in an empty project: a folder
+ * in the sandbox, on no GitHub repo, so it needs no GitHub account.
  *
  * Each environment can have a snapshot per sandbox key, saved by the provider
  * in the user's own account, for new task sandboxes to start from. Env vars
@@ -37,6 +38,12 @@ export const splitRepoEnvKey = (key: string) => {
   if (segments.some((segment) => !segment || segment === '.' || segment === '..') || segments[0] === '.git') return null
   return { repo: match[1]!, path }
 }
+
+/** What an environment without repos is called, unless it's given a name. */
+const EMPTY_PROJECT = 'Empty project'
+
+/** Whether the user has an environment their tasks can start in without GitHub. */
+export const hasEmptyProject = async (userId: string) => (await prisma.environment.count({ where: { userId, repos: { equals: [] } } })) > 0
 
 /** The environment's repos, in order. */
 export const environmentRepos = (environment: Pick<Environment, 'repos'>): RepoRef[] =>
@@ -188,7 +195,6 @@ export interface EnvironmentInput {
 
 /** Checks each repo's access and branch, and gives the repos' canonical names. */
 const resolveRepos = async (userId: string, repos: RepoRef[]): Promise<RepoRef[]> => {
-  if (!repos.length) throw badRequest('no_repos', 'Add a repository.')
   if (repos.length > MAX_REPOS) throw badRequest('too_many_repos', `An environment can have up to ${MAX_REPOS} repositories.`)
   const resolved: RepoRef[] = []
   for (const repo of repos) {
@@ -252,7 +258,7 @@ export const createEnvironment = async (userId: string, input: EnvironmentInput 
     .create({
       data: {
         userId,
-        name: input.name?.trim() || repos.map((repo) => repo.fullName).join(', '),
+        name: input.name?.trim() || repos.map((repo) => repo.fullName).join(', ') || EMPTY_PROJECT,
         repos: jsonRepos(repos),
         setupScript: input.setupScript ?? '',
         updateScript: input.updateScript ?? '',

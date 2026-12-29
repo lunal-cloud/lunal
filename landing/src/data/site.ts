@@ -108,7 +108,10 @@ export const faq = [
 ]
 
 export const nav = [
+  { label: 'Agents', href: `${home}#agents` },
   { label: 'Features', href: `${home}#features` },
   { label: 'Pricing', href: pricing },
+  { label: 'Students', href: students },
   { label: 'Changelog', href: changelog },
+  { label: 'FAQ', href: `${home}#faq` },
 ]

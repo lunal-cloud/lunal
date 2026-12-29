@@ -1,16 +1,13 @@
 ---
 // A timeline of releases: the version large on the left with its tags and date,
-// the changes on the right. Used by the home page's changelog section (the
-// newest few, trimmed) and by the full changelog page (all of them).
+// the changes on the right. Used by the full changelog page.
 import { formatDate, isPrerelease, type Release } from '../lib/changelog'
 import { changelog } from '../data/site'
 
 interface Props {
   releases: Release[]
-  /** Changes shown per release before "+ N more". All of them by default. */
-  maxItems?: number
 }
-const { releases, maxItems = Infinity } = Astro.props
+const { releases } = Astro.props
 const names = { web: 'Web', cli: 'CLI' }
 ---
 
@@ -39,10 +36,7 @@ const names = { web: 'Web', cli: 'CLI' }
           <div class="release text-[15px] leading-[1.65] text-body">
             {release.summary.map((paragraph) => <p set:html={paragraph} />)}
             {release.items.length > 0 && (
-              <ul>{release.items.slice(0, maxItems).map((item) => <li set:html={item} />)}</ul>
-            )}
-            {release.items.length > maxItems && (
-              <a class="more" href={`${changelog}#${release.product}-${release.version}`}>+ {release.items.length - maxItems} more {release.items.length - maxItems === 1 ? 'change' : 'changes'}</a>
+              <ul>{release.items.map((item) => <li set:html={item} />)}</ul>
             )}
           </div>
         </div>
@@ -122,6 +116,4 @@ const names = { web: 'Web', cli: 'CLI' }
     text-decoration-color: var(--border-strong);
     text-underline-offset: 3px;
   }
-  .more { display: inline-block; margin-top: 0.8rem; font-size: 13.5px; color: var(--muted) !important; text-decoration: none !important; }
-  .more:hover { color: var(--brand) !important; }
 </style>
