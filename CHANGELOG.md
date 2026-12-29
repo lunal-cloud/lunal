@@ -9,6 +9,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## Unreleased
 
+- Empty projects keep their Git tags when restored from a snapshot.
 - `lunal-cli login`: Ctrl-C now always cleans up and exits.
 
 ## web 0.1.0-beta.38 - 2026-12-29

@@ -433,9 +433,9 @@ export const snapshotScript = (repos: SandboxRepo[]) => {
       repo.local ? 'git add -A -- "$@"' : 'git add -A',
       `${SNAPSHOT_GIT} commit --quiet --no-verify --allow-empty -m ${quote(SNAPSHOT_COMMIT)}`,
       'SNAP=$(git rev-parse HEAD)',
-      // Every local branch and the latest stash too, not only the one checked out.
+      // Keep branches and the latest stash. A local project has no remote to recover tags from.
       'REFS=HEAD; git show-ref -q --verify refs/stash && REFS="$REFS refs/stash"',
-      `git bundle create --quiet "$D/${bundleFile(i)}" $REFS --branches${repo.local ? '' : ' "^$BASE"'}`,
+      `git bundle create --quiet "$D/${bundleFile(i)}" $REFS --branches${repo.local ? ' --tags' : ' "^$BASE"'}`,
       // Back as it was: the snapshot commit undone, then the staged one, still staged.
       'git reset --quiet HEAD~1',
       '[ "$STAGED" = - ] || git reset --quiet --soft HEAD~1',
@@ -533,7 +533,7 @@ export const checkout = (dir: string, repo: ManifestRepo) => {
   return [
     // --update-head-ok: the clone may be on a branch the bundle has too. Force: the base
     // branch may have advanced since the snapshot was taken, so local refs aren't fast-forwards.
-    `git fetch --quiet --update-head-ok ${bundle} '+refs/heads/*:refs/heads/*' '+HEAD:refs/lunal/head'`,
+    `git fetch --quiet --update-head-ok${repo.local ? ' --tags' : ''} ${bundle} '+refs/heads/*:refs/heads/*' '+HEAD:refs/lunal/head'`,
     `if git bundle list-heads ${bundle} | grep -q ' refs/stash$'; then`,
     `  git fetch --quiet ${bundle} 'refs/stash:refs/lunal/stash'`,
     "  git update-ref --create-reflog -m 'restored' refs/stash refs/lunal/stash && git update-ref -d refs/lunal/stash",

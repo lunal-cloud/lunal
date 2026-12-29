@@ -111,6 +111,24 @@ describe.skipIf(process.platform === 'win32')('empty project', () => {
     expect(git(p.path, 'remote get-url origin')).toBe('https://github.com/me/mine.git')
   })
 
+  test('keeps lightweight and annotated tags, even when only a tag points to a commit', () => {
+    const p = project()
+    git(p.path, 'tag start')
+    git(p.path, 'switch -q --detach')
+    write(join(p.path, 'release.txt'), 'saved only by the tag')
+    git(p.path, 'add release.txt')
+    git(p.path, 'commit -qm release')
+    git(p.path, 'tag -a v1 -m release')
+    git(p.path, 'switch -q main')
+    const tags = git(p.path, 'show-ref --tags -d')
+
+    saveAndRestore(p)
+
+    expect(git(p.path, 'tag --list')).toBe('start\nv1')
+    expect(git(p.path, 'show-ref --tags -d')).toBe(tags)
+    expect(git(p.path, 'show v1:release.txt')).toBe('saved only by the tag')
+  })
+
   test('comes back with nothing in it', () => {
     const p = project()
     expect(saveAndRestore(p).after).toBe('')
