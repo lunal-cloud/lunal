@@ -1,4 +1,4 @@
-import { DAEMON_TERMINAL_PORT, type AccessMode, type PromptPart, type RequestReply } from '@lunal/shared'
+import { DAEMON_TERMINAL_PORT, type AccessMode, type PromptPart, type RequestReply, type RunState } from '@lunal/shared'
 import {
   Prisma,
   type Sandbox,
@@ -518,19 +518,38 @@ const startRun = async (
 ): Promise<boolean> => {
   for (let attempt = 0; ; attempt++) {
     const arrived = Date.now()
-    const { count } = await prisma.taskChat.updateMany({
-      where: { id: chatId, taskId, task: { userId }, status: { not: 'RUNNING' } },
-      data: { status: 'RUNNING' },
+    const started = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.taskChat.updateMany({
+        where: { id: chatId, taskId, task: { userId }, status: { not: 'RUNNING' } },
+        data: { status: 'RUNNING' },
+      })
+      if (!count) return null
+      const now = Date.now()
+      const sent = await tx.taskMessage.create({
+        data: { taskId, chatId, role: 'USER', content: prompt, createdAt: new Date(now), ...attachmentRows(attachments) },
+        select: { id: true },
+      })
+      const chat = await tx.taskChat.findUnique({ where: { id: chatId }, select: { agentSessionId: true } })
+      await tx.task.update({ where: { id: taskId }, data: { status: 'RUNNING' } })
+      const reply = await tx.taskMessage.create({
+        data: {
+          taskId,
+          chatId,
+          role: 'AGENT',
+          status: 'RUNNING',
+          phase: chat?.agentSessionId ? 'Thinking' : 'Starting',
+          createdAt: new Date(now + 1),
+        },
+      })
+      return { prompt: { id: sent.id, content: prompt }, replyId: reply.id }
     })
-    if (count) {
-      // Saved while the run begins; the reply is only written after it, so it comes after it.
-      const sent = prisma.taskMessage
-        .create({ data: { taskId, chatId, role: 'USER', content: prompt, ...attachmentRows(attachments) }, select: { id: true } })
-        .then(({ id }) => ({ id, content: prompt }))
-      await beginRun(userId, taskId, chatId, sent, access, arrived)
+    if (started) {
+      timeStart(started.replyId, arrived)
+      timeMark(started.replyId, 'saved')
+      void runSetup(userId, taskId, chatId, started.replyId, started.prompt, access)
       return false
     }
-    // The chat is running: its reply takes the prompt in. (Not there yet for a moment, while it's written.)
+    // The chat is running: its reply takes the prompt in unless it ended in the meantime.
     const reply = await prisma.taskMessage.findFirst({
       where: { chatId, role: 'AGENT', status: 'RUNNING' },
       orderBy: { createdAt: 'desc' },
@@ -562,10 +581,13 @@ const steerRun = async (
         }),
       )
     : []
-  const forget = () => (saved.length ? prisma.taskAttachment.deleteMany({ where: { id: { in: saved.map((file) => file.id) } } }) : null)
+  const forget = async () => {
+    if (saved.length) await prisma.taskAttachment.deleteMany({ where: { id: { in: saved.map((file) => file.id) } } })
+  }
   const outcome = await steerChat(chatId, replyId, {
     steerId,
     shown: { text: prompt, ...(saved.length && { files: saved }) },
+    onDiscard: forget,
     parts: async (sandboxId): Promise<PromptPart[]> => {
       const { images, paths } = saved.length
         ? await promptFiles(userId, sandboxId, { id: { in: saved.map((file) => file.id) } }, steerId)
@@ -580,30 +602,6 @@ const steerRun = async (
   // Not taken: its files go with the new run's prompt instead.
   if (outcome === 'ended') await forget()
   return outcome
-}
-
-/** For a chat already claimed (RUNNING): the placeholder reply, and the run set up in the background. */
-const beginRun = async (
-  userId: string,
-  taskId: string,
-  chatId: string,
-  sending: { id: string; content: string } | Promise<{ id: string; content: string }>,
-  access: AccessMode,
-  arrived = Date.now(),
-) => {
-  // The prompt (maybe still being saved), the task marked running, and whether the agent has the
-  // chat already, together. A follow-up in a chat the agent has just thinks; a first message starts things.
-  const [prompt, , chat] = await Promise.all([
-    sending,
-    prisma.task.update({ where: { id: taskId }, data: { status: 'RUNNING' } }),
-    prisma.taskChat.findUnique({ where: { id: chatId }, select: { agentSessionId: true } }),
-  ])
-  const reply = await prisma.taskMessage.create({
-    data: { taskId, chatId, role: 'AGENT', status: 'RUNNING', phase: chat?.agentSessionId ? 'Thinking' : 'Starting' },
-  })
-  timeStart(reply.id, arrived)
-  timeMark(reply.id, 'saved')
-  void runSetup(userId, taskId, chatId, reply.id, prompt, access)
 }
 
 /** Replies stopped before their agent started: their setup carries on, but nothing more is written or run. */
@@ -932,7 +930,9 @@ const runSetup = async (
     if (!chat.title) void prisma.taskChat.update({ where: { id: chatId }, data: { title: autoTitle } }).catch(() => {})
     const nameIt = nameTask || nameChat
     const send = async (sandbox: Sandbox) => {
+      if (stoppedSetups.has(messageId)) throw new Error('run stopped during setup')
       const { sessionId, asked } = await prepareSend({ used: sandbox, quick, chat, taskId, chatId, messageId, promptMessage, missed })
+      if (stoppedSetups.has(messageId)) throw new Error('run stopped during setup')
       return startAgentRun({
         userId,
         taskId,
@@ -979,11 +979,13 @@ const runSetup = async (
         if (stoppedSetups.has(messageId) || (error instanceof HttpError && error.code === 'agent_install_failed')) throw error
         console.warn('[task] quick send failed, setting up', taskId, error instanceof Error ? error.message : error)
         sandbox = await setUp()
+        if (stoppedSetups.has(messageId)) throw error
         await send(sandbox)
       })
     } else {
       sandbox = await setUp()
       timeMark(messageId, 'sandbox')
+      if (stoppedSetups.has(messageId)) return
       await send(sandbox)
     }
     if (nameIt) {
@@ -1032,19 +1034,24 @@ const endRun = (
   outcome: { status: 'DONE'; content: string } | { status: 'FAILED'; error: string; content?: string },
 ) =>
   prisma
-    .$transaction([
-      prisma.taskMessage.update({
-        where: { id: messageId },
+    .$transaction(async (tx) => {
+      const ended = await tx.taskMessage.updateMany({
+        where: { id: messageId, chatId, role: 'AGENT', status: 'RUNNING' },
         data: { ...outcome, phase: null, durationMs: Date.now() - startedAt },
-      }),
-      prisma.taskChat.update({ where: { id: chatId }, data: { status: outcome.status === 'DONE' ? 'IDLE' : 'FAILED' } }),
-    ])
-    // Anyone still waiting for the reply's run to start: it won't now. Nor do messages held for that run.
-    .finally(() => {
+      })
+      if (!ended.count) return false
+      await tx.taskChat.updateMany({
+        where: { id: chatId, status: 'RUNNING' },
+        data: { status: outcome.status === 'DONE' ? 'IDLE' : 'FAILED' },
+      })
+      return true
+    })
+    .then((ended) => {
+      if (!ended) return 0
       closeAwaiting(chatId)
       dropHeldSteers(messageId)
+      return settleTask(taskId, outcome.status === 'DONE' ? 'IDLE' : 'FAILED')
     })
-    .then(() => settleTask(taskId, outcome.status === 'DONE' ? 'IDLE' : 'FAILED'))
     // The task or chat may have been deleted meanwhile.
     .catch(() => {})
 
@@ -1075,6 +1082,7 @@ export const recoverInterruptedRuns = async () => {
       messageId: message.id,
       sandboxId: message.task.sandboxId!,
       startedAt,
+      state: message.run as unknown as RunState,
       onEnd: (outcome) =>
         endRun(
           message.taskId,
@@ -1093,12 +1101,17 @@ export const recoverInterruptedRuns = async () => {
 export const stopChat = async (userId: string, taskId: string, chatId: string) => {
   await findTask(userId, taskId)
   const chat = await findChat(taskId, chatId)
-  if (chat.status === 'RUNNING' && !(await stopAgentRun(chat.id))) {
+  const runningReply =
+    chat.status === 'RUNNING'
+      ? await prisma.taskMessage.findFirst({
+          where: { chatId, role: 'AGENT', status: 'RUNNING' },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true },
+        })
+      : null
+  if (runningReply && !(await stopAgentRun(chat.id, runningReply.id))) {
     // Still being set up: the reply ends now, and its agent never starts.
-    const reply = await prisma.taskMessage.findFirst({
-      where: { chatId, role: 'AGENT', status: 'RUNNING' },
-      orderBy: { createdAt: 'desc' },
-    })
+    const reply = await prisma.taskMessage.findUnique({ where: { id: runningReply.id, status: 'RUNNING' } })
     if (reply) {
       stoppedSetups.add(reply.id)
       await endRun(taskId, chatId, reply.id, reply.createdAt.getTime(), { status: 'DONE', content: 'Stopped.' })

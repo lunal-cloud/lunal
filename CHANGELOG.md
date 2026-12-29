@@ -10,6 +10,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 ## Unreleased
 
 - `lunal-cli login`: Ctrl-C now always cleans up and exits.
+- Agent runs recover after a server restart and keep their saved progress if the sandbox can no longer resume them.
 
 ## web 0.1.0-beta.37 - 2026-12-29
 

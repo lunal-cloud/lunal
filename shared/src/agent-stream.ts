@@ -300,6 +300,8 @@ export type AgentEventType = AgentEvent['type']
 
 export interface RunState {
   id: string
+  /** Last daemon event folded into this snapshot. Older snapshots have no cursor. */
+  seq?: number
   agent: string
   model?: string
   sessionId?: string
