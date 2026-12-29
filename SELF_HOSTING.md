@@ -29,14 +29,14 @@ pnpm start:core
 | `BILLING_ENABLED`, `POLAR_*` | No | Paid licenses through Polar. Off: anyone can start tasks. |
 | `ADMIN_API_KEY` | No | Turns on the admin API at `/admin/v1`. |
 
-**Recovering a failed message search index build.** PostgreSQL can [wait for open transactions](https://www.postgresql.org/docs/17/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY) during a concurrent build. If `20261225195100_index_task_message_content` failed, fix the cause first. In a SQL session using Lunal's schema, check what the build left behind.
+**Recovering a failed message search index build.** PostgreSQL can [wait for open transactions](https://www.postgresql.org/docs/17/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY) during a concurrent build. If `20261225195100_index_task_message_content` failed, fix the cause first. Check the index in the schema that contains Lunal's `TaskMessage` table. The examples use Prisma's default schema, `public`. For `?schema=lunal` in `DATABASE_URL`, replace `"public"` with `"lunal"` in both SQL statements.
 
 ```sql
 SELECT indisvalid FROM pg_index
-WHERE indexrelid = to_regclass('"TaskMessage_content_trgm_idx"');
+WHERE indexrelid = to_regclass('"public"."TaskMessage_content_trgm_idx"');
 ```
 
-If the result is false, run `DROP INDEX CONCURRENTLY IF EXISTS "TaskMessage_content_trgm_idx";` outside a transaction. If there is no row, skip the drop. If the index is valid, stop and [reconcile the migration history](https://www.prisma.io/docs/orm/prisma-migrate/workflows/patching-and-hotfixing) before continuing.
+If the result is false, run `DROP INDEX CONCURRENTLY IF EXISTS "public"."TaskMessage_content_trgm_idx";` outside a transaction. If there is no row, skip the drop. If the index is valid, stop and [reconcile the migration history](https://www.prisma.io/docs/orm/prisma-migrate/workflows/patching-and-hotfixing) before continuing.
 
 Once the failed build has left no index, mark it rolled back and retry from the repository root.
 
