@@ -61,7 +61,8 @@ const toolStamp = (tools: string[]) => {
   }
 }
 
-const readPath = async (env: NodeJS.ProcessEnv, controller: AbortController, previous?: NpmLookup) => {
+const probePath = async (env: NodeJS.ProcessEnv, signal: AbortSignal, previous?: NpmLookup) => {
+  signal.throwIfAborted()
   // Login profiles can print banners. Separate them from the values we need.
   const print = WINDOWS ? 'cygpath -wp "$PATH"' : 'printf "%s" "$PATH"'
   // A command invalidates PATH, but spawning npm again is expensive. Only reuse its
@@ -85,25 +86,20 @@ const readPath = async (env: NodeJS.ProcessEnv, controller: AbortController, pre
     fi
     printf '\\0%s' "$inputs" "$HOME" "\${npm_config_userconfig:-$NPM_CONFIG_USERCONFIG}" \\
       "\${npm_config_globalconfig:-$NPM_CONFIG_GLOBALCONFIG}" "\${npm_config_prefix:-$NPM_CONFIG_PREFIX}" "$npm_path" "$node_path" ''`
-  const reuse = previous?.prefix && previous.stamp && previous.stamp === toolStamp(previous.tools)
   const proc = Bun.spawn(['bash', '-lc', script], {
-    env: { ...env, LUNAL_NPM_INPUTS: previous?.inputs ?? '', LUNAL_NPM_PREFIX: reuse ? previous.prefix : '' },
+    env: { ...env, LUNAL_NPM_INPUTS: previous?.inputs ?? '', LUNAL_NPM_PREFIX: previous?.prefix ?? '' },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'ignore',
   })
   // A profile can start a background process that keeps stdout open after bash exits.
-  const { signal } = controller
-  const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS)
+  let abort!: () => void
   const cancelled = new Promise<never>((_, reject) => {
-    signal.addEventListener(
-      'abort',
-      () => {
-        reject(signal.reason)
-        proc.kill('SIGKILL')
-      },
-      { once: true },
-    )
+    abort = () => {
+      reject(signal.reason)
+      proc.kill('SIGKILL')
+    }
+    signal.addEventListener('abort', abort, { once: true })
   })
   try {
     const output = proc.stdout.pipeThrough(new TransformStream(), { signal })
@@ -145,6 +141,22 @@ const readPath = async (env: NodeJS.ProcessEnv, controller: AbortController, pre
         env.PATH,
       ),
     }
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
+}
+
+const readPath = async (env: NodeJS.ProcessEnv, controller: AbortController, previous?: NpmLookup) => {
+  const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS)
+  try {
+    const reuse = previous?.prefix && previous.stamp && previous.stamp === toolStamp(previous.tools)
+    const result = await probePath(env, controller.signal, reuse ? previous : undefined)
+    // The profile itself can retarget a shim. Never save the old prefix with
+    // the new tool identity. Retry once without reuse under the same deadline.
+    if (reuse && result?.npm?.inputs === previous.inputs && result.npm.stamp !== previous.stamp) {
+      return await probePath(env, controller.signal)
+    }
+    return result
   } finally {
     clearTimeout(timer)
   }
