@@ -113,7 +113,7 @@ describe.skipIf(process.platform === 'win32')('empty project', () => {
 
   test('keeps lightweight and annotated tags, even when only a tag points to a commit', () => {
     const p = project()
-    git(p.path, 'tag start')
+    git(p.path, 'tag main')
     git(p.path, 'switch -q --detach')
     write(join(p.path, 'release.txt'), 'saved only by the tag')
     git(p.path, 'add release.txt')
@@ -124,8 +124,9 @@ describe.skipIf(process.platform === 'win32')('empty project', () => {
 
     saveAndRestore(p)
 
-    expect(git(p.path, 'tag --list')).toBe('start\nv1')
+    expect(git(p.path, 'tag --list')).toBe('main\nv1')
     expect(git(p.path, 'show-ref --tags -d')).toBe(tags)
+    expect(git(p.path, 'symbolic-ref HEAD')).toBe('refs/heads/main')
     expect(git(p.path, 'show v1:release.txt')).toBe('saved only by the tag')
   })
 

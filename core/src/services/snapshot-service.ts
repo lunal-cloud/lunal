@@ -426,16 +426,18 @@ export const snapshotScript = (repos: SandboxRepo[]) => {
       repo.local
         ? 'BASE=-'
         : `BASE=$(git merge-base HEAD ${quote(`refs/remotes/origin/${repo.baseBranch}`)} 2>/dev/null || git rev-parse --verify ${quote(`refs/remotes/origin/${repo.baseBranch}^{commit}`)})`,
-      'CUR=$(git symbolic-ref --short -q HEAD || true)',
+      // --short can return heads/main when a tag is also called main.
+      `CUR="\${ORIG_REF_${i}#refs/heads/}"`,
       // What's staged goes in its own commit (not mid-conflict, when git can't commit the index), then the rest.
       'STAGED=-',
       `if [ -z "$(git ls-files -u)" ]; then ${SNAPSHOT_GIT} commit --quiet --no-verify --allow-empty -m ${quote(`${SNAPSHOT_COMMIT} (staged)`)}; STAGED=$(git rev-parse HEAD); fi`,
       repo.local ? 'git add -A -- "$@"' : 'git add -A',
       `${SNAPSHOT_GIT} commit --quiet --no-verify --allow-empty -m ${quote(SNAPSHOT_COMMIT)}`,
       'SNAP=$(git rev-parse HEAD)',
-      // Keep branches and the latest stash. A local project has no remote to recover tags from.
+      // Local projects have no remote to recover tags from. Full ref globs keep
+      // both names when --branches and --tags would skip an ambiguous pair.
       'REFS=HEAD; git show-ref -q --verify refs/stash && REFS="$REFS refs/stash"',
-      `git bundle create --quiet "$D/${bundleFile(i)}" $REFS --branches${repo.local ? ' --tags' : ' "^$BASE"'}`,
+      `git bundle create --quiet "$D/${bundleFile(i)}" $REFS ${repo.local ? "'--glob=refs/heads/*' '--glob=refs/tags/*'" : '--branches "^$BASE"'}`,
       // Back as it was: the snapshot commit undone, then the staged one, still staged.
       'git reset --quiet HEAD~1',
       '[ "$STAGED" = - ] || git reset --quiet --soft HEAD~1',
