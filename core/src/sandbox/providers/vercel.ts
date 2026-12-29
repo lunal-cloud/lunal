@@ -164,7 +164,8 @@ export const vercelProvider: SandboxProvider = {
           ])
           if (install.exitCode) throw new Error(await install.stderr())
         } catch (error) {
-          await sandbox.stop().catch(() => {})
+          // stop() would leave a persistent, untracked VM behind: delete it.
+          await sandbox.delete().catch(() => {})
           throw error
         }
       }

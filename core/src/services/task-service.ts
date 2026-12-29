@@ -671,7 +671,7 @@ interface ReadyOptions {
   agentCredentialId?: string
 }
 
-const ensureSandbox = async (userId: string, task: Task & { sandbox?: Sandbox | null }, phase: Phase): Promise<Sandbox> => {
+export const ensureSandbox = async (userId: string, task: Task & { sandbox?: Sandbox | null }, phase: Phase): Promise<Sandbox> => {
   if (task.sandboxId) {
     // Its daemon is connected: it's up, without asking the provider (a slow call on every message).
     if (daemonStatus(task.sandboxId).connected) {
@@ -704,8 +704,14 @@ const ensureSandbox = async (userId: string, task: Task & { sandbox?: Sandbox | 
     repos: taskRepos(task),
     plain: !!task.snapshotId,
   })
-  // The saved work (snapshotId) stays until it's restored into this one.
-  await prisma.task.update({ where: { id: task.id }, data: { sandboxId: sandbox.id } })
+  // The saved work (snapshotId) stays until it's restored into this one. If the task was
+  // deleted while the VM was starting, don't leave the new sandbox behind.
+  try {
+    await prisma.task.update({ where: { id: task.id }, data: { sandboxId: sandbox.id } })
+  } catch (error) {
+    await destroySandbox(userId, sandbox.id).catch(() => {})
+    throw error
+  }
   return sandbox
 }
 

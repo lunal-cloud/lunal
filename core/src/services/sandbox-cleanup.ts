@@ -4,7 +4,7 @@ import { prisma } from '../lib/prisma.js'
 import { requireProvider } from './credential-service.js'
 import { sandboxRepos } from './repo-service.js'
 import { ACTIVE_STATUSES, destroyOnProvider, isSandboxBusy, pauseOnProvider, refreshSandbox, SETTING_LIMITS } from './sandbox-service.js'
-import { pruneSnapshots, snapshotSandbox, snapshotsEnabled } from './snapshot-service.js'
+import { discardSnapshot, pruneSnapshots, snapshotSandbox, snapshotsEnabled } from './snapshot-service.js'
 import { sweepSpares } from './spare-sandboxes.js'
 import { captureTerminals } from './terminal-resume.js'
 import { Prisma } from '../generated/prisma/client.js'
@@ -47,22 +47,69 @@ export const markPausedSandboxes = async () => {
 
 const reason = (error: unknown) => (error instanceof HttpError ? error.message : error)
 
+/** Snapshot jobs per sandbox, so two sweeps can't snapshot the same one at once. */
+const snapshotLocks = new Map<string, Promise<unknown>>()
+const withSnapshotLock = async <T>(id: string, job: () => Promise<T>): Promise<T> => {
+  const previous = snapshotLocks.get(id) ?? Promise.resolve()
+  const current = previous.catch(() => {}).then(job)
+  snapshotLocks.set(id, current)
+  try {
+    return await current
+  } finally {
+    if (snapshotLocks.get(id) === current) snapshotLocks.delete(id)
+  }
+}
+
 /**
  * Saves the task's work (where R2 is set up) and deletes the sandbox. Throws
- * when the save fails, keeping the sandbox. Not deleted when a run started
- * meanwhile.
+ * when the save fails, keeping the sandbox. Not deleted when a run started or
+ * the sandbox was used while it was being saved.
  */
-const saveAndDelete = async (sandbox: Sandbox, task: Task | null) => {
-  // What its terminals were doing, to open them again with the work.
-  const terminals = snapshotsEnabled && task && sandbox.repoPath ? await captureTerminals(sandbox.id) : null
-  const snapshotId = snapshotsEnabled && task && sandbox.repoPath ? await snapshotSandbox(sandbox.userId, task, sandbox) : null
-  // Used while it saved (a file saved in the editor, a terminal): that would be lost, so it stays.
-  if (isSandboxBusy(sandbox.id)) return { deleted: false, saved: false }
+const saveAndDelete = (sandbox: Sandbox, task: Task | null) => withSnapshotLock(sandbox.id, () => saveAndDeleteLocked(sandbox, task))
 
-  // Claim it only if no run started meanwhile; record the save in the same step.
+const saveAndDeleteLocked = async (sandbox: Sandbox, task: Task | null) => {
+  // Cheap in-memory checks first: don't snapshot a sandbox a call is using or that
+  // has been used since the sweep began.
+  if (isSandboxBusy(sandbox.id)) return { deleted: false, saved: false }
+  const fresh = await prisma.sandbox.findUnique({ where: { id: sandbox.id }, select: { lastActiveAt: true } })
+  if (!fresh || fresh.lastActiveAt.getTime() !== sandbox.lastActiveAt.getTime()) return { deleted: false, saved: false }
+  if (await prisma.task.count({ where: { sandboxId: sandbox.id, status: 'RUNNING' } })) return { deleted: false, saved: false }
+
+  const wasStopped = sandbox.status === 'STOPPED'
+  // What its terminals were doing, to open them again with the work.
+  let terminals: Prisma.InputJsonValue | null = null
+  let snapshotId: string | null = null
+  try {
+    terminals = snapshotsEnabled && task && sandbox.repoPath ? await captureTerminals(sandbox.id) : null
+    snapshotId = snapshotsEnabled && task && sandbox.repoPath ? await snapshotSandbox(sandbox.userId, task, sandbox) : null
+  } finally {
+    // Snapshotting a paused sandbox resumes it; leave the row RUNNING so the next
+    // idle sweep pauses it again (otherwise it would run forever marked STOPPED).
+    if (wasStopped) {
+      await prisma.sandbox
+        .updateMany({ where: { id: sandbox.id, userId: sandbox.userId, status: 'STOPPED' }, data: { status: 'RUNNING' } })
+        .catch(() => {})
+    }
+  }
+  // Used while it saved (a file saved in the editor, a terminal): that would be lost, so it stays.
+  if (isSandboxBusy(sandbox.id)) {
+    // The sandbox stays, so the snapshot nobody recorded must not be left behind.
+    if (snapshotId && task) await discardSnapshot(sandbox.userId, task.id, snapshotId).catch(() => {})
+    return { deleted: false, saved: false }
+  }
+
+  // Claim it only if no run started and nothing used it (lastActiveAt is bumped by
+  // real file saves, terminal input and runs) while the snapshot was being taken.
   const claimed = await prisma.$transaction(async (tx) => {
+    // A call that started after the check above may not have bumped lastActiveAt yet.
+    if (isSandboxBusy(sandbox.id)) return false
     const { count } = await tx.sandbox.updateMany({
-      where: { id: sandbox.id, status: { in: [...ACTIVE_STATUSES] }, tasks: { none: { status: 'RUNNING' } } },
+      where: {
+        id: sandbox.id,
+        lastActiveAt: sandbox.lastActiveAt,
+        status: { in: [...ACTIVE_STATUSES] },
+        tasks: { none: { status: 'RUNNING' } },
+      },
       data: { status: 'TERMINATED', terminatedAt: new Date() },
     })
     if (count && task && snapshotId) {
@@ -70,7 +117,11 @@ const saveAndDelete = async (sandbox: Sandbox, task: Task | null) => {
     }
     return count > 0
   })
-  if (!claimed) return { deleted: false, saved: false }
+  if (!claimed) {
+    // The sandbox stays, so the snapshot nobody recorded must not be left behind.
+    if (snapshotId && task) await discardSnapshot(sandbox.userId, task.id, snapshotId).catch(() => {})
+    return { deleted: false, saved: false }
+  }
 
   // Already marked terminated: a failure here leaves a paused VM on the provider, nothing more.
   await destroyOnProvider(sandbox.userId, sandbox).catch((error: unknown) =>
@@ -100,9 +151,16 @@ export const retireIdleSandboxes = async () => {
   })
   for (const { user, ...sandbox } of candidates) {
     if (sandbox.lastActiveAt.getTime() > Date.now() - user.sandboxIdleMinutes * MINUTE_MS) continue
-    if (isSandboxBusy(sandbox.id)) continue
-    const provider = requireProvider(sandbox.provider)
     try {
+      // Re-check right before pausing: the list was read at the start of the sweep.
+      if (isSandboxBusy(sandbox.id)) continue
+      const fresh = await prisma.sandbox.findUnique({
+        where: { id: sandbox.id },
+        select: { lastActiveAt: true, status: true },
+      })
+      if (!fresh || fresh.status !== 'RUNNING' || fresh.lastActiveAt.getTime() !== sandbox.lastActiveAt.getTime()) continue
+      if (await prisma.task.count({ where: { sandboxId: sandbox.id, status: 'RUNNING' } })) continue
+      const provider = requireProvider(sandbox.provider)
       if (provider.pause) {
         await pauseOnProvider(sandbox.userId, sandbox)
         continue
@@ -112,8 +170,6 @@ export const retireIdleSandboxes = async () => {
       await saveAndDelete(sandbox, task)
     } catch (error) {
       console.warn('[sandbox] idle pause failed, keeping', sandbox.id, reason(error))
-      // Trying woke it; that isn't use, so the next pass tries again.
-      await prisma.sandbox.update({ where: { id: sandbox.id }, data: { lastActiveAt: sandbox.lastActiveAt } }).catch(() => {})
     }
   }
 }
@@ -157,12 +213,17 @@ export const saveExpiringSandboxes = async () => {
         continue
       }
       if (left > EXPIRY_SAVE_BUSY_MS || !task || savedBeforeExpiry.has(sandbox.id)) continue
+      // Re-check before snapshotting the live repo: it may have ended meanwhile.
+      const currentSandbox = await prisma.sandbox.findUnique({ where: { id: sandbox.id }, select: { status: true } })
+      if (!currentSandbox || currentSandbox.status !== 'RUNNING') continue
       savedBeforeExpiry.add(sandbox.id)
-      const terminals = await captureTerminals(sandbox.id)
-      const snapshotId = await snapshotSandbox(sandbox.userId, task, sandbox)
-      // Restored into the next sandbox, once this one has ended.
-      await prisma.task.update({ where: { id: task.id }, data: { snapshotId, savedTerminals: terminals ?? Prisma.DbNull } })
-      await pruneSnapshots(sandbox.userId, task.id).catch(() => {})
+      await withSnapshotLock(sandbox.id, async () => {
+        const terminals = await captureTerminals(sandbox.id)
+        const snapshotId = await snapshotSandbox(sandbox.userId, task, sandbox)
+        // Restored into the next sandbox, once this one has ended.
+        await prisma.task.update({ where: { id: task.id }, data: { snapshotId, savedTerminals: terminals ?? Prisma.DbNull } })
+        await pruneSnapshots(sandbox.userId, task.id).catch(() => {})
+      })
       console.log('[sandbox] saved before its lifetime ends', sandbox.id)
     } catch (error) {
       savedBeforeExpiry.delete(sandbox.id)
@@ -196,8 +257,6 @@ export const deleteStaleSandboxes = async () => {
       if ((await saveAndDelete(sandbox, task)).deleted) deleted++
     } catch (error) {
       console.warn('[sandbox] save failed, keeping', sandbox.id, reason(error))
-      // Saving woke it; that isn't use, so the next sweep tries again.
-      await prisma.sandbox.update({ where: { id: sandbox.id }, data: { lastActiveAt: sandbox.lastActiveAt } })
     }
   }
   if (deleted) console.log(`[sandbox] deleted ${deleted} unused sandbox(es)`)
