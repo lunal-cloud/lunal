@@ -1,6 +1,7 @@
 import { IconAdd, IconBranch } from '@/icons'
 import ChipSelect from '@/components/tasks/ChipSelect'
 import { apiErrorMessage } from '@/lib/apiError'
+import { remoteBranchRefs } from '@/lib/gitStatus'
 import { logGitOutput } from '@/lib/gitOutput'
 import { quickInput } from '@/lib/quickInput'
 import { toast } from '@/lib/toast'
@@ -65,13 +66,10 @@ function RepoBranch({ task, repo, named, locked }: { task: Task; repo: GitRepoSt
   }
 
   // Local branches, then the ones only on GitHub (by their plain name: checking one out tracks it).
-  const local = new Set(repo.branches)
-  const remote = [
-    ...new Set(repo.remoteBranches.map((name) => name.replace(/^[^/]+\//, '')).filter((name) => name !== 'HEAD' && !local.has(name))),
-  ]
+  const remote = remoteBranchRefs(repo.branches, repo.remoteBranches)
   const options = [
     ...repo.branches.map((name) => ({ value: name, label: name })),
-    ...remote.map((name) => ({ value: name, label: name, hint: 'on GitHub' })),
+    ...[...remote.keys()].map((name) => ({ value: name, label: name, hint: 'on GitHub' })),
   ]
   const icon = <IconBranch className="size-3.5" />
   const shown = named ? `${repo.fullName.split('/')[1]}: ${repo.branch}` : repo.branch
@@ -94,7 +92,9 @@ function RepoBranch({ task, repo, named, locked }: { task: Task; repo: GitRepoSt
       mono
       value={repo.branch}
       options={options.length ? options : [{ value: repo.branch, label: repo.branch }]}
-      onChange={(ref) => ref !== repo.branch && void switchTo({ op: 'checkout', ref }, ref, `Checkout ${ref}`)}
+      onChange={(name) =>
+        name !== repo.branch && void switchTo({ op: 'checkout', ref: remote.get(name) ?? name }, name, `Checkout ${name}`)
+      }
       searchable={options.length > 8}
       menuWidth="w-72"
       actions={[

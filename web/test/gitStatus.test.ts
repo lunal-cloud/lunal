@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { changeStyle, diffTarget, parseTarget } from '../src/lib/gitStatus.ts'
+import { changeStyle, diffTarget, parseTarget, remoteBranchRefs } from '../src/lib/gitStatus.ts'
 
 describe('changeStyle', () => {
   test.each([
@@ -25,5 +25,20 @@ describe('diff targets', () => {
 
   test('a plain path is just a file', () => {
     expect(parseTarget('src/index.ts')).toEqual({ path: 'src/index.ts' })
+  })
+})
+
+describe('branch picker', () => {
+  test('keeps the full remote ref for checkout and the short name for display', () => {
+    const refs = remoteBranchRefs(['main'], ['origin/HEAD', 'origin/main', 'origin/team/fix', 'upstream/other'])
+    expect([...refs]).toEqual([
+      ['team/fix', 'origin/team/fix'],
+      ['other', 'upstream/other'],
+    ])
+  })
+
+  test('prefers origin for duplicate names and never replaces a local branch', () => {
+    const refs = remoteBranchRefs(['local'], ['fork/topic', 'origin/topic', 'origin/local', 'mirror/topic'])
+    expect([...refs]).toEqual([['topic', 'origin/topic']])
   })
 })
