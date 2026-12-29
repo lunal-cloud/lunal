@@ -10,6 +10,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 ## Unreleased
 
 - `lunal-cli login`: Ctrl-C now always cleans up and exits.
+- Snapshots keep symbolic links inside repositories nested in an empty project.
 
 ## web 0.1.0-beta.38 - 2026-12-29
 

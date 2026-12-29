@@ -400,7 +400,8 @@ export const snapshotScript = (repos: SandboxRepo[]) => {
     // Adds a file, or a folder's files, outside git to the extras: not rebuilt folders, nothing large.
     'keep() {',
     `  if [ -f "$1" ]; then [ "$(wc -c < "$1")" -le ${EXTRA_MAX_KB * 1024} ] && printf '%s\\n' "\${1#/}" >> "$D/ignored.list"; return 0; fi`,
-    `  [ -d "$1" ] && find "$1" -type d \\( ${REBUILT.map((name) => `-name ${quote(name)}`).join(' -o ')} \\) -prune -o -type f -size -${EXTRA_MAX_KB}k -print 2>/dev/null | sed 's#^/##' >> "$D/ignored.list"`,
+    // Nested repos are stored as extras. List links themselves, including dangling ones, so tar preserves them.
+    `  [ -d "$1" ] && find "$1" -type d \\( ${REBUILT.map((name) => `-name ${quote(name)}`).join(' -o ')} \\) -prune -o -type l -print -o -type f -size -${EXTRA_MAX_KB}k -print 2>/dev/null | sed 's#^/##' >> "$D/ignored.list"`,
     '  return 0',
     '}',
     ...repos.flatMap((repo, i) => [
