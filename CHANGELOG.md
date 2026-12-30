@@ -10,6 +10,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 ## Unreleased
 
 - `lunal-cli login`: Ctrl-C now always cleans up and exits.
+- The student page helps iPhone users open Google sign-in in Safari, and the Clerk proxy recovers from more interrupted sign-ins.
 
 ## web 0.1.0-beta.41 - 2026-12-30
 
