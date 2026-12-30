@@ -46,7 +46,7 @@
     "@tensorlakeai/tensorlake": "0.6.2",
     "@unikraft/cloud": "0.3.0",
     "@upstash/box": "0.8.3",
-    "@vercel/sandbox": "4.0.0",
+    "@vercel/sandbox": "5.4.1",
     "aws4fetch": "^1.0.20",
     "chii": "1.15.5",
     "cors": "^2.8.6",
