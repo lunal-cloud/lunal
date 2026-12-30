@@ -49,14 +49,24 @@ beforeEach(() => {
 afterEach(async () => {
   await stopAgentRun('c')
   dropHeldSteers('m')
+  vi.useRealTimers()
 })
 
+const expectListenerReleased = () => {
+  expect(follow).toHaveBeenCalledOnce()
+  vi.advanceTimersByTime(14_999)
+  expect(unfollow).not.toHaveBeenCalled()
+  vi.advanceTimersByTime(1)
+  expect(unfollow).toHaveBeenCalledOnce()
+}
+
 it.each(['missing daemon', 'wrapped buffer', 'missing final event'])('ends a lost run and preserves its steps: %s', async (reason) => {
+  vi.useFakeTimers()
   if (reason === 'missing daemon') replay.mockRejectedValueOnce(new HttpError(404, 'daemon_not_found', 'Gone'))
   else replay.mockResolvedValueOnce({ events: reason === 'wrapped buffer' ? [{ seq: 20005, event: end }] : [], ended: true })
   await resumeAgentRun({ ...input, state: saved })
-  await vi.waitFor(() => expect(liveRunForChat('c')).toBeUndefined())
-  // The current daemon listener is released after the late-account-data window.
+  expect(liveRunForChat('c')).toBeUndefined()
+  expectListenerReleased()
   expect(onEnd).toHaveBeenCalledWith(expect.objectContaining({ status: 'FAILED' }))
   expect(save.mock.calls.at(-1)?.[0].data.run).toMatchObject({ status: 'failed', steps: [{ text: 'saved' }] })
 })
@@ -78,6 +88,7 @@ it('resumes after the saved cursor, ignoring overlaps and applying the tail once
 })
 
 it('isolates a throwing subscriber and still finalizes the run', async () => {
+  vi.useFakeTimers()
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   const broken = vi.fn(() => {
     throw new Error('subscriber failed')
@@ -94,7 +105,7 @@ it('isolates a throwing subscriber and still finalizes the run', async () => {
     expect(broken.mock.calls).toHaveLength(events.length)
     expect(healthy.mock.calls.map(([event]) => event.type)).toEqual(events)
     expect(warn).toHaveBeenCalledTimes(events.length)
-    // Listener release is intentionally delayed to capture late account data.
+    expectListenerReleased()
     expect(clearHeartbeat).toHaveBeenCalled()
     expect(onEnd).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 'DONE', content: 'saved' }))
     expect(liveRunForChat('c')).toBeUndefined()
@@ -135,9 +146,10 @@ it('registers recovery before the first await so a concurrent stop can find it',
 })
 
 it('releases the run even if the completion callback fails', async () => {
+  vi.useFakeTimers()
   onEnd.mockRejectedValueOnce(new Error('completion failed'))
   await expect(resumeAgentRun({ ...input, state: { ...saved, status: 'done' } })).rejects.toThrow('completion failed')
-  // Listener release is intentionally delayed to capture late account data.
+  expectListenerReleased()
   expect(liveRunForChat('c')).toBeUndefined()
 })
 

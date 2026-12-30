@@ -958,7 +958,6 @@ export const resumeAgentRun = async (input: {
     holding: holdSandbox(input.userId, input.sandboxId).catch(() => null),
   })
   if (run.state.status !== 'running') return finish(run)
-  follow(run)
   if (!(await waitForDaemon(input.sandboxId, 60_000))) {
     try {
       await ensureDaemon(input.userId, input.sandboxId)
