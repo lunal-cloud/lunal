@@ -58,6 +58,14 @@ const HEARTBEAT_MS = 30_000
 /** What a chat's watchers hear: `started` with the run so far, then each event, then `closed`. */
 export type RunListener = (event: AgentEvent | { type: 'started'; messageId: string; state: RunState } | { type: 'closed' }) => void
 
+const notifyListener = (chatId: string, listener: RunListener, event: Parameters<RunListener>[0]) => {
+  try {
+    listener(event)
+  } catch (error) {
+    console.warn('[agent] run listener failed', chatId, event.type, error)
+  }
+}
+
 interface LiveRun {
   runId: string
   userId: string
@@ -80,6 +88,8 @@ interface LiveRun {
   /** Keeps the sandbox awake for as long as the run lasts. */
   heartbeat: ReturnType<typeof setInterval>
   catchingUp: Promise<void> | null
+  saving: Promise<void>
+  replayThrough: number
   ended: boolean
   /** The daemon has the run (agent.start answered): steers can go to it. */
   started: boolean
@@ -112,8 +122,21 @@ export const liveRunForChat = (chatId: string) => {
   return runId ? runs.get(runId) : undefined
 }
 
-const save = (run: LiveRun) =>
-  prisma.taskMessage.update({ where: { id: run.messageId }, data: { run: run.state as unknown as Prisma.InputJsonValue } }).catch(() => {})
+// Serialize snapshots so a slow progress write cannot overwrite the terminal one.
+const save = (run: LiveRun, clearPhase = false) => {
+  const state = run.state
+  run.saving = run.saving
+    .then(async () => {
+      await prisma.taskMessage.update({
+        where: { id: run.messageId, status: 'RUNNING' },
+        data: { ...(clearPhase && { phase: null }), run: state as unknown as Prisma.InputJsonValue },
+      })
+    })
+    .catch((error) => {
+      console.warn('[agent] could not save run', run.runId, error)
+    })
+  return run.saving
+}
 
 const scheduleSave = (run: LiveRun) => {
   if (run.saveTimer) return
@@ -131,25 +154,26 @@ const finish = async (run: LiveRun) => {
   if (run.saveTimer) clearTimeout(run.saveTimer)
   const state = run.state
   const failed = state.status === 'failed'
-  await prisma.taskMessage
-    .update({ where: { id: run.messageId }, data: { run: state as unknown as Prisma.InputJsonValue } })
-    .catch(() => {})
-  await run.onEnd({
-    status: failed ? 'FAILED' : 'DONE',
-    content: finalReply(state),
-    error: failed ? (state.error ?? 'The agent couldn’t finish.') : null,
-    durationMs: Date.now() - run.startedAt,
-  })
-  for (const listener of run.listeners) listener({ type: 'closed' })
-  run.listeners.clear()
-  runs.delete(run.runId)
-  if (byChat.get(run.chatId) === run.runId) byChat.delete(run.chatId)
+  try {
+    await save(run)
+    await run.onEnd({
+      status: failed ? 'FAILED' : 'DONE',
+      content: finalReply(state),
+      error: failed ? (state.error ?? 'The agent couldn’t finish.') : null,
+      durationMs: Date.now() - run.startedAt,
+    })
+  } finally {
+    runs.delete(run.runId)
+    if (byChat.get(run.chatId) === run.runId) byChat.delete(run.chatId)
+    for (const listener of run.listeners) notifyListener(run.chatId, listener, { type: 'closed' })
+    run.listeners.clear()
+  }
 }
 
 /** Ends the run on our side when the daemon can't tell us how it ended. */
 const abandon = (run: LiveRun, error: string) => {
   if (run.ended) return
-  apply(run, { type: 'run.end', runId: run.runId, at: Date.now(), result: 'failed', error })
+  return apply(run, { type: 'run.end', runId: run.runId, at: Date.now(), result: 'failed', error })
 }
 
 const apply = (run: LiveRun, event: AgentEvent) => {
@@ -158,7 +182,8 @@ const apply = (run: LiveRun, event: AgentEvent) => {
   else if (event.type === 'step.open' || event.type === 'step.stream' || event.type === 'run.end')
     timeEnd(run.messageId, `first-output(${event.type})`)
   run.state = foldRun(run.state, event)
-  for (const listener of run.listeners) listener(event)
+  if (run.seq) run.state = { ...run.state, seq: run.seq }
+  for (const listener of run.listeners) notifyListener(run.chatId, listener, event)
   run.touch()
   if (event.type === 'run.session') {
     void prisma.taskChat.update({ where: { id: run.chatId }, data: { agentSessionId: event.sessionId } }).catch(() => {})
@@ -229,21 +254,45 @@ const receive = (run: LiveRun, envelope: AgentEventEnvelope) => {
     run.seq = envelope.seq
     return keepForKey(run, envelope.event)
   }
-  if (envelope.seq > run.seq + 1) return void catchUp(run)
+  if (envelope.seq > run.seq + 1) {
+    run.replayThrough = Math.max(run.replayThrough, envelope.seq)
+    return void catchUp(run)
+  }
   run.seq = envelope.seq
-  apply(run, envelope.event)
+  return apply(run, envelope.event)
 }
 
-/** Asks the daemon for everything after the last event applied. */
+/** A replay is a snapshot. A later live gap while it is in flight needs another pass. */
 const catchUp = (run: LiveRun): Promise<void> => {
+  if (run.ended) return Promise.resolve()
   if (run.catchingUp) return run.catchingUp
   run.catchingUp = (async () => {
     try {
-      const { events } = await callDaemon(run.sandboxId, 'agent.replay', { runId: run.runId, after: run.seq })
-      for (const envelope of events) receive(run, envelope)
+      do {
+        const after = run.seq
+        const requestedThrough = run.replayThrough
+        const { events, ended } = await callDaemon(run.sandboxId, 'agent.replay', { runId: run.runId, after })
+        if (run.ended) return
+        for (const envelope of events) {
+          if (envelope.seq <= run.seq || envelope.event.runId !== run.runId) continue
+          if (envelope.seq !== run.seq + 1) {
+            return abandon(run, 'The sandbox no longer has all events for this run. Send the message again.')
+          }
+          // Pre-cursor snapshots can only be reconstructed from a complete log.
+          if (run.seq === 0 && run.state.seq == null) run.state = emptyRun(run.runId, run.startedAt)
+          const finishing = receive(run, envelope)
+          if (finishing) return finishing
+        }
+        if (ended) return abandon(run, 'The agent ended without a final event. Send the message again.')
+        if (run.seq === after && requestedThrough > after)
+          return abandon(run, 'The sandbox could not replay the missing events. Send the message again.')
+      } while (run.replayThrough > run.seq)
     } catch (error) {
-      if (error instanceof HttpError && error.code === 'not_found')
-        abandon(run, 'The sandbox restarted, and the run with it. Send the message again.')
+      if (error instanceof HttpError && error.code === 'daemon_not_found')
+        return abandon(run, 'The sandbox restarted, and the run with it. Send the message again.')
+      // A dropped connection already has a reconnect loop in follow().
+      if (error instanceof HttpError && ['daemon_disconnected', 'daemon_not_connected'].includes(error.code)) return
+      return abandon(run, 'Could not recover the agent’s events. Send the message again.')
     } finally {
       run.catchingUp = null
     }
@@ -279,14 +328,27 @@ const follow = (run: LiveRun) => {
 const track = (
   input: Omit<
     LiveRun,
-    'state' | 'seq' | 'listeners' | 'saveTimer' | 'unfollow' | 'touch' | 'heartbeat' | 'catchingUp' | 'ended' | 'started'
+    | 'state'
+    | 'seq'
+    | 'listeners'
+    | 'saveTimer'
+    | 'unfollow'
+    | 'touch'
+    | 'heartbeat'
+    | 'catchingUp'
+    | 'ended'
+    | 'started'
+    | 'saving'
+    | 'replayThrough'
   > & { state?: RunState },
 ) => {
   const touch = () => void input.holding.then((sandbox) => sandbox?.touch())
   const run: LiveRun = {
     ...input,
     state: input.state ?? emptyRun(input.runId, Date.now()),
-    seq: 0,
+    seq: input.state?.seq ?? 0,
+    saving: Promise.resolve(),
+    replayThrough: 0,
     listeners: new Set(),
     saveTimer: null,
     unfollow: () => {},
@@ -303,7 +365,7 @@ const track = (
   awaiting.delete(run.chatId)
   for (const listener of waiting ?? []) {
     run.listeners.add(listener)
-    listener({ type: 'started', messageId: run.messageId, state: run.state })
+    notifyListener(run.chatId, listener, { type: 'started', messageId: run.messageId, state: run.state })
   }
   follow(run)
   return run
@@ -540,6 +602,7 @@ export const startAgentRun = async (input: StartAgentInput) => {
   const runId = input.messageId
   const startedAt = Date.now()
   // Tracked first, so no event can come before we listen.
+  if (input.cancelled?.()) throw new HttpError(409, 'stopped', 'Stopped.')
   const run = track({
     runId,
     userId: input.userId,
@@ -564,8 +627,9 @@ export const startAgentRun = async (input: StartAgentInput) => {
     timeMark(input.messageId, 'files')
     if (input.cancelled?.()) throw new HttpError(409, 'stopped', 'Stopped.')
     const setup = agentSetup(credential)
-    await startWhenFree(() =>
-      callSandbox(
+    await startWhenFree(() => {
+      if (run.ended || input.cancelled?.()) throw new HttpError(409, 'stopped', 'Stopped.')
+      return callSandbox(
         input.userId,
         sandboxId,
         'agent.start',
@@ -590,10 +654,11 @@ export const startAgentRun = async (input: StartAgentInput) => {
           },
         },
         { held: sandbox },
-      ),
-    )
+      )
+    })
     timeMark(input.messageId, 'sent')
   } catch (error) {
+    if (run.ended) return
     run.ended = true
     run.unfollow()
     clearInterval(run.heartbeat)
@@ -607,27 +672,13 @@ export const startAgentRun = async (input: StartAgentInput) => {
   }
   // Stopped while it was starting: the agent stops too, now that it has a run to stop.
   if (run.ended) {
-    held.delete(input.messageId)
+    dropHeldSteers(input.messageId)
     notifyDaemon(sandboxId, 'agent.input', { chatId: input.chatId, input: { type: 'stop', runId } })
     return
   }
-  run.started = true
-  await prisma.taskMessage.update({
-    where: { id: input.messageId },
-    data: { phase: null, run: run.state as unknown as Prisma.InputJsonValue },
-  })
-  // Events that came before the start call returned are already in; anything missed is caught up.
+  await save(run, true)
   void catchUp(run)
-  // What the user sent while the agent was readied goes to it now, in order.
-  void (async () => {
-    const waiting = held.get(input.messageId) ?? []
-    held.delete(input.messageId)
-    for (const steer of waiting) {
-      await deliver(run, steer).catch((error: unknown) =>
-        console.warn('[agent] held steer', run.runId, error instanceof Error ? error.message : error),
-      )
-    }
-  })()
+  void drain(run)
 }
 
 /** How long to listen for a login an agent refreshed as it was started ahead: the daemon looks for 45 seconds. */
@@ -699,6 +750,7 @@ export interface Steer {
   parts: (sandboxId: string) => Promise<PromptPart[]>
   /** Cuts short what the agent is doing, instead of waiting for its next step. */
   now?: boolean
+  onDiscard?: () => Promise<void>
 }
 
 /** Steers sent while their reply was still being readied, by reply: they go when its run starts. */
@@ -708,6 +760,7 @@ const held = new Map<string, Steer[]>()
 const deliver = async (run: LiveRun, steer: Steer) => {
   if (run.ended) return false
   const parts = await steer.parts(run.sandboxId)
+  if (run.ended) return false
   try {
     const { taken } = await callSandbox(
       run.userId,
@@ -755,7 +808,44 @@ export const steerChat = async (chatId: string, messageId: string, steer: Steer)
 }
 
 /** The reply ended before its run started (its setup failed, or it was stopped): what was held for it goes. */
-export const dropHeldSteers = (messageId: string) => held.delete(messageId)
+export const dropHeldSteers = (messageId: string) => {
+  const waiting = held.get(messageId)
+  held.delete(messageId)
+  for (const steer of waiting ?? []) void discard(steer)
+}
+
+const discard = async (steer: Steer) => {
+  try {
+    await steer.onDiscard?.()
+  } catch (error) {
+    console.warn('[agent] could not remove undelivered attachments', steer.steerId, error)
+  }
+}
+
+// Read the queue again after each await: a new steer must not overtake a held one.
+const drain = async (run: LiveRun) => {
+  while (!run.ended) {
+    const next = held.get(run.messageId)?.shift()
+    if (!next) {
+      held.delete(run.messageId)
+      run.started = true
+      return
+    }
+    try {
+      if (await deliver(run, next)) continue
+    } catch (error) {
+      console.warn('[agent] held steer', next.steerId, error)
+    }
+    apply(run, {
+      type: 'notice',
+      runId: run.runId,
+      at: Date.now(),
+      level: 'error',
+      text: 'Could not send your follow-up: ' + (next.shown.text || 'attachment') + '. Please send it again.',
+    })
+    await discard(next)
+  }
+}
 
 const TITLE_TIMEOUT_MS = 2 * 60_000
 const TITLE_LENGTH = 80
@@ -859,6 +949,7 @@ export const resumeAgentRun = async (input: {
   messageId: string
   sandboxId: string
   startedAt: number
+  state: RunState
   onEnd: LiveRun['onEnd']
 }) => {
   const run = track({
@@ -866,15 +957,22 @@ export const resumeAgentRun = async (input: {
     runId: input.messageId,
     holding: holdSandbox(input.userId, input.sandboxId).catch(() => null),
   })
-  run.started = true
-  if (!(await waitForDaemon(input.sandboxId, 60_000))) await ensureDaemon(input.userId, input.sandboxId).catch(() => {})
+  if (run.state.status !== 'running') return finish(run)
+  if (!(await waitForDaemon(input.sandboxId, 60_000))) {
+    try {
+      await ensureDaemon(input.userId, input.sandboxId)
+    } catch {
+      return abandon(run, 'Lost the sandbox while the agent was working.')
+    }
+  }
   await catchUp(run)
+  if (!run.ended) void drain(run)
 }
 
 /** Stops the chat's run. False when there's none. */
-export const stopAgentRun = async (chatId: string) => {
+export const stopAgentRun = async (chatId: string, messageId?: string) => {
   const run = liveRunForChat(chatId)
-  if (!run) return false
+  if (!run || (messageId && run.messageId !== messageId)) return false
   notifyDaemon(run.sandboxId, 'agent.input', { chatId, input: { type: 'stop', runId: run.runId } })
   // Ended here at once, not when the agent gets round to it: what it sends while it winds down is dropped.
   await apply(run, { type: 'run.end', runId: run.runId, at: Date.now(), result: 'stopped' })
@@ -897,7 +995,7 @@ export const watchChat = (chatId: string, listener: RunListener) => {
   const run = liveRunForChat(chatId)
   if (run) {
     run.listeners.add(listener)
-    listener({ type: 'started', messageId: run.messageId, state: run.state })
+    notifyListener(chatId, listener, { type: 'started', messageId: run.messageId, state: run.state })
   } else awaitRun(chatId, listener)
   return () => {
     liveRunForChat(chatId)?.listeners.delete(listener)
@@ -909,5 +1007,5 @@ export const watchChat = (chatId: string, listener: RunListener) => {
 export const closeAwaiting = (chatId: string) => {
   const waiting = awaiting.get(chatId)
   awaiting.delete(chatId)
-  for (const listener of waiting ?? []) listener({ type: 'closed' })
+  for (const listener of waiting ?? []) notifyListener(chatId, listener, { type: 'closed' })
 }

@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   calls: [] as { op: string; args: Record<string, any> }[],
   /** Holds the message's saves until let go. */
   saving: null as Promise<void> | null,
+  committing: null as Promise<void> | null,
   daemon: [] as { method: string; params: Record<string, any>; held: boolean }[],
   follow: null as null | { onEvent: (name: string, data: unknown) => void },
   /** Whether the sandbox's daemon is connected, and what waking it waits for. */
@@ -38,7 +39,9 @@ vi.mock('../src/lib/prisma.js', () => {
       return { id: data.id }
     },
     'taskMessage.findMany': () => [],
-    'taskMessage.update': () => ({ id: 'm' }),
+    'taskMessage.update': ({ data }) => ({ id: 'm', ...data }),
+    'taskMessage.updateMany': ({ data }) => ({ count: 1, data }),
+    'taskMessage.findUnique': ({ where }) => ({ id: where.id, taskId: 't', chatId: state.chat.id, status: 'DONE', run: null }),
     'providerCredential.findUnique': () => ({ limits: null }),
     'taskAttachment.findMany': () => [],
   }
@@ -53,15 +56,29 @@ vi.mock('../src/lib/prisma.js', () => {
         },
       },
     )
-  return {
-    prisma: new Proxy(
-      {},
-      {
-        get: (_target, name: string) =>
-          name === '$transaction' ? (all: Promise<unknown>[]) => Promise.all(all) : name === '$executeRaw' ? async () => 0 : model(name),
-      },
-    ),
-  }
+  const prisma = new Proxy(
+    {},
+    {
+      get: (_target, name: string) =>
+        name === '$transaction'
+          ? async (operation: Promise<unknown>[] | ((tx: object) => Promise<unknown>)) => {
+              if (typeof operation !== 'function') return Promise.all(operation)
+              const before = { ...state.chat }
+              try {
+                const result = await operation(prisma)
+                await state.committing
+                return result
+              } catch (error) {
+                state.chat = before
+                throw error
+              }
+            }
+          : name === '$executeRaw'
+            ? async () => 0
+            : model(name),
+    },
+  )
+  return { prisma }
 })
 vi.mock('../src/services/daemon-gateway.js', () => ({
   daemonStatus: () => ({ connected: state.connected }),
@@ -156,6 +173,7 @@ beforeEach(() => {
   state.calls = []
   state.daemon = []
   state.saving = null
+  state.committing = null
   state.connected = true
   state.waking = null
   state.wakes = 0
@@ -209,7 +227,20 @@ describe('a follow-up in a sandbox that’s up', () => {
     await settle()
     expect(started()).toHaveLength(0)
     expect(startSandbox).not.toHaveBeenCalled()
-    expect(state.chat.status).toBe('FAILED')
+    expect(state.chat.status).toBe('IDLE')
+  })
+
+  test('does not deliver a prompt when both inserts succeed but the commit fails', async () => {
+    const commit = Promise.withResolvers<void>()
+    state.committing = commit.promise
+    const sending = sendMessage('u', 't', { prompt: 'a', chatId: state.chat.id as string }, licensed)
+    await vi.waitFor(() => expect(ops('taskMessage.create')).toHaveLength(2))
+    expect(started()).toHaveLength(0)
+    commit.reject(new Error('commit failed'))
+    await expect(sending).rejects.toThrow('commit failed')
+    await settle()
+    expect(started()).toHaveLength(0)
+    expect(state.chat.status).toBe('IDLE')
   })
 })
 
