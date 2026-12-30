@@ -2,64 +2,24 @@ import { router, Stack } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { HeaderButton } from '@/components/AppHeader'
-import Button from '@/components/Button'
 import EmptyState from '@/components/EmptyState'
 import Icon from '@/components/Icon'
+import Loader from '@/components/Loader'
 import Page from '@/components/Page'
-import { Text } from '@/components/Text'
-import { useBilling } from '@/hooks/useBilling'
-import { type PurchaseResult, usePurchases } from '@/hooks/usePurchases'
-import { haptics, notify } from '@/lib/feedback'
-import { openPage, PRIVACY_URL, TERMS_URL } from '@/lib/legal'
+import { PlanBuy, PlanCard, PlanMore, usePlan } from '@/components/Plan'
+import { STORE_NAME } from '@/lib/store'
 import { useColors } from '@/lib/theme'
 
-/** What the Self-host plan gives, as web lists it. */
-const PERKS = [
-  'Unlimited tasks',
-  'Connect any coding agent',
-  'Connect any sandbox provider',
-  'Terminal, previews, computer use, etc.',
-  'Work saved and restored',
-  'Early access to new features',
-  'Free lifetime updates',
-  'Priority support',
-]
-
-/** What to say when it didn't end with the plan; closing Apple's sheet needs nothing said. */
-const SAID: Partial<Record<PurchaseResult, [title: string, message: string]>> = {
-  pending: ['Waiting for approval', 'You’ll have the plan as soon as the purchase is approved.'],
-  taken: ['Already used', 'This Apple Account’s purchase belongs to another Lunal account. Sign in to that one to use it.'],
-  none: ['Nothing to restore', 'This Apple Account hasn’t bought the Self-host plan.'],
-  failed: ['That didn’t go through', 'If you were charged, tap Restore purchase, or open the app again later. You won’t be charged twice.'],
-}
-
-type Action = 'buy' | 'redeem' | 'restore'
-
-/** The Self-host plan, bought through the App Store. */
+/** The Self-host plan, on its own. */
 export default function Plan() {
   const c = useColors()
-  const licensed = useBilling().data?.licensed
-  const { canBuy, price, ...purchases } = usePurchases()
-  const [busy, setBusy] = useState<Action | null>(null)
-
-  // Bought, restored, or approved while this was open.
+  const plan = usePlan(() => router.back())
+  // The store takes a moment to answer, just after the app opens.
+  const [waited, setWaited] = useState(false)
   useEffect(() => {
-    if (!licensed) return
-    haptics.success()
-    router.back()
-  }, [licensed])
-
-  const run = async (what: Action) => {
-    setBusy(what)
-    const result = await purchases[what]()
-    // Done: the plan is on its way in, which closes this.
-    if (result === 'done') return
-    setBusy(null)
-    const said = SAID[result]
-    if (!said) return
-    if (result !== 'pending') haptics.error()
-    notify(...said)
-  }
+    const timer = setTimeout(() => setWaited(true), 8000)
+    return () => clearTimeout(timer)
+  }, [])
 
   return (
     <>
@@ -73,74 +33,26 @@ export default function Plan() {
           ),
         }}
       />
-      {canBuy || busy || licensed ? (
+      {plan.shown ? (
         <Page>
-          <View style={styles.head}>
-            <View style={styles.price}>
-              <Text style={[styles.amount, { color: c.foreground }]}>{price}</Text>
-              <Text style={[styles.once, { color: c.fgSubtle }]}>once</Text>
-            </View>
-            <Text style={[styles.line, { color: c.fgMuted }]}>
-              Start tasks with your own agents and sandboxes. Pay once, yours for good, here and on the web.
-            </Text>
-          </View>
-          <View style={styles.perks}>
-            {PERKS.map((perk) => (
-              <View key={perk} style={styles.perk}>
-                <Icon ios="checkmark" md="check" size={15} color={c.brand} />
-                <Text style={[styles.perkText, { color: c.foreground }]}>{perk}</Text>
-              </View>
-            ))}
-          </View>
+          <PlanCard {...plan} />
           <View style={styles.actions}>
-            <Button label="Get Self-host" loading={busy === 'buy'} disabled={!!busy} onPress={() => void run('buy')} />
-            <Button
-              label="Use a coupon code"
-              variant="ghost"
-              loading={busy === 'redeem'}
-              disabled={!!busy}
-              onPress={() => void run('redeem')}
-            />
-            <Button
-              label="Restore purchase"
-              variant="ghost"
-              loading={busy === 'restore'}
-              disabled={!!busy}
-              onPress={() => void run('restore')}
-            />
-            <Text style={[styles.legal, { color: c.fgSubtle }]}>
-              <Text accessibilityRole="link" style={styles.link} onPress={() => openPage(TERMS_URL)}>
-                Terms
-              </Text>
-              {'  ·  '}
-              <Text accessibilityRole="link" style={styles.link} onPress={() => openPage(PRIVACY_URL)}>
-                Privacy Policy
-              </Text>
-            </Text>
+            <PlanBuy {...plan} />
+            <PlanMore {...plan} />
           </View>
         </Page>
+      ) : !waited ? (
+        <Loader />
       ) : (
         <EmptyState
           ios="exclamationmark.circle"
           md="error"
           title="Not available now"
-          line="The App Store can’t be reached. Try again later."
+          line={`${STORE_NAME} can’t be reached. Try again later.`}
         />
       )}
     </>
   )
 }
 
-const styles = StyleSheet.create({
-  head: { gap: 8 },
-  price: { flexDirection: 'row', alignItems: 'baseline', gap: 6 },
-  amount: { fontSize: 30, fontWeight: '600', letterSpacing: -0.6 },
-  once: { fontSize: 14 },
-  line: { fontSize: 14, lineHeight: 20 },
-  perks: { gap: 12 },
-  perk: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  perkText: { flex: 1, fontSize: 15 },
-  actions: { gap: 10 },
-  legal: { fontSize: 12.5, textAlign: 'center' },
-  link: { fontSize: 12.5, textDecorationLine: 'underline' },
-})
+const styles = StyleSheet.create({ actions: { gap: 10 } })

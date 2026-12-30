@@ -1,7 +1,7 @@
 import type { Settings } from '@/hooks/useSettings'
 
 /** The settings edited on a page and saved together. */
-export type SettingsDraft = Partial<Pick<Settings, 'sandboxIdleMinutes' | 'sandboxDeleteDays' | 'branchPrefix'>> & {
+export type SettingsDraft = Partial<Pick<Settings, 'sandboxIdleMinutes' | 'sandboxDeleteDays' | 'prepareAhead' | 'branchPrefix'>> & {
   defaults?: Partial<Settings['defaults']>
 }
 
@@ -10,6 +10,7 @@ export const settingsChanges = (saved: Settings, draft: SettingsDraft): Settings
   const changes: SettingsDraft = {}
   for (const key of ['sandboxIdleMinutes', 'sandboxDeleteDays'] as const)
     if (draft[key] !== undefined && draft[key] !== saved[key]) changes[key] = draft[key]
+  if (draft.prepareAhead !== undefined && draft.prepareAhead !== saved.prepareAhead) changes.prepareAhead = draft.prepareAhead
   const prefix = draft.branchPrefix?.trim()
   if (prefix !== undefined && prefix !== saved.branchPrefix) changes.branchPrefix = prefix
   const defaults = Object.entries(draft.defaults ?? {}).filter(

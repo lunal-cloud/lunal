@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import type { Prisma, StudentVerification, User } from '../generated/prisma/client.js'
 import { clerk } from '../lib/clerk.js'
+import { sendEmail } from '../lib/email.js'
 import { badRequest, conflict, HttpError, notFoundError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { deleteObject, getObject, putObject, r2Enabled } from '../lib/r2.js'
 import { schoolOf } from '../lib/school-domains.js'
 import { billingEnabled, isStudent } from './billing-service.js'
+import { approvedEmail, rejectedEmail } from './student-emails.js'
 
 /*
  * Students get the Self-host plan free for a year (User.studentUntil).
@@ -17,7 +19,8 @@ import { billingEnabled, isStudent } from './billing-service.js'
  *                  by hand in the admin dashboard. For anyone without a school
  *                  address, and for every year after the first.
  *
- * Every request stays in StudentVerification.
+ * Every request stays in StudentVerification. They're emailed when they're
+ * approved, and when a document is turned down (student-emails.ts).
  */
 
 /** They can renew this long before their year ends. */
@@ -115,7 +118,7 @@ const requireUnusedEmail = async (db: Prisma.TransactionClient, userId: string, 
 }
 
 /** Starts the free year from a school email that Clerk has verified on their account. */
-export const verifySchoolEmail = async (user: Student & { clerkId: string }, email: string) => {
+export const verifySchoolEmail = async (user: Student & Pick<User, 'clerkId' | 'email'>, email: string) => {
   requireCanApply(user)
   const school = requireSchool(email)
   // Clerk is asked, not the browser: only an address it has verified counts.
@@ -126,7 +129,7 @@ export const verifySchoolEmail = async (user: Student & { clerkId: string }, ema
     throw badRequest('email_unverified', 'Enter the code we sent to your school email first.')
 
   const schoolEmail = normalizeEmail(email)
-  await prisma.$transaction(async (tx) => {
+  const approved = await prisma.$transaction(async (tx) => {
     // Always in this order, so two requests can't wait on each other.
     await lock(tx, user.id)
     await lock(tx, schoolEmail)
@@ -139,11 +142,14 @@ export const verifySchoolEmail = async (user: Student & { clerkId: string }, ema
       where: { userId: user.id, status: 'PENDING' },
       data: { status: 'REJECTED', reason: 'Verified by school email instead.', reviewedAt: now },
     })
-    await tx.studentVerification.create({
+    const row = await tx.studentVerification.create({
       data: { userId: user.id, method: 'EMAIL', status: 'APPROVED', school: school.name, schoolEmail, reviewedAt: now, expiresAt },
     })
     await tx.user.update({ where: { id: user.id }, data: { studentUntil: expiresAt } })
+    return { id: row.id, expiresAt }
   })
+  // Not waited for: they're approved either way.
+  void sendEmail(user.email, approvedEmail(school.name, approved.expiresAt), `student-${approved.id}-approved`)
 }
 
 /** Puts a document in R2 and in the admin dashboard's queue. */
@@ -175,9 +181,9 @@ export const submitDocument = async (user: Student, school: string, bytes: Uint8
 
 /** Approves or turns down a waiting document, or takes an approved year back. */
 export const reviewStudent = async (id: string, decision: { status: 'APPROVED' | 'REJECTED' | 'REVOKED'; reason: string | null }) => {
-  const found = await prisma.studentVerification.findUnique({ where: { id }, select: { userId: true } })
+  const found = await prisma.studentVerification.findUnique({ where: { id }, select: { userId: true, user: { select: { email: true } } } })
   if (!found) throw notFoundError('Not found')
-  return prisma.$transaction(async (tx) => {
+  const reviewed = await prisma.$transaction(async (tx) => {
     await lock(tx, found.userId)
     const row: StudentVerification = await tx.studentVerification.findUniqueOrThrow({ where: { id } })
     const from = decision.status === 'REVOKED' ? 'APPROVED' : 'PENDING'
@@ -192,6 +198,12 @@ export const reviewStudent = async (id: string, decision: { status: 'APPROVED' |
     if (decision.status === 'REVOKED') await tx.user.update({ where: { id: row.userId }, data: { studentUntil: null } })
     return tx.studentVerification.update({ where: { id }, data: { status: decision.status, reason: decision.reason, reviewedAt: now } })
   })
+  // Not waited for: the decision stands either way.
+  if (reviewed.status === 'APPROVED' && reviewed.expiresAt)
+    void sendEmail(found.user.email, approvedEmail(reviewed.school, reviewed.expiresAt), `student-${id}-approved`)
+  if (reviewed.status === 'REJECTED')
+    void sendEmail(found.user.email, rejectedEmail(reviewed.school, reviewed.reason), `student-${id}-rejected`)
+  return reviewed
 }
 
 /** A request's document, or null when it has none (or it's gone). */

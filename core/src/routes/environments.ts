@@ -2,6 +2,7 @@ import { json, Router } from 'express'
 import { z } from 'zod'
 import { requireAuth } from '../middleware/auth.js'
 import { ENVIRONMENT_LIMIT } from '../middleware/body-limit.js'
+import { saveNewEnvironment } from '../services/environment-snapshots.js'
 import { BRANCH_PATTERN, REPO_PATTERN } from '../services/github-service.js'
 import {
   createEnvironment,
@@ -29,6 +30,7 @@ const envVarName = z.string().regex(ENV_VAR_NAME, 'Invalid variable name.').max(
 const repoKey = (valid: (key: string) => boolean, message: string) => z.string().max(512).refine(valid, message)
 const fields = {
   name: z.string().trim().max(80),
+  /** None: tasks start in an empty project. */
   repos: z
     .array(
       z.object({
@@ -36,12 +38,12 @@ const fields = {
         baseBranch: z.string().regex(BRANCH_PATTERN, 'Invalid branch name.').nullable(),
       }),
     )
-    .min(1, 'Add a repository.')
     .max(MAX_REPOS, `Up to ${MAX_REPOS} repositories.`),
   setupScript: script,
   updateScript: script,
   startScript: script,
   newBranchPerTask: z.boolean(),
+  startDuringSetup: z.boolean(),
   /** Each repo's own scripts: "owner/name" at its root, "owner/name#core" in that folder. */
   repoScripts: z
     .record(
@@ -76,12 +78,15 @@ environmentsRouter.post('/', configJson, async (req, res) => {
       updateScript: fields.updateScript.optional(),
       startScript: fields.startScript.optional(),
       newBranchPerTask: fields.newBranchPerTask.optional(),
+      startDuringSetup: fields.startDuringSetup.optional(),
       repoScripts: fields.repoScripts.optional(),
       envVars: fields.envVars.optional(),
       repoEnvVars: fields.repoEnvVars.optional(),
     })
     .parse(req.body)
-  res.status(201).json({ data: toEnvironmentDto(await createEnvironment(req.user!.id, body)) })
+  const environment = await createEnvironment(req.user!.id, body)
+  void saveNewEnvironment(environment).catch((error: unknown) => console.warn('[environment] not saved ahead', environment.id, error))
+  res.status(201).json({ data: toEnvironmentDto(environment) })
 })
 
 environmentsRouter.get('/:id', async (req, res) => {
@@ -107,6 +112,7 @@ environmentsRouter.patch('/:id', configJson, async (req, res) => {
       updateScript: fields.updateScript.optional(),
       startScript: fields.startScript.optional(),
       newBranchPerTask: fields.newBranchPerTask.optional(),
+      startDuringSetup: fields.startDuringSetup.optional(),
       repoScripts: fields.repoScripts.optional(),
       envVars: fields.envVars.optional(),
       repoEnvVars: fields.repoEnvVars.optional(),

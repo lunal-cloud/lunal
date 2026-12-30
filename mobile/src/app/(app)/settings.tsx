@@ -35,14 +35,13 @@ import { apiErrorMessage } from '@/lib/api'
 import { confirmWithApple } from '@/lib/appleAccount'
 import { themeById } from '@/lib/colorThemes'
 import { confirmDestructive, notify } from '@/lib/feedback'
+import { DISCORD, REPO } from '@/lib/community'
 import { openPage, PRIVACY_URL, TERMS_URL } from '@/lib/legal'
 import { ACCESS_OPTIONS, APPEARANCE_OPTIONS, useAccessMode, useAppearance, useColorTheme } from '@/lib/prefs'
 import { useColors } from '@/lib/theme'
 
 const SUPPORT_EMAIL = 'therinkit@gmail.com'
 const SUPPORT_X = 'https://x.com/damngruz'
-const SUPPORT_DISCORD = 'https://discord.gg/3jJSy3HWX9'
-const REPO = 'https://github.com/lunal-cloud/lunal'
 
 /** Settings: you, then a card per group, a line a row, each saying what it's on now. */
 export default function Settings() {
@@ -145,6 +144,18 @@ export default function Settings() {
         ) : null}
       </Section>
 
+      {/* Ours only: development builds, and admins in the released app. */}
+      {(__DEV__ || me.role === 'ADMIN') && (
+        <Section title="Testing">
+          <Row
+            first
+            title="Try onboarding"
+            tile={<IconTile ios="play" md="play_arrow" />}
+            onPress={() => router.push({ pathname: '/onboarding', params: { trial: '1' } })}
+          />
+        </Section>
+      )}
+
       <View style={styles.help}>
         <Section title="Help">
           <Row
@@ -168,16 +179,12 @@ export default function Settings() {
             icon={<Icon ios="envelope" md="mail" size={20} color={c.foreground} />}
             onPress={() => openLink(`mailto:${SUPPORT_EMAIL}`, `Write to ${SUPPORT_EMAIL}.`)}
           />
-          <LinkBox
-            label="Discord"
-            icon={<PlaceIcon place="discord" size={20} color={c.foreground} />}
-            onPress={() => openLink(SUPPORT_DISCORD)}
-          />
+          <LinkBox label="Discord" icon={<PlaceIcon place="discord" size={20} color={c.foreground} />} onPress={() => openLink(DISCORD)} />
           <LinkBox label="X" icon={<PlaceIcon place="x" size={18} color={c.foreground} />} onPress={() => openLink(SUPPORT_X)} />
           <LinkBox
             label="GitHub"
             icon={<GitHubIcon size={20} color={c.foreground} />}
-            onPress={() => void WebBrowser.openBrowserAsync(REPO)}
+            onPress={() => void WebBrowser.openBrowserAsync(`https://github.com/${REPO}`)}
           />
         </View>
       </View>

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import ConnectProviderDialog from '@/components/providers/ConnectProviderDialog'
 import { ConnectorSection, SandboxList, type DialogState } from '@/components/providers/Connectors'
-import { rowsClass, SettingsFrame, SettingsSection } from '@/components/settings/SettingsFrame'
+import { rowsClass, SettingRow, SettingsFrame, SettingsSection } from '@/components/settings/SettingsFrame'
 import { DurationSetting } from '@/components/settings/settingsParts'
 import { EmptyState } from '@/components/ui/Card'
 import SaveBar from '@/components/ui/SaveBar'
@@ -124,6 +124,35 @@ export default function SandboxesSettings() {
                 </PhoneText>
               }
             />
+          </div>
+        </SettingsSection>
+      )}
+
+      {tab === 'settings' && draft.settings && (
+        <SettingsSection title="Faster starts" description="On your own provider account, for a few minutes at a time." className="mt-10">
+          <div className={rowsClass}>
+            <SettingRow
+              title="Get ready ahead"
+              description={
+                <PhoneText phone="Starts or wakes a task’s sandbox while you type, and saves each environment once it’s set up.">
+                  Starts a new task's sandbox while you're still typing it, and lets it go after 5 minutes if you don't send it. Typing in a
+                  task you have wakes its sandbox and starts its agent, and opening its desktop page gets the desktop ready. Environments
+                  with a setup script are saved once they're set up, where the provider can, so new tasks start with everything installed.
+                </PhoneText>
+              }
+            >
+              <Segmented<'on' | 'off'>
+                label="Get ready ahead"
+                fill
+                size="sm"
+                value={draft.settings.prepareAhead ? 'on' : 'off'}
+                onChange={(value) => draft.change({ prepareAhead: value === 'on' })}
+                options={[
+                  { value: 'on', label: 'On' },
+                  { value: 'off', label: 'Off' },
+                ]}
+              />
+            </SettingRow>
           </div>
         </SettingsSection>
       )}

@@ -14,7 +14,17 @@ import type {
   TodoItem,
 } from '@lunal/shared'
 import { VERSION } from '../config.ts'
-import { promptText, reason, Requests, type Driver, type DriverFactory, type Emit, type RunOutcome, type RunRequest } from './driver.ts'
+import {
+  afterwards,
+  promptText,
+  reason,
+  Requests,
+  type Driver,
+  type DriverFactory,
+  type Emit,
+  type RunOutcome,
+  type RunRequest,
+} from './driver.ts'
 import { LineRpc, RpcError, spawnAgent } from './line-rpc.ts'
 import { describeLunalTool, goesAhead, lunalStep, SERVER } from './lunal-tools.ts'
 import { ToolBridge } from './tool-bridge.ts'
@@ -173,6 +183,7 @@ export const codexDriver: DriverFactory = (setup) => {
   let emit: Emit = () => {}
   let access: AccessMode = 'full'
   let turnId: string | null = null
+  let stopping = false
   /** Steers sent so far, to name their images. */
   let steers = 0
   /** MCP tools asked about so far, to name the requests. */
@@ -438,7 +449,7 @@ export const codexDriver: DriverFactory = (setup) => {
   }
 
   /** The thread this conversation uses: the one to continue, or a new one. */
-  const thread = async (request: RunRequest) => {
+  const thread = async (request: Pick<RunRequest, 'access' | 'model'>) => {
     const policy = POLICY[request.access]
     const bridge = await tools.command()
     const config = bridge ? { [`mcp_servers.${SERVER}`]: { ...bridge, tool_timeout_sec: 120 } } : undefined
@@ -525,6 +536,7 @@ export const codexDriver: DriverFactory = (setup) => {
       steps = new Map()
       todoOpen = false
       turnId = null
+      stopping = false
       const outcome = new Promise<RunOutcome>((resolve) => {
         finish = (value) => {
           finish = null
@@ -538,22 +550,35 @@ export const codexDriver: DriverFactory = (setup) => {
         await thread(request)
         if (firstThread || threadId !== setup.sessionId) emit({ type: 'run.session', sessionId: threadId! })
         const policy = POLICY[request.access]
+        const input = [...(await textInputs(request.parts)), ...(await imageInputs(request.parts, request.runId))]
+        // Stopped before there was a turn to stop.
+        if (stopping) throw new Error('Stopped.')
         const started = await rpc!.request<{ turn: { id: string } }>('turn/start', {
           threadId,
-          input: [...(await textInputs(request.parts)), ...(await imageInputs(request.parts, request.runId))],
+          input,
           model: request.model,
           effort: request.effort,
           approvalPolicy: policy.approvalPolicy,
           sandboxPolicy: policy.sandboxPolicy,
         })
         turnId = started.turn.id
+        if (stopping) driver.stop()
       } catch (error) {
-        finish?.({ result: 'failed', error: reason(error) })
+        finish?.(stopping ? { result: 'stopped' } : { result: 'failed', error: reason(error) })
       }
       const result = await outcome
       requests.drop()
-      await Promise.all([readLimits(), readModels()])
+      afterwards(readLimits(), readModels())
       return result
+    },
+    async warm(request) {
+      emit = request.emit
+      access = request.access
+      if (!rpc || !ready) ready = start()
+      await ready
+      // A thread to continue is loaded now. A new one is quick, and starts with its first turn.
+      if (threadId) await thread(request)
+      await readSkills()
     },
     async steer(parts) {
       if (!rpc || !threadId || !turnId || !finish) return false
@@ -568,9 +593,10 @@ export const codexDriver: DriverFactory = (setup) => {
       }
     },
     stop() {
+      stopping = true
       requests.drop()
+      // Its turn may be on its way: stopped once it has a name (run).
       if (rpc && threadId && turnId) void rpc.request('turn/interrupt', { threadId, turnId }).catch(() => {})
-      else finish?.({ result: 'stopped' })
     },
     reply(requestId, reply) {
       requests.answer(requestId, reply)

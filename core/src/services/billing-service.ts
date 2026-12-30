@@ -11,7 +11,8 @@ import { prisma } from '../lib/prisma.js'
  *   order.paid      the license's order: grant it
  *   order.refunded  a full refund of that order: take it back
  *
- * It can also be bought in the iOS app (apple-purchase-service.ts).
+ * It can also be bought in the iOS app (apple-purchase-service.ts) and the
+ * Android app (google-purchase-service.ts).
  * Verified students have it free for a year at a time (student-service.ts).
  *
  * Without Polar configured, or with BILLING_ENABLED=false, billing is off and
@@ -255,10 +256,10 @@ const revokeLicense = async (order: PolarOrder) => {
   // A partial refund keeps the license.
   if (order.status !== 'refunded') return
   const { count } = await prisma.user.updateMany({
-    where: { selfHostOrderId: order.id, appleTransactionId: null },
+    where: { selfHostOrderId: order.id, appleTransactionId: null, googlePurchaseToken: null },
     data: { selfHostLicensedAt: null, selfHostOrderId: null },
   })
-  // Bought in the iOS app too: that one still counts.
+  // Bought in the phone app too: that one still counts.
   await prisma.user.updateMany({ where: { selfHostOrderId: order.id }, data: { selfHostOrderId: null } })
   if (count) console.log(`[polar] license refunded (order ${order.id})`)
 }

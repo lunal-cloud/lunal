@@ -1,6 +1,7 @@
 import { MuseCapabilityNotGrantedError, MuseClient, type Session, type Turn } from '@muse-code/sdk'
 import type { AccessMode, AgentLimits, AgentModel, PromptPart, StepBody, StepKind, TodoItem } from '@lunal/shared'
 import {
+  afterwards,
   historyPreamble,
   promptText,
   reason,
@@ -219,6 +220,28 @@ export const museDriver: DriverFactory = (setup) => {
       ? 'Meta rejected the API key. Check it in Settings.'
       : (message ?? 'the turn failed.')
 
+  /** After a run, the account's limits. */
+  const readLimits = async () => {
+    const usage = await Promise.race([client?.readUsage().catch(() => null), Bun.sleep(5_000).then(() => null)])
+    const limits = limitsOf(usage?.usage)
+    if (limits) emit({ type: 'limits', limits })
+  }
+
+  /** Once per conversation: the models this account can use. */
+  const readModels = async () => {
+    if (modelsRead || !client) return
+    modelsRead = true
+    const listed = await Promise.race([client.listModels().catch(() => null), Bun.sleep(5_000).then(() => null)])
+    const models: AgentModel[] = (listed?.models ?? []).map((model) => ({
+      id: model.modelId,
+      label: model.displayLabel || model.modelId,
+      description: model.description || undefined,
+      efforts: model.reasoningEffortVariants?.map((variant) => String(variant.tier)) ?? [],
+      defaultEffort: model.defaultReasoningEffort ? String(model.defaultReasoningEffort) : undefined,
+    }))
+    if (models.length) emit({ type: 'models', models })
+  }
+
   const open = async (model: string | undefined) => {
     const museBin = findCommand('muse', setup.env.PATH)
     if (!museBin) throw new Error('Muse Code isn’t installed in the sandbox.')
@@ -287,8 +310,11 @@ export const museDriver: DriverFactory = (setup) => {
         if (request.model) await current.setModel({ modelId: request.model }).catch(() => {})
         const input = inputOf(request.parts, lostHistory ? historyPreamble(lostHistory) : '')
         lostHistory = null
+        // Stopped before there was a turn to stop.
+        if (stopping) throw new Error('Stopped.')
         turn = await current.sendUserTurn({ input, ...(request.effort ? { reasoningEffort: request.effort as never } : {}) })
         const live = turn
+        if (stopping) driver.stop()
         const deltas = (async () => {
           for await (const delta of live.deltas()) onDelta(delta)
         })().catch(() => {})
@@ -323,23 +349,14 @@ export const museDriver: DriverFactory = (setup) => {
       }
       turn = null
       for (const id of steps.keys()) closeStep(id, outcome.result === 'done' ? 'ok' : 'failed')
-      const usage = await Promise.race([client?.readUsage().catch(() => null), Bun.sleep(5_000).then(() => null)])
-      const limits = limitsOf(usage?.usage)
-      if (limits) emit({ type: 'limits', limits })
-      if (!modelsRead && client) {
-        modelsRead = true
-        const listed = await Promise.race([client.listModels().catch(() => null), Bun.sleep(5_000).then(() => null)])
-        const models: AgentModel[] = (listed?.models ?? []).map((model) => ({
-          id: model.modelId,
-          label: model.displayLabel || model.modelId,
-          description: model.description || undefined,
-          efforts: model.reasoningEffortVariants?.map((variant) => String(variant.tier)) ?? [],
-          defaultEffort: model.defaultReasoningEffort ? String(model.defaultReasoningEffort) : undefined,
-        }))
-        if (models.length) emit({ type: 'models', models })
-      }
       requests.drop()
+      afterwards(readLimits(), readModels())
       return outcome
+    },
+    async warm(request) {
+      emit = request.emit
+      access = request.access
+      if (!session) await open(request.model)
     },
     async steer(parts) {
       const live = turn

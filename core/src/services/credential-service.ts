@@ -468,18 +468,29 @@ export const deleteCredential = async (
   const credential = await getCredential(userId, id)
   const active = await prisma.sandbox.findMany({
     where: { credentialId: id, status: { in: [...ACTIVE_STATUSES] } },
-    select: { id: true },
+    select: { id: true, purpose: true },
   })
 
   if (active.length > 0) {
-    if (!options.destroySandboxes) {
-      throw conflict(
-        'credential_in_use',
-        `${active.length} sandbox${active.length === 1 ? ' is' : 'es are'} still running on this credential.`,
-      )
+    // Ones Lunal has going for no task aren't worth asking about.
+    const asked = active.filter((sandbox) => !sandbox.purpose).length
+    if (asked && !options.destroySandboxes) {
+      throw conflict('credential_in_use', `${asked} sandbox${asked === 1 ? ' is' : 'es are'} still running on this credential.`)
     }
     // Sequential keeps us well inside provider rate limits.
     for (const sandbox of active) await destroySandbox(userId, sandbox.id)
+  }
+
+  // What was saved in the account for the user's environments: without the key, nothing could delete it.
+  const saved = await prisma.environmentSnapshot.findMany({
+    where: { credentialId: id, externalId: { not: null } },
+    select: { externalId: true },
+  })
+  const provider = saved.length ? getProvider(credential.provider) : undefined
+  for (const { externalId } of saved) {
+    await provider
+      ?.deleteSnapshot?.(revealCredentials(credential), externalId!)
+      .catch((error: unknown) => console.warn('[credential] snapshot not deleted', id, error instanceof Error ? error.message : error))
   }
 
   await prisma.providerCredential.delete({ where: { id: credential.id } })

@@ -32,7 +32,7 @@ export interface RepoScripts {
 export interface Environment {
   id: string
   name: string
-  /** In order; each is cloned into its own folder. */
+  /** In order; each is cloned into its own folder. None: its tasks start in an empty project, without GitHub. */
   repos: EnvironmentRepo[]
   setupScript: string
   updateScript: string
@@ -40,6 +40,8 @@ export interface Environment {
   startScript: string
   /** Each task gets a branch of its own; otherwise the agent works on the base branch and pushes straight to it. */
   newBranchPerTask: boolean
+  /** The agent starts while the setup and update scripts still run; otherwise once they're done. */
+  startDuringSetup: boolean
   /** Each repo's own scripts, run in its folder: { "owner/name": { setup, update, start } }. */
   repoScripts: Record<string, RepoScripts>
   /** Variable names; values come from /environments/:id/env-vars, when shown. */
@@ -58,12 +60,30 @@ export interface EnvironmentInput {
   updateScript?: string
   startScript?: string
   newBranchPerTask?: boolean
+  startDuringSetup?: boolean
   /** Replaces each repo's own scripts. */
   repoScripts?: Record<string, RepoScripts>
   /** Replaces the variables; null keeps a saved value. */
   envVars?: Record<string, string | null>
   /** Replaces each repo's own variables, by "owner/name"; null keeps a saved value. */
   repoEnvVars?: Record<string, Record<string, string | null>>
+}
+
+export const EMPTY_PROJECT = 'Empty project'
+
+/** Its tasks start in an empty folder on the sandbox: no repo, so no GitHub either. */
+export const isEmptyProject = (environment: Pick<Environment, 'repos'>) => environment.repos.length === 0
+
+/** What an environment's tasks start from, on one line: its repos, or that it has none. */
+export const startsFrom = (environment: Pick<Environment, 'repos'>) =>
+  isEmptyProject(environment) ? 'No repo' : environment.repos.map((repo) => repo.fullName).join(', ')
+
+/** A name for a new empty project that no other environment has. */
+export const emptyProjectName = (environments: Pick<Environment, 'name'>[]) => {
+  const taken = new Set(environments.map((e) => e.name))
+  let name = EMPTY_PROJECT
+  for (let n = 2; taken.has(name); n++) name = `${EMPTY_PROJECT} ${n}`
+  return name
 }
 
 const LIST_KEY = ['environments'] as const
@@ -109,6 +129,18 @@ export const useCreateEnvironment = () => {
       (await api.post('/environments', input, { timeout: 60_000 })).data.data as Environment,
     onSuccess: store,
   })
+}
+
+/** The environment for starting without a repo: the one there is, or a new one. */
+export const useEmptyProject = () => {
+  const environments = useEnvironments()
+  const create = useCreateEnvironment()
+  const existing = environments.data?.find(isEmptyProject)
+  return {
+    existing,
+    pending: create.isPending,
+    open: async () => existing ?? create.mutateAsync({ name: emptyProjectName(environments.data ?? []), repos: [] }),
+  }
 }
 
 export const useUpdateEnvironment = (id: string) => {

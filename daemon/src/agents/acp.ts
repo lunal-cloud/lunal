@@ -177,6 +177,7 @@ export const acpDriver =
     let sessionId: string | null = null
     /** The conversation, for the next prompt, when the session couldn't be loaded. */
     let lostHistory: string | null = null
+    let stopping = false
     let modes: { id: string; name: string }[] = []
     let currentMode: string | null = null
     let canLoad = false
@@ -574,6 +575,7 @@ export const acpDriver =
         ours = new Set()
         streaming = null
         todoId = null
+        stopping = false
         let session = sessionId
         try {
           if (!rpc || !ready) ready = start()
@@ -583,6 +585,8 @@ export const acpDriver =
           session = sessionId
           await applyAccess(request.access)
           if (request.model) await setModel(request.model)
+          // Stopped before there was a turn to stop.
+          if (stopping) return { result: 'stopped' }
           const preamble: Json[] = lostHistory ? [{ type: 'text', text: historyPreamble(lostHistory) }] : []
           lostHistory = null
           const prompt = preamble.concat(blocksOf(request.parts))
@@ -607,6 +611,15 @@ export const acpDriver =
           // Steers the agent never asked for: the run's next turn.
           for (const item of midTurn.splice(0)) item.settle(false)
         }
+      },
+      async warm(request) {
+        emit = request.emit
+        access = request.access
+        if (!rpc || !ready) ready = start()
+        await ready
+        if (sessionId) return
+        await openSession()
+        emit({ type: 'run.session', sessionId: sessionId! })
       },
       async steer(parts) {
         if (!rpc || !sessionId || !finish) return false
@@ -649,6 +662,7 @@ export const acpDriver =
         }
       },
       stop() {
+        stopping = true
         requests.drop()
         if (rpc && sessionId) rpc.notify('session/cancel', { sessionId })
         else finish?.({ result: 'stopped' })

@@ -11,6 +11,7 @@ import {
   type StepKind,
 } from '@lunal/shared'
 import {
+  afterwards,
   DISCOVER_WAIT_MS,
   reason,
   Requests,
@@ -211,6 +212,8 @@ export const queryDriver =
     let stopping = false
     /** The run's steers no result has taken in yet, by uuid. */
     let steered = new Set<string>()
+    /** The message the turn was last cut short for, until a result has taken it in: the cut's own result ends nothing. */
+    let cut: { uuid: string; parts: PromptPart[] } | null = null
     /** What the latest model call put in the context window. */
     let contextTokens = 0
     let steps = new Map<string, StepKind>()
@@ -368,7 +371,9 @@ export const queryDriver =
             const id = str(block.tool_use_id)
             const kind = steps.get(id)
             if (!kind) continue
-            const text = resultText(block.content)
+            // Cut off by the user (a stop, or a message sent now): the SDK words that as them refusing the tool.
+            const cutOff = (stopping || !!cut) && block.is_error === true && /user doesn['’]t want to/i.test(resultText(block.content))
+            const text = cutOff ? '' : resultText(block.content)
             if (text && (kind === 'shell' || kind === 'tool' || kind === 'delegate'))
               emit({ type: 'step.update', stepId: id, body: { kind, output: text } })
             const refused = block.is_error === true && /denied|rejected|said no|permission/i.test(text)
@@ -376,7 +381,7 @@ export const queryDriver =
               type: 'step.close',
               stepId: id,
               state: block.is_error === true ? (refused ? 'refused' : 'failed') : 'ok',
-              error: block.is_error === true && !refused ? text.slice(0, 500) : undefined,
+              error: block.is_error === true && !refused && text ? text.slice(0, 500) : undefined,
             })
           }
           return
@@ -405,6 +410,16 @@ export const queryDriver =
             str(message.user_message_uuid),
           ]
           for (const uuid of taken) steered.delete(uuid)
+          if (cut && !stopping && message.subtype === 'error_during_execution') {
+            // Cut short, as asked: the agent goes on with what's waiting. If the message itself was caught in it, it goes again.
+            if (!steered.has(cut.uuid)) {
+              const { parts } = cut
+              cut = null
+              add(parts)
+            }
+            return
+          }
+          if (cut && !steered.has(cut.uuid)) cut = null
           // Steers this cycle didn't take in run as the next cycle: the run goes on for them. (A CLI whose
           // results don't say which messages they took gives no way to tell: its run ends here.)
           const tracked = Array.isArray(message.user_message_uuids) || typeof message.user_message_uuid === 'string'
@@ -427,7 +442,7 @@ export const queryDriver =
     }
 
     /** Opens the conversation: the SDK starts the sandbox's agent CLI and reads messages from the inbox. */
-    const start = (request: RunRequest) => {
+    const start = (request: Omit<RunRequest, 'runId' | 'parts'>) => {
       effort = request.effort
       mode = agent.modes[request.access]
       model = request.model ?? null
@@ -525,12 +540,28 @@ export const queryDriver =
       if (models.length) emit({ type: 'models', models })
     }
 
+    /** Gives the running turn more. */
+    const add = (parts: PromptPart[], priority: 'next' | 'later' = 'next') => {
+      const uuid = crypto.randomUUID()
+      steered.add(uuid)
+      conversation?.inbox.push({
+        type: 'user',
+        message: { role: 'user', content: contentOf(parts) },
+        parent_tool_use_id: null,
+        session_id: sessionId ?? '',
+        uuid,
+        priority,
+      })
+      return uuid
+    }
+
     const driver: Driver = {
       async run(request) {
         emit = request.emit
         access = request.access
         stopping = false
         steered = new Set()
+        cut = null
         steps = new Map()
         blocks = new Map()
         const outcome = new Promise<RunOutcome>((resolve) => {
@@ -554,35 +585,46 @@ export const queryDriver =
               model = request.model
             }
           }
-          conversation?.inbox.push({
-            type: 'user',
-            message: { role: 'user', content: contentOf(request.parts) },
-            parent_tool_use_id: null,
-            session_id: sessionId ?? '',
-          })
+          // Stopped before it had anything to stop.
+          if (stopping) finish?.({ result: 'stopped' })
+          else
+            conversation?.inbox.push({
+              type: 'user',
+              message: { role: 'user', content: contentOf(request.parts) },
+              parent_tool_use_id: null,
+              session_id: sessionId ?? '',
+            })
         } catch (error) {
           finish?.({ result: 'failed', error: reason(error) })
         }
         const result = await outcome
         requests.drop()
-        await Promise.all([readPlanLimits(), readModels(), readCommands()])
+        afterwards(readPlanLimits(), readModels(), readCommands())
         return result
+      },
+      async warm(request) {
+        // With an empty inbox: the CLI loads, picks its session up, and waits.
+        if (conversation) return
+        emit = request.emit
+        access = request.access
+        start(request)
       },
       async steer(parts) {
         if (!agent.steers || !finish || !conversation || stopping) return false
-        const uuid = crypto.randomUUID()
-        steered.add(uuid)
         // While the agent waits on the user, "next" would cancel that wait: it goes after the turn then.
-        conversation.inbox.push({
-          type: 'user',
-          message: { role: 'user', content: contentOf(parts) },
-          parent_tool_use_id: null,
-          session_id: sessionId ?? '',
-          uuid,
-          priority: requests.open ? 'later' : 'next',
-        })
+        add(parts, requests.open ? 'later' : 'next')
         return true
       },
+      interject: agent.steers
+        ? async (parts) => {
+            if (!finish || !conversation || stopping) return false
+            requests.drop()
+            // The cut first, so it can't catch the message. What was sent before stays queued, and is read with it.
+            void conversation.query.interrupt().catch(() => {})
+            cut = { uuid: add(parts), parts }
+            return true
+          }
+        : undefined,
       stop() {
         stopping = true
         requests.drop()
@@ -599,7 +641,7 @@ export const queryDriver =
       async discover(report) {
         emit = report
         // Opened with nothing in its inbox: the agent starts and answers questions, but has no turn to take.
-        if (!conversation) start({ runId: 'discover', parts: [], access: 'plan', emit: report })
+        if (!conversation) start({ access: 'plan', emit: report })
         // A cold start (the CLI loading, signing in) takes longer than a warm conversation's answer.
         await Promise.all([readModels(DISCOVER_WAIT_MS), readCommands(DISCOVER_WAIT_MS)])
       },

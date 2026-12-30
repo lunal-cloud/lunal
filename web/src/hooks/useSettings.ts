@@ -6,6 +6,8 @@ export interface Settings {
   sandboxIdleMinutes: number
   /** Days a paused sandbox is kept after its last use before it's deleted. */
   sandboxDeleteDays: number
+  /** Lunal may use the sandbox provider before a task asks for it, so tasks start faster. */
+  prepareAhead: boolean
   /** Work is saved before an unused sandbox is deleted, and restored on the next message. */
   snapshotsEnabled: boolean
   /** What new tasks start with. Null = the first agent key / the agent's default. */
@@ -40,7 +42,7 @@ export const useUpdateSettings = () => {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async (
-      input: Partial<Pick<Settings, 'sandboxIdleMinutes' | 'sandboxDeleteDays' | 'keybindings' | 'branchPrefix'>> & {
+      input: Partial<Pick<Settings, 'sandboxIdleMinutes' | 'sandboxDeleteDays' | 'prepareAhead' | 'keybindings' | 'branchPrefix'>> & {
         defaults?: Partial<Settings['defaults']>
       },
     ) => (await api.patch('/settings', input)).data.data as Settings,

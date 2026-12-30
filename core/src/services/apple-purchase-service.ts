@@ -84,7 +84,7 @@ export const claimApplePurchase = async (user: { id: string; selfHostLicensedAt:
   if (!owner) console.log(`[apple] license granted to ${user.id}`)
 }
 
-/** Apple's server notifications (V2): a refund takes the plan back, unless it was also bought on the web. */
+/** Apple's server notifications (V2): a refund takes the plan back, unless it was also bought elsewhere. */
 export const processAppleNotification = async (signedPayload: string) => {
   const event = await readSigned((verifier) => verifier.verifyAndDecodeNotification(signedPayload))
   if (event.notificationType !== NotificationTypeV2.REFUND && event.notificationType !== NotificationTypeV2.REVOKE) return
@@ -97,10 +97,10 @@ export const processAppleNotification = async (signedPayload: string) => {
 /** Takes back the plan a refunded purchase gave. Doing it again changes nothing. */
 export const takeBackApplePurchase = async (id: string) => {
   const { count } = await prisma.user.updateMany({
-    where: { appleTransactionId: id, selfHostOrderId: null },
+    where: { appleTransactionId: id, selfHostOrderId: null, googlePurchaseToken: null },
     data: { appleTransactionId: null, selfHostLicensedAt: null },
   })
-  // Bought on the web too: that one still counts.
+  // Bought on the web or on Android too: that one still counts.
   await prisma.user.updateMany({ where: { appleTransactionId: id }, data: { appleTransactionId: null } })
   if (count) console.log(`[apple] license refunded (purchase ${id})`)
 }

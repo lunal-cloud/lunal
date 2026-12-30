@@ -5,7 +5,8 @@
 # sandboxes that lack it or run an older one (core/src/services/daemon-binary.ts).
 # Needs the R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET
 # secrets for that; without them only the image is built. Runs when the daemon
-# or the image changes, or by hand.
+# or the image changes, by hand, and twice a week: the agents in the image are
+# updated in each new sandbox once they're a week old, which is slow.
 name: Sandbox image
 
 on:
@@ -17,6 +18,8 @@ on:
       - core/sandbox-image/**
       - .github/workflows/sandbox-image.yml
       - .github/scripts/check-sandbox-revision.sh
+  schedule:
+    - cron: '23 4 * * 1,4'
   workflow_dispatch:
 
 concurrency:
@@ -143,12 +146,17 @@ jobs:
             type=raw,value=latest
             type=sha,format=short
 
+      # The same from Monday to Wednesday, and from Thursday on: builds in between reuse the agents' layer.
+      - id: agents
+        run: echo "of=$(date -u +%G-%V)-$(( $(date -u +%u) >= 4 ))" >> "$GITHUB_OUTPUT"
+
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: core/sandbox-image/Dockerfile
           platforms: linux/amd64
           push: true
+          build-args: AGENTS_OF=${{ steps.agents.outputs.of }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

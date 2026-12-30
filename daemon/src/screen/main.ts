@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { serveScreen, WINDOWS_SOURCE } from './server.ts'
+import { encoding, WINDOWS_SOURCE } from './encoding.ts'
+import { serveScreen } from './server.ts'
+import { CAPTURE_ARG } from './windows-capture.ts'
 import { windowsControls } from './windows-input.ts'
 
 /*
@@ -15,11 +17,14 @@ export const SCREEN_ARG = 'lunal-screen-1'
 export const runScreen = async () => {
   const [folder, port] = process.argv.slice(3)
   if (process.platform !== 'win32' || !folder || !port) process.exit(2)
+  const ffmpeg = join(folder, 'ffmpeg.exe')
   serveScreen({
     port: Number(port),
     authorization: readFileSync(join(folder, 'authorization'), 'utf8').trim(),
-    ffmpeg: join(folder, 'ffmpeg.exe'),
-    source: WINDOWS_SOURCE,
+    captures: [
+      [process.execPath, CAPTURE_ARG, ffmpeg],
+      [ffmpeg, ...encoding(WINDOWS_SOURCE)],
+    ],
     controls: await windowsControls(),
   })
 }

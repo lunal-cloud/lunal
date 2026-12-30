@@ -32,6 +32,7 @@ import { buttonClass, fieldClass } from '@/components/ui/classes'
 import { cx } from '@/components/ui/cx'
 import { useGithubRepos, useGithubStatus, useRepoBranches } from '@/hooks/useGithub'
 import {
+  EMPTY_PROJECT,
   useCreateEnvironment,
   useDeleteEnvironment,
   useEnvironment,
@@ -103,6 +104,7 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
   const [updateScript, setUpdateScript] = useState(environment?.updateScript ?? '')
   const [startScript, setStartScript] = useState(environment?.startScript ?? '')
   const [newBranchPerTask, setNewBranchPerTask] = useState(environment?.newBranchPerTask ?? false)
+  const [startDuringSetup, setStartDuringSetup] = useState(environment?.startDuringSetup ?? false)
   // Each repo's own scripts, run in its folder; and which scripts the boxes show ('' the environment's).
   const [repoScripts, setRepoScripts] = useState<Record<string, RepoScripts>>(environment?.repoScripts ?? {})
   const [scriptFor, setScriptFor] = useState('')
@@ -143,7 +145,10 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
       cancelled = true
     }
   }, [environment?.id, environment?.envVarNames, environment?.repoEnvVarNames])
-  const formKey = environmentKey({ name, repoRows, setupScript, updateScript, startScript, newBranchPerTask, repoScripts, vars }, savedVars)
+  const formKey = environmentKey(
+    { name, repoRows, setupScript, updateScript, startScript, newBranchPerTask, startDuringSetup, repoScripts, vars },
+    savedVars,
+  )
   const [startKey] = useState(formKey)
   const changed = !!environment && formKey !== startKey
   // Values are hidden until you show them, one row at a time.
@@ -173,7 +178,7 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
   const scriptTarget = scriptPlaces.includes(scriptFor) ? scriptFor : ''
   // In plain words: "Whole environment", "furlo" (the whole repo), "furlo › core" (a folder in it).
   const scriptLabel = (key: string) => {
-    if (!key) return repoNames.length > 1 ? 'Whole environment' : (repoNames[0]?.split('/')[1] ?? 'Repo')
+    if (!key) return repoNames.length > 1 ? 'Whole environment' : (repoNames[0]?.split('/')[1] ?? 'Project')
     const [repo = '', folder] = key.split('#')
     const name = repo.split('/')[1] ?? repo
     return folder ? `${name} › ${folder.split('/').join(' › ')}` : name
@@ -186,6 +191,11 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
   }
   const hasScripts = (key: string) =>
     !!(repoScripts[key]?.setup.trim() || repoScripts[key]?.update.trim() || repoScripts[key]?.start?.trim())
+  /** Whether a task has scripts to get through before its agent (start scripts aren't waited for). */
+  const hasSetup = ['', ...repoNames, ...scriptPlaces].some((key) => {
+    const scripts = key ? repoScripts[key] : { setup: setupScript, update: updateScript }
+    return !!(scripts?.setup.trim() || scripts?.update.trim())
+  })
   const setScript = (which: 'setup' | 'update' | 'start', value: string) => {
     if (!scriptTarget) return { setup: setSetupScript, update: setUpdateScript, start: setStartScript }[which](value)
     setRepoScripts((all) => {
@@ -264,7 +274,6 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
   const saving = create.isPending || update.isPending
 
   const save = async () => {
-    if (!picked.length) return toast.error('Pick a repository')
     if (badVar) return toast.error(`${badVar.key} isn't a valid variable name`)
     if (twice) return toast.error(`${twice.key} is there twice${twice.repo ? ` for ${twice.repo}` : ''}`)
     // A saved variable left blank keeps its value.
@@ -289,6 +298,7 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
       updateScript,
       startScript,
       newBranchPerTask,
+      startDuringSetup,
       // Only repos still in the environment (their roots and folders).
       repoScripts: Object.fromEntries(Object.entries(repoScripts).filter(([key]) => repoNames.includes(key.split('#')[0]!))),
       envVars,
@@ -356,7 +366,7 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
               aria-label="Name"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder={picked.map((row) => row.fullName).join(', ') || 'my-app'}
+              placeholder={picked.map((row) => row.fullName).join(', ') || EMPTY_PROJECT}
               maxLength={80}
               className={fieldClass('sm', 'w-full sm:max-w-64')}
             />
@@ -407,22 +417,29 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
               <div className="w-full shrink-0 max-sm:order-1 sm:w-44">
                 <BranchSelect repo={row.fullName || null} value={row.branch} onChange={(branch) => setRow(i, { branch })} />
               </div>
-              {repoRows.length > 1 && (
-                <IconButton
-                  label={`Remove ${row.fullName || 'repository'}`}
-                  // Red on hover: it removes.
-                  className="hover:bg-danger-soft! hover:text-danger!"
-                  onClick={() => setRepoRows((rows) => rows.filter((_, j) => j !== i))}
-                >
-                  <IconClose />
-                </IconButton>
-              )}
+              {/* The last one too: without repos, tasks start in an empty project. */}
+              <IconButton
+                label={`Remove ${row.fullName || 'repository'}`}
+                // Red on hover: it removes.
+                className="hover:bg-danger-soft! hover:text-danger!"
+                onClick={() => setRepoRows((rows) => rows.filter((_, j) => j !== i))}
+              >
+                <IconClose />
+              </IconButton>
             </div>
           ))}
+          {/* A repo is optional: a row left blank counts as none. */}
+          {!picked.length && (
+            <p className="flex min-h-9 items-center gap-2.5 px-4 py-1 text-[13px] text-fg-muted">
+              <IconFolder className="size-4 shrink-0 text-fg-subtle" />
+              No repo: each task starts in its own empty project. No GitHub needed.
+            </p>
+          )}
         </div>
       </SettingsSection>
 
-      <SettingsSection title="Branches" description="Where the agent commits and pushes.">
+      {/* An empty project has one branch, and nowhere to push. */}
+      <SettingsSection title="Branches" description="Where the agent commits and pushes." className={cx(!picked.length && 'hidden')}>
         <div className={rowsClass}>
           <SettingRow
             title="Work on"
@@ -521,6 +538,29 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
             placeholder={scriptTarget || repoNames.length < 2 ? 'pnpm dev' : `cd ${repoNames[0]!.split('/')[1]} && pnpm dev`}
             rows={2}
           />
+          {/* Only with something to wait for. */}
+          {hasSetup && (
+            <SettingRow
+              title="Agent starts"
+              description={
+                startDuringSetup
+                  ? 'Right away: it reads the code while the scripts run, and waits for them before it builds or tests.'
+                  : 'Once setup and update are done.'
+              }
+            >
+              <Segmented<'after' | 'during'>
+                label="When the agent starts"
+                fill
+                size="sm"
+                value={startDuringSetup ? 'during' : 'after'}
+                onChange={(value) => setStartDuringSetup(value === 'during')}
+                options={[
+                  { value: 'after', label: 'After setup' },
+                  { value: 'during', label: 'Right away' },
+                ]}
+              />
+            </SettingRow>
+          )}
         </div>
       </SettingsSection>
 
@@ -716,13 +756,13 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
         )}
         <span className="flex-1 max-sm:hidden" />
         {!environment && (
-          <Button variant="primary" size="sm" className="max-sm:w-full" loading={saving} onClick={save} disabled={!picked.length}>
+          <Button variant="primary" size="sm" className="max-sm:w-full" loading={saving} onClick={save}>
             Create environment
           </Button>
         )}
       </div>
 
-      {environment && <SaveBar open={changed} saving={saving} disabled={!picked.length} onSave={save} onDiscard={onDiscard} />}
+      {environment && <SaveBar open={changed} saving={saving} onSave={save} onDiscard={onDiscard} />}
 
       <Dialog
         open={confirmDelete}

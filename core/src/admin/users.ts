@@ -40,7 +40,7 @@ export const changeUser = async (id: string, change: UserChange) => {
         ? user.selfHostLicensedAt
           ? undefined
           : { selfHostLicensedAt: new Date(), selfHostOrderId: null }
-        : { selfHostLicensedAt: null, selfHostOrderId: null, appleTransactionId: null }
+        : { selfHostLicensedAt: null, selfHostOrderId: null, appleTransactionId: null, googlePurchaseToken: null }
   const data = {
     ...license,
     ...(change.role && { role: change.role }),

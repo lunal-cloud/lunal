@@ -9,45 +9,30 @@ import type { Controls } from './windows-input.ts'
  * A machine's own screen as H.264 video, with its mouse and keyboard, on a
  * port only the sandbox can reach: core carries it to the browser like the
  * Linux desktop's (its password, its ticket, a connection of its own). Each
- * viewer gets an ffmpeg, so its video starts with a whole picture and goes at
- * the pace its connection takes.
+ * viewer gets a capture (windows-capture.ts, or ffmpeg alone), so its video
+ * starts with a whole picture and goes at the pace its connection takes.
  */
 
 const MAX_VIEWERS = 4
-/** Sent and not yet drawn, at most, past the first two frames: more would only make it later. */
-const MAX_AHEAD_BYTES = 256 * 1024
-/** ffmpeg ends when the screen changes size (or is locked): started again, unless it keeps ending at once. */
+/** Sent and not yet drawn, past the first two frames: this much is always fine, and this much never. */
+const FEW_AHEAD_BYTES = 256 * 1024
+const MAX_AHEAD_BYTES = 4 * 1024 * 1024
+/** Between the two, a frame may take this much longer than the quickest did (the way there and back) before the rest waits: more would only make it later. */
+const LATE_MS = 120
+/** The capture ends when the screen changes size (or is locked): started again, unless it keeps ending at once. */
 const SETTLED_MS = 3000
-const MAX_FAILURES = 3
+const MAX_FAILURES = 4
 const CURSOR_EVERY_MS = 50
 /** Every this many looks at the cursor, one at the clipboard. */
 const CLIPBOARD_EVERY = 8
 
-/** How a screen becomes video: 60 pictures a second, those with nothing new left out. */
-export const encoding = (source: string[]) => [
-  '-hide_banner',
-  '-loglevel',
-  'error',
-  ...['-fflags', 'nobuffer', '-thread_queue_size', '1'],
-  ...source,
-  '-an',
-  // Even sizes, which H.264 needs. A frame the same as the last is dropped before it's encoded.
-  '-vf',
-  'scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=neighbor:out_color_matrix=bt709:out_range=tv,format=yuv420p,mpdecimate=hi=0:lo=0:frac=0',
-  ...['-fps_mode', 'passthrough'],
-  ...['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'],
-  ...['-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'ultrafast', '-tune', 'zerolatency', '-crf', '18', '-g', '600'],
-  ...['-flush_packets', '1', '-flvflags', 'no_duration_filesize', '-f', 'flv', 'pipe:1'],
-]
-
-/** The Windows desktop, without its cursor: the browser shows its own, which never lags. */
-export const WINDOWS_SOURCE = ['-f', 'gdigrab', '-framerate', '60', '-draw_mouse', '0', '-i', 'desktop']
-
 interface Viewer {
   socket: ServerWebSocket<Viewer> | null
-  ffmpeg: Subprocess | null
-  /** Frames on their way: their numbers and sizes, oldest first. */
-  ahead: { number: number; bytes: number }[]
+  capture: Subprocess | null
+  /** Frames on their way, oldest first. */
+  ahead: { number: number; bytes: number; at: number }[]
+  /** The least time a frame has taken to be drawn, there and back. */
+  quickest: number
   /** Set while it waits for the page to catch up. */
   resume: (() => void) | null
   cursor: string
@@ -56,15 +41,14 @@ interface Viewer {
 export const serveScreen = ({
   port,
   authorization,
-  ffmpeg,
-  source,
+  captures,
   controls,
 }: {
   port: number
   /** The Authorization header to let in. */
   authorization: string
-  ffmpeg: string
-  source: string[]
+  /** The programs that write the screen's video, the best first: one that gives nothing is followed by the next. */
+  captures: string[][]
   controls: Controls
 }) => {
   const expected = Buffer.from(authorization)
@@ -74,9 +58,19 @@ export const serveScreen = ({
   }
   const viewers = new Set<Viewer>()
 
-  /** Until the page has drawn enough of what it was sent. ffmpeg waits meanwhile, and goes on with the newest picture. */
+  /** Which of `captures` gives a picture here. */
+  let which = 0
+
+  /**
+   * Until the page has drawn enough of what it was sent. The capture waits
+   * meanwhile, and goes on with the newest picture. How much is on its way says
+   * little of whether the page is behind: far away, that's a lot of frames.
+   */
   const caughtUp = async (viewer: Viewer) => {
-    while (viewer.socket && viewer.ahead.length > 2 && viewer.ahead.reduce((sum, { bytes }) => sum + bytes, 0) > MAX_AHEAD_BYTES) {
+    while (viewer.socket && viewer.ahead.length > 2) {
+      const bytes = viewer.ahead.reduce((sum, frame) => sum + frame.bytes, 0)
+      if (bytes <= FEW_AHEAD_BYTES) return
+      if (bytes <= MAX_AHEAD_BYTES && performance.now() - viewer.ahead[0]!.at <= viewer.quickest + LATE_MS) return
       await new Promise<void>((resolve) => (viewer.resume = resolve))
     }
   }
@@ -86,8 +80,10 @@ export const serveScreen = ({
     let failures = 0
     while (viewer.socket) {
       const startedAt = Date.now()
-      const child = Bun.spawn([ffmpeg, ...encoding(source)], { stdin: 'ignore', stdout: 'pipe', stderr: 'inherit', windowsHide: true })
-      viewer.ffmpeg = child
+      const tried = which
+      const before = number
+      const child = Bun.spawn(captures[tried]!, { stdin: 'ignore', stdout: 'pipe', stderr: 'inherit', windowsHide: true })
+      viewer.capture = child
       const read = flvReader()
       for await (const chunk of child.stdout) {
         for (const piece of read(chunk)) {
@@ -97,13 +93,14 @@ export const serveScreen = ({
             continue
           }
           viewer.socket.send(frameMessage(++number, piece.key, piece.data))
-          viewer.ahead.push({ number, bytes: piece.data.length })
+          viewer.ahead.push({ number, bytes: piece.data.length, at: performance.now() })
           await caughtUp(viewer)
         }
         if (!viewer.socket) break
       }
       child.kill()
       await child.exited
+      if (viewer.socket && number === before && which === tried) which = (tried + 1) % captures.length
       failures = Date.now() - startedAt < SETTLED_MS ? failures + 1 : 0
       if (failures >= MAX_FAILURES) viewer.socket?.close(1011, 'no picture')
       else if (viewer.socket) await Bun.sleep(200)
@@ -136,7 +133,8 @@ export const serveScreen = ({
       // Named as KasmVNC's, so the daemon's way straight to the browser (desktop-direct.ts) takes either.
       if (pathname !== '/websockify') return new Response('Not found', { status: 404 })
       if (viewers.size >= MAX_VIEWERS) return new Response('Busy', { status: 503 })
-      if (server.upgrade(req, { data: { socket: null, ffmpeg: null, ahead: [], resume: null, cursor: 'default' } })) return
+      if (server.upgrade(req, { data: { socket: null, capture: null, ahead: [], quickest: Infinity, resume: null, cursor: 'default' } }))
+        return
       return new Response('Expected a WebSocket', { status: 426 })
     },
     websocket: {
@@ -154,7 +152,9 @@ export const serveScreen = ({
         if (input.type === 'key') return controls.key(input)
         if (input.type === 'clipboard') return controls.paste(input.text)
         const viewer = ws.data
-        while (viewer.ahead.length && viewer.ahead[0]!.number <= input.frame) viewer.ahead.shift()
+        while (viewer.ahead.length && viewer.ahead[0]!.number <= input.frame) {
+          viewer.quickest = Math.min(viewer.quickest, performance.now() - viewer.ahead.shift()!.at)
+        }
         viewer.resume?.()
         viewer.resume = null
       },
@@ -162,7 +162,7 @@ export const serveScreen = ({
         const viewer = ws.data
         viewer.socket = null
         viewer.resume?.()
-        viewer.ffmpeg?.kill()
+        viewer.capture?.kill()
         viewers.delete(viewer)
         controls.release()
         if (viewers.size || !watching) return

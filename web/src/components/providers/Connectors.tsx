@@ -10,6 +10,7 @@ import Button, { IconButton } from '@/components/ui/Button'
 import SearchField, { NoMatches } from '@/components/ui/SearchField'
 import ProviderMark from '@/components/providers/ProviderMark'
 import {
+  tasklessLabel,
   useDeleteCredential,
   useDestroySandbox,
   useVerifyCredential,
@@ -395,7 +396,7 @@ export function SandboxList({
                     {sandbox.task.title}
                   </Link>
                 ) : (
-                  <p className="truncate text-sm font-medium tracking-[-0.01em] text-fg-muted">No task</p>
+                  <p className="truncate text-sm font-medium tracking-[-0.01em] text-fg-muted">{tasklessLabel(sandbox)}</p>
                 )}
                 <p className="flex min-w-0 items-center gap-1.5 text-[12.5px] leading-[18px] text-fg-subtle">
                   <Dot live={sandbox.status === 'STARTING'} className={state.dot} />

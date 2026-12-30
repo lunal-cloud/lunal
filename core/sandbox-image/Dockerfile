@@ -74,9 +74,8 @@ RUN ARCH="$(dpkg --print-architecture | sed -e s/amd64/x64/)" \
       --exclude='*/share/doc' --exclude='*/share/man' --exclude='*/CHANGELOG.md' --exclude='*/README.md' \
     && node --version
 
-# Package managers: a repo's lockfile decides which one it uses. And the
-# coding agents' CLIs (core installs one a sandbox lacks, but that's slow).
-# Claude Code's version is named so that raising it rebuilds this layer: unnamed,
+# Package managers: a repo's lockfile decides which one it uses. And Claude
+# Code, the first of the coding agents (the others are further down). Its version is named so that raising it rebuilds this layer: unnamed,
 # the build cache kept an old one, without the newest models.
 ARG CLAUDE_CODE_VERSION=2.1.356
 RUN npm install -g --no-fund --no-audit --loglevel=error pnpm yarn "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
@@ -108,6 +107,21 @@ RUN printf '%s\n' \
       'unset dir' \
       'export PATH' \
       > /etc/profile.d/lunal-path.sh
+
+# The other agents most tasks run with, where an install in the sandbox itself
+# would put them: core installs one a sandbox lacks, but that can take minutes.
+# They're kept new, so core also looks at when each was installed, a marker in
+# ~/.lunal/agents (core/src/agents/install.ts), and updates one over a week old
+# before its first run. AGENTS_OF, which the workflow changes twice a week,
+# rebuilds this layer before that. Markers for root too (Modal runs as root).
+ARG AGENTS_OF=
+RUN echo "agents of ${AGENTS_OF:-today}" \
+    && npm install -g --no-fund --no-audit --loglevel=error @openai/codex opencode-ai @cursor/sdk \
+    && for home in /root /home/user; do \
+         mkdir -p "$home/.lunal/agents" && (cd "$home/.lunal/agents" && touch codex opencode cursor) || exit 1; \
+       done \
+    && chown -R user:user /home/user/.npm-global /home/user/.lunal \
+    && rm -rf /root/.npm /root/.cache /tmp/*
 
 # The daemon: core starts it in each sandbox, and it dials back to core. Last,
 # so a new daemon changes only this one small layer.

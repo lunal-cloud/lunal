@@ -2,7 +2,7 @@
   "expo": {
     "name": "Lunal",
     "slug": "lunal",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "lunal",
@@ -26,7 +26,8 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "cloud.lunal.app"
+      "package": "cloud.lunal.app",
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"]
     },
     "plugins": [
       "expo-router",
@@ -50,6 +51,7 @@
         }
       ],
       "expo-sqlite",
+      ["expo-notifications", { "icon": "./assets/images/android-icon-monochrome.png", "color": "#111113" }],
       [
         "expo-image-picker",
         {
@@ -67,6 +69,8 @@
       "ios",
       "android",
       "web"
-    ]
+    ],
+    "extra": { "eas": { "projectId": "b1c7df14-7d37-4d6c-9b0b-7f2615798203" } },
+    "owner": "rinkitadhana"
   }
 }

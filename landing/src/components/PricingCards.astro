@@ -14,7 +14,7 @@ const money = (cents: number) =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency: selfHostPrice.currency.toUpperCase(), maximumFractionDigits: cents % 100 ? 2 : 0 }).format(cents / 100)
 ---
 
-<div class:list={["grid grid-cols-[minmax(0,21.25rem)] justify-center", className]} data-reveal style="--rise: 24px; --blur: 6px; --dur: 1000ms; --delay: 200ms">
+<div class:list={["grid grid-cols-[minmax(0,23.75rem)] justify-center", className]} data-reveal style="--rise: 24px; --blur: 6px; --dur: 1000ms; --delay: 200ms">
   <!-- The Self-host plan, as the app's plan dialog shows it. Its price is read live from the API. -->
   <article class="plan">
     <div class="picture" aria-hidden="true">
@@ -195,6 +195,12 @@ const money = (cents: number) =>
     font-weight: 600;
     color: #1e8a4f;
     background: #e6f6ed;
+  }
+  /* On small phones, so the price stays on one line. */
+  @media (max-width: 385px) {
+    [data-price] { column-gap: 0.375rem; }
+    [data-price] :global(.price-now) { font-size: 30px; }
+    [data-price] :global(.price-was) { font-size: 18px; }
   }
   :global(:root[data-theme='dark']) [data-price] :global(.price-off) { color: #7dcf9f; background: color-mix(in srgb, #5fc88a 14%, transparent); }
 </style>

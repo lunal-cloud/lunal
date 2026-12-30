@@ -80,13 +80,15 @@ export const startScreen = (daemon: string) => String.raw`
 unset MSYS2_ARG_CONV_EXCL MSYS_NO_PATHCONV
 AUTHORIZATION="$${AUTHORIZATION_VAR}"; unset ${AUTHORIZATION_VAR}
 ${FOLDER}
+up() { [ "$(printf 'Authorization: %s\n' "$AUTHORIZATION" | curl -s -o /dev/null -m 3 -w '%{http_code}' -H @- http://127.0.0.1:${DESKTOP_PORT}/)" = 200 ]; }
+# Which program its copy was made from: comparing the two takes a while, at 100 MB each.
+VERSION="$(stat -c '%s %Y' "${daemon}")"; read -r COPIED 2>/dev/null < "$SCREEN/lunal-screen.version"
+SAME=0; [ -n "$VERSION" ] && [ "$COPIED" = "$VERSION" ] && [ -f "$SCREEN/lunal-screen.exe" ] && SAME=1
+[ $SAME = 1 ] && up && { echo READY; exit 0; }
 grep -qa ${SCREEN_ARG} "${daemon}" || { echo "WAIT the daemon is too old for it"; exit 0; }
 [ -f "$FFMPEG_READY" ] || { echo "${SCREEN_DOWNLOADING}: $(du -sk "$SCREEN" | cut -f1) KB so far; $(tail -n 4 "$SCREEN/setup.log" 2>/dev/null | tr '\n' ' ')"; exit 0; }
-up() { [ "$(printf 'Authorization: %s\n' "$AUTHORIZATION" | curl -s -o /dev/null -m 3 -w '%{http_code}' -H @- http://127.0.0.1:${DESKTOP_PORT}/)" = 200 ]; }
-SAME=0; cmp -s "${daemon}" "$SCREEN/lunal-screen.exe" && SAME=1
-[ $SAME = 1 ] && up && { echo READY; exit 0; }
 taskkill //F //T //IM lunal-screen.exe >/dev/null 2>&1 && sleep 0.5
-[ $SAME = 1 ] || cp -f "${daemon}" "$SCREEN/lunal-screen.exe" || { echo "WAIT its program is in use"; exit 0; }
+[ $SAME = 1 ] || { cp -f "${daemon}" "$SCREEN/lunal-screen.exe" && echo "$VERSION" > "$SCREEN/lunal-screen.version"; } || { echo "WAIT its program is in use"; exit 0; }
 printf '%s' "$AUTHORIZATION" > "$SCREEN/authorization"
 # A task runs in the signed-in session. As an administrator, so it can also click in windows that run as one.
 SCREEN_FOLDER="$(cygpath -w "$SCREEN")" powershell -NoProfile -Command '

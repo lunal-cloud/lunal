@@ -1,6 +1,6 @@
 import type { SDKAgent, SDKCustomTool, Run } from '@cursor/sdk'
 import type { AccessMode, AgentModel, StepBody, StepKind, TodoItem } from '@lunal/shared'
-import { promptText, reason, type Driver, type DriverFactory, type Emit, type RunOutcome } from './driver.ts'
+import { afterwards, promptText, reason, type Driver, type DriverFactory, type Emit, type RunOutcome } from './driver.ts'
 import { lunalStep, lunalTools } from './lunal-tools.ts'
 import { loadSdk } from './sdk.ts'
 
@@ -208,11 +208,14 @@ export const cursorDriver: DriverFactory = (setup) => {
           emit({ type: 'notice', level: 'info', text: 'Cursor can’t ask before it acts: it works on its own, inside its sandbox.' })
         }
         const mode: 'agent' | 'plan' = (request.access as AccessMode) === 'plan' ? 'plan' : 'agent'
+        // Stopped before there was a turn to stop.
+        if (stopping) throw new Error('Stopped.')
         run = await agent!.send(promptText(request.parts), {
           mode,
           model: { id: request.model || DEFAULT_MODEL },
           onDelta: ({ update }) => onUpdate(update as unknown as Json),
         })
+        if (stopping) driver.stop()
         for await (const message of run.stream()) onMessage(message as unknown as Json)
         const result = await run.wait()
         outcome =
@@ -226,8 +229,13 @@ export const cursorDriver: DriverFactory = (setup) => {
       }
       run = null
       for (const id of steps.keys()) closeStep(id, outcome.result === 'done' ? 'ok' : 'failed')
-      await readModels().catch(() => {})
+      afterwards(readModels())
       return outcome
+    },
+    async warm(request) {
+      emit = request.emit
+      access = request.access
+      if (!agent) await open(request.model)
     },
     async steer(parts) {
       const current = run

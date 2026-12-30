@@ -444,6 +444,8 @@ export const useSendMessage = (taskId: string) => {
       attachmentInfo?: AttachmentInfo[]
       /** For a message to a running chat: picked here, so its step in the run can be found. */
       steerId?: string
+      /** With steerId: the agent drops what it's doing for it, instead of getting to it at its next step. */
+      now?: boolean
     }) => {
       const { attachmentInfo: _shown, ...body } = input
       // Sent in a tab the server is still making: it goes once the tab is there.

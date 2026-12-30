@@ -149,15 +149,6 @@ const structuredData = {
     <Reveal />
     <script>
       import '../scripts/jiggle'
-
-      // The tab says so while you're on another one.
-      const title = document.title
-      const name = () => {
-        document.title = document.hidden ? 'Lunal is waiting' : title
-      }
-      document.addEventListener('visibilitychange', name)
-      // Back from the browser's page cache.
-      window.addEventListener('pageshow', name)
     </script>
   </body>
 </html>

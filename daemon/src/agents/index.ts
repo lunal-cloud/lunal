@@ -74,10 +74,21 @@ const IDLE_CLOSE_MS = 30 * 60_000
 const KEEP_ENDED_MS = 10 * 60_000
 /** How often a running agent's login file is checked for a refresh. */
 const LOGIN_CHECK_MS = 30_000
+/** Events about the account, not the run: they may come after its end. */
+const ACCOUNT_EVENTS = new Set<StreamEvent['type']>(['limits', 'models', 'commands'])
 const MAX_EVENTS_PER_RUN = 20_000
+/** And after one was started ahead of a message. Core listens a little longer than this. */
+const LOGIN_CHECKS_MS = [5_000, 15_000, 45_000]
 const MAX_CHATS = 20
 /** How long a discovery may take, a cold start included. */
 const DISCOVER_TIMEOUT_MS = 90_000
+
+/** A message sent while the run worked, for its next turn. */
+interface Later {
+  stepId: string
+  parts: PromptPart[]
+  order: number
+}
 
 interface Chat {
   agent: AgentKind
@@ -97,9 +108,19 @@ interface Chat {
   /** The turn was stopped for a steer the agent couldn't take mid-turn: the run goes on with it. */
   restarting: boolean
   /** Steers the agent couldn't take mid-turn: the run's next turn. */
-  later: { stepId: string; parts: PromptPart[] }[]
+  later: Later[]
+  /** Steers the running turn took that its agent hasn't shown it read: a turn cut short may not have got to them. */
+  given: (Later & { read: boolean })[]
+  /** Counts the run's steers, for those left over to go in the order they came. */
+  steers: number
   /** Steers on their way to the agent: the run doesn't end before they land. */
   steering: Set<Promise<void>>
+  /** The agent starting ahead of a message (agent.warm): whether it did. A run waits for it. */
+  warming: Promise<boolean> | null
+  /** What it reported meanwhile that the run has to pass on (its session, models). */
+  early: StreamEvent[]
+  /** A fresh driver for the same conversation, on the session core has for it now. */
+  renew: () => Driver
 }
 
 interface RunLog {
@@ -141,15 +162,28 @@ const steerShown = (raw: unknown): SteerShown => {
   return { text: typeof shown.text === 'string' ? shown.text.slice(0, 1_000_000) : '', ...(files?.length && { files }) }
 }
 
+/** The model, effort and access a prompt comes with. */
+const promptPicks = (prompt: Record<string, unknown>) => {
+  const access = String(prompt.access) as AccessMode
+  if (!ACCESS.includes(access)) throw new MethodError('invalid_params', 'Unknown access mode.')
+  return { model: p.optionalString(prompt, 'model', 200), effort: p.optionalString(prompt, 'effort', 40), access }
+}
+
 /** Steers left for the next turn, as its prompt: their parts in order. */
-const joined = (steers: { parts: PromptPart[] }[]) => steers.flatMap((steer) => steer.parts)
+const joined = (steers: Later[]) => steers.sort((a, b) => a.order - b.order).flatMap((steer) => steer.parts)
+
+/** What an agent says or keeps for itself; any other step is a tool at work. */
+const TALK = new Set<string>(['reply', 'thought', 'todo', 'steer'])
 
 const closeChat = (chatId: string) => {
   const chat = chats.get(chatId)
   if (!chat) return
   chats.delete(chatId)
   if (chat.idle) clearTimeout(chat.idle)
-  chat.driver.close()
+  const { driver } = chat
+  driver.close()
+  // Still starting: what comes up after this goes too.
+  void chat.warming?.then(() => driver.close())
 }
 
 const restIdle = (chatId: string, chat: Chat) => {
@@ -159,9 +193,23 @@ const restIdle = (chatId: string, chat: Chat) => {
   }, IDLE_CLOSE_MS)
 }
 
+/** Conversations being looked up or made, by chat: one at a time, as a message may come while its agent is being started ahead. */
+const opening = new Map<string, Promise<unknown>>()
+const inTurn = <T>(chatId: string, fn: () => Promise<T>): Promise<T> => {
+  const job = (opening.get(chatId) ?? Promise.resolve()).catch(() => {}).then(fn)
+  opening.set(chatId, job)
+  void job
+    .catch(() => {})
+    .finally(() => {
+      if (opening.get(chatId) === job) opening.delete(chatId)
+    })
+  return job
+}
+
 export const registerAgents = (rpc: Rpc) => {
   const record = (runId: string, log: RunLog, body: StreamEvent) => {
-    if (log.ended) return
+    // What's about the account (its limits, models, commands) is read once the run is over: it still goes.
+    if (log.ended && !ACCOUNT_EVENTS.has(body.type)) return
     const event = { ...body, runId, at: Date.now() } as AgentEvent
     const envelope: AgentEventEnvelope = { chatId: log.chatId, seq: ++log.seq, event }
     log.events.push(envelope)
@@ -170,10 +218,13 @@ export const registerAgents = (rpc: Rpc) => {
     rpc.emit('agent.event', envelope)
   }
 
-  rpc.on('agent.start', async (raw) => {
-    const params = p.object(raw)
-    const chatId = p.string(params, 'chatId', 100)
-    const runId = p.string(params, 'runId', 100)
+  /**
+   * The chat's conversation, as a call's params have it: the one that's up, or
+   * a new one where there's none or its agent, folder or keys are different.
+   * With `runId` it's that run's from here on. Without, no other chat's agent
+   * is closed to make room.
+   */
+  const converse = async (params: Record<string, unknown>, chatId: string, runId: string | null) => {
     const agent = p.string(params, 'agent', 40) as AgentKind
     if (!(agent in DRIVERS)) throw new MethodError('invalid_params', `Lunal can’t run "${agent}".`)
     const cwd = p.path(params, 'cwd')
@@ -182,13 +233,6 @@ export const registerAgents = (rpc: Rpc) => {
     const login = parseLogin(params)
     const sessionId = p.optionalString(params, 'sessionId', 500)
     const history = p.optionalString(params, 'history', 200_000)
-    const prompt = p.object(params.prompt)
-    const access = String(prompt.access) as AccessMode
-    if (!ACCESS.includes(access)) throw new MethodError('invalid_params', 'Unknown access mode.')
-    const parts = promptParts(prompt.parts)
-    const model = p.optionalString(prompt, 'model', 200)
-    const effort = p.optionalString(prompt, 'effort', 40)
-    if (runs.has(runId)) throw new MethodError('exists', 'That run already started.')
     // Found where it was installed: a login shell's PATH.
     await withLoginPath()
 
@@ -206,9 +250,11 @@ export const registerAgents = (rpc: Rpc) => {
       closeChat(chatId)
       chat = undefined
     }
-    if (!chat) {
+    const renew = () => DRIVERS[agent]({ cwd, env, sessionId, history })
+    if (chat) chat.renew = renew
+    else {
       if (chats.size >= MAX_CHATS) {
-        const idle = [...chats.entries()].find(([, item]) => !item.runId)
+        const idle = runId ? [...chats.entries()].find(([, item]) => !item.runId) : undefined
         if (!idle) throw new MethodError('too_many', 'Too many agents are running in this sandbox.')
         closeChat(idle[0])
       }
@@ -216,7 +262,7 @@ export const registerAgents = (rpc: Rpc) => {
         agent,
         cwd,
         envKey,
-        driver: DRIVERS[agent]({ cwd, env, sessionId, history }),
+        driver: renew(),
         runId: null,
         idle: null,
         emit: null,
@@ -225,21 +271,45 @@ export const registerAgents = (rpc: Rpc) => {
         turning: false,
         restarting: false,
         later: [],
+        given: [],
+        steers: 0,
         steering: new Set(),
+        warming: null,
+        early: [],
+        renew,
       }
       chats.set(chatId, chat)
     }
+    if (runId) {
+      chat.runId = runId
+      if (chat.idle) clearTimeout(chat.idle)
+    }
+    return { chat, agent, login, reportLogin }
+  }
 
-    const current = chat
-    current.runId = runId
-    if (current.idle) clearTimeout(current.idle)
+  rpc.on('agent.start', async (raw) => {
+    const params = p.object(raw)
+    const chatId = p.string(params, 'chatId', 100)
+    const runId = p.string(params, 'runId', 100)
+    const prompt = p.object(params.prompt)
+    const { model, effort, access } = promptPicks(prompt)
+    const parts = promptParts(prompt.parts)
+    if (runs.has(runId)) throw new MethodError('exists', 'That run already started.')
+    const { chat: current, agent, login, reportLogin } = await inTurn(chatId, () => converse(params, chatId, runId))
     const runLog: RunLog = { chatId, seq: 0, events: [], ended: false }
     runs.set(runId, runLog)
     /** Steps opened and not yet closed, by kind: a turn stopped for a steer closes those it left. */
     const open = new Map<string, string>()
     const emit = (event: StreamEvent) => {
-      if (event.type === 'step.open') open.set(event.stepId, event.body.kind)
-      else if (event.type === 'step.close') open.delete(event.stepId)
+      if (event.type === 'step.open') {
+        // Its tools came back and it's on to something else: it has read what was sent before they did.
+        if (event.body.kind !== 'steer') current.given = current.given.filter((steer) => !steer.read)
+        open.set(event.stepId, event.body.kind)
+      } else if (event.type === 'step.close') {
+        const tool = !TALK.has(open.get(event.stepId) ?? 'steer')
+        open.delete(event.stepId)
+        if (tool && [...open.values()].every((kind) => TALK.has(kind))) for (const steer of current.given) steer.read = true
+      }
       record(runId, runLog, event)
     }
     current.emit = emit
@@ -247,7 +317,10 @@ export const registerAgents = (rpc: Rpc) => {
     current.stopped = false
     current.restarting = false
     current.later = []
+    current.given = []
+    current.steers = 0
     emit({ type: 'run.start', agent, model })
+    for (const event of current.early.splice(0)) emit(event)
     // The agent may refresh its login mid-run: each change goes back to core before the run ends.
     const watchLogin = login ? setInterval(() => void checkLogin(login, reportLogin), LOGIN_CHECK_MS) : null
 
@@ -260,8 +333,29 @@ export const registerAgents = (rpc: Rpc) => {
         current.turning = false
       }
     }
+    /** The steers left for a turn, as its parts: it has them now. */
+    const leftOver = () => {
+      const next = current.later.splice(0)
+      for (const { stepId } of next) if (open.has(stepId)) emit({ type: 'step.close', stepId, state: 'ok' })
+      return joined(next)
+    }
     const turns = async (): Promise<RunOutcome> => {
-      let outcome = await turn(parts)
+      if (current.warming) {
+        // Being started for this message: up in a moment, or it couldn't be, and this one is.
+        const up = await current.warming
+        current.warming = null
+        if (!up) {
+          current.driver.close()
+          current.driver = current.renew()
+        }
+        if (current.stopped) {
+          current.ending = true
+          return { result: 'stopped' }
+        }
+        // Sent while it started: it goes with the message.
+        while (current.steering.size) await Promise.all(current.steering)
+      }
+      let outcome = await turn([...parts, ...leftOver()])
       for (;;) {
         // Steers still on their way land first: taken in, or left for the next turn.
         while (current.steering.size) await Promise.all(current.steering)
@@ -271,12 +365,12 @@ export const registerAgents = (rpc: Rpc) => {
             if (kind !== 'steer') emit({ type: 'step.close', stepId, state: kind === 'todo' ? 'ok' : 'failed' })
           }
           outcome = { result: 'done' }
+          current.later.push(...current.given)
         }
+        current.given = []
         current.restarting = false
         if (outcome.result !== 'done' || current.stopped || !current.later.length) break
-        const next = current.later.splice(0)
-        for (const steer of next) emit({ type: 'step.close', stepId: steer.stepId, state: 'ok' })
-        outcome = await turn(joined(next))
+        outcome = await turn(leftOver())
       }
       current.ending = true
       return outcome
@@ -299,6 +393,39 @@ export const registerAgents = (rpc: Rpc) => {
       })
       .catch((error: unknown) => log.error('agent run', { runId, error: String(error) }))
     return { started: true as const }
+  })
+
+  rpc.on('agent.warm', async (raw) => {
+    const params = p.object(raw)
+    const chatId = p.string(params, 'chatId', 100)
+    const picks = promptPicks(p.object(params.prompt))
+    return inTurn(chatId, async () => {
+      if (chats.get(chatId)?.runId) return { warming: false }
+      const { chat, login, reportLogin } = await converse(params, chatId, null)
+      restIdle(chatId, chat)
+      if (!chat.driver.warm) return { warming: false }
+      if (chat.warming) return { warming: true }
+      const emit = (event: StreamEvent) => {
+        if (chat.emit) chat.emit(event)
+        else if (event.type === 'run.session' || ACCOUNT_EVENTS.has(event.type)) chat.early.push(event)
+      }
+      chat.warming = chat.driver.warm({ ...picks, emit }).then(
+        () => true,
+        (error: unknown) => {
+          log.warn('agent warm', { chatId, error: error instanceof Error ? error.message : String(error) })
+          return false
+        },
+      )
+      void chat.warming.then((up) => {
+        // A run that came meanwhile sees to it.
+        if (chat.runId) return
+        chat.warming = null
+        if (!up && chats.get(chatId) === chat) closeChat(chatId)
+      })
+      // Starting may refresh its login, and no run may come to report that: core's copy would be dead.
+      if (login) for (const ms of LOGIN_CHECKS_MS) setTimeout(() => void checkLogin(login, reportLogin).catch(() => {}), ms)
+      return { warming: true }
+    })
   })
 
   /*
@@ -360,11 +487,19 @@ export const registerAgents = (rpc: Rpc) => {
     const stepId = `steer-${steerId}`
     emit({ type: 'step.open', stepId, body: { kind: 'steer', ...shown } })
     const driver = chat.driver
+    const steer = { stepId, parts, order: ++chat.steers }
+    const give = async () => {
+      if (input.now !== true) return driver.steer ? driver.steer(parts) : false
+      return driver.interject ? driver.interject(parts) : 'restart'
+    }
     const landing = (async () => {
-      const taken = driver.steer ? await driver.steer(parts).catch(() => false) : false
-      if (taken === true) return emit({ type: 'step.close', stepId, state: 'ok' })
-      chat.later.push({ stepId, parts })
-      // The agent can't take it mid-turn: its turn stops now, and this starts the next (once is enough).
+      const taken = await give().catch(() => false)
+      if (taken === true) {
+        if (!driver.interject) chat.given.push({ ...steer, read: false })
+        return emit({ type: 'step.close', stepId, state: 'ok' })
+      }
+      chat.later.push(steer)
+      // The agent can't take it mid-turn, or isn't to finish it: its turn stops now, and this starts the next (once is enough).
       if (taken === 'restart' && chat.turning && !chat.stopped && !chat.restarting) {
         chat.restarting = true
         driver.stop()

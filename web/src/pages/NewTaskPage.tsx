@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useRepoBranches } from '@/hooks/useGithub'
 import { FaApple, FaLinux, FaWindows } from 'react-icons/fa'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { IconAdd, IconBranch, IconLayers, IconLock, IconSettings } from '@/icons'
+import { IconAdd, IconBranch, IconFolder, IconLayers, IconLock, IconSettings } from '@/icons'
 import AgentMenu from '@/components/tasks/AgentMenu'
 import ConnectProviderDialog from '@/components/providers/ConnectProviderDialog'
 import SandboxLogo from '@/components/providers/SandboxLogo'
@@ -12,7 +12,7 @@ import UsageButton from '@/components/agents/UsageButton'
 import NestedMenu from '@/components/tasks/NestedMenu'
 import Composer from '@/components/tasks/Composer'
 import { useAttachments } from '@/components/tasks/Attachments'
-import { useEnvironments } from '@/hooks/useEnvironments'
+import { EMPTY_PROJECT, isEmptyProject, startsFrom, useEmptyProject, useEnvironments } from '@/hooks/useEnvironments'
 import { useBackgroundImage, useSettings } from '@/hooks/useSettings'
 import { useGithubStatus } from '@/hooks/useGithub'
 import {
@@ -30,6 +30,7 @@ import {
   type ProviderInfo,
   type SandboxOs,
 } from '@/hooks/useProviders'
+import { usePrepareTask } from '@/hooks/usePrepareTask'
 import { newTaskId, useCreateTask } from '@/hooks/useTasks'
 import { useTabState } from '@/hooks/useTabState'
 import { newTaskDraft, saveNewTaskDraft } from '@/lib/newTaskDraft'
@@ -61,6 +62,7 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
   const github = useGithubStatus()
   const githubReady = github.data?.configured === true && github.data.connected && !github.data.needsReconnect
   const environments = useEnvironments()
+  const emptyProject = useEmptyProject()
   const credentials = useCredentials()
   const providers = useProviderCatalog()
   const agents = useAgentCatalog()
@@ -170,24 +172,51 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
   const sizeLabel = fixedLabel ?? (shownMachine && machineLabel(shownMachine))
 
   const loading = github.isLoading || credentials.isLoading || environments.isLoading
+  /** Its tasks start in an empty folder: no repo, no branch, and no need for GitHub. What there is without any environment, too. */
+  const fromEmpty = environment ? isEmptyProject(environment) : !!environments.data
   // What a first task needs, in onboarding's order. A server without the GitHub App has nothing to connect there.
+  const githubDone = githubReady || github.data?.configured === false || fromEmpty
   const setup = [
-    { label: 'Connect GitHub', done: githubReady || github.data?.configured === false },
+    { label: 'Connect GitHub', done: githubDone },
     { label: 'Add a coding agent', done: agentKeys.length > 0 },
     { label: 'Add a sandbox provider', done: sandboxKeys.length > 0 },
   ]
   const missing = setup.filter((item) => !item.done)
   // Onboarding not finished, or something it sets up missing since: sending opens it, over this page (the prompt is kept).
   const { data: me } = useGetMe()
-  const needsOnboarding = !backdrop && !loading && (!me?.onboardedAt || missing.length > 0 || !environments.data?.length)
+  const needsOnboarding = !backdrop && !loading && (!me?.onboardedAt || missing.length > 0)
+
+  /** Where and with what the task runs, in an environment. */
+  const picksIn = (environmentId: string) => ({
+    environmentId,
+    // Only when another branch than the environment's was picked.
+    branch: branch && branch !== environmentBranch ? branch : undefined,
+    sandboxCredentialId: chosenSandboxKey,
+    agentCredentialId: chosenAgentKey,
+    size: chosenSize || undefined,
+    os: chosenOs === 'linux' ? undefined : chosenOs,
+  })
+  // Its sandbox is got ready while it's typed, once everything it's picked from is here. A Mac is billed by the day: not ahead.
+  const canPrepare =
+    !backdrop &&
+    !loading &&
+    !!me &&
+    !needsOnboarding &&
+    !needsPlan &&
+    !keySizes.isLoading &&
+    settings.data?.prepareAhead &&
+    chosenOs === 'linux'
+  usePrepareTask(prompt, canPrepare && environment ? picksIn(environment.id) : null)
 
   const submit = async () => {
     if (needsOnboarding) {
       saveNewTaskDraft({ text: prompt, environmentId: environmentId || undefined, updatedAt: new Date().toISOString() })
-      return navigate('/onboarding')
+      return navigate('/onboarding', { state: environment && !githubDone ? { step: 'github' } : null })
     }
-    if (!environment) return
     if (needsPlan) return setPlanOpen(true)
+    // No environment at all: the empty project's is made now.
+    const target = environment ?? (environments.data && !emptyProject.pending ? await startEmpty() : undefined)
+    if (!target) return
     const files = await attachments.take()
     const id = newTaskId()
     const text = prompt.trim()
@@ -196,23 +225,17 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
     // The task's page opens at once with the prompt and a "Starting" reply; the server catches up behind it.
     const saving = create.mutateAsync({
       id,
-      repoFullName: environment.repos[0]?.fullName,
+      repoFullName: target.repos[0]?.fullName,
       attachmentInfo: files.info.length ? files.info : undefined,
-      environmentId: environment.id,
-      // Only when another branch than the environment's was picked.
-      branch: branch && branch !== environmentBranch ? branch : undefined,
+      ...picksIn(target.id),
       prompt: text,
       attachments: files.payload.length ? files.payload : undefined,
-      sandboxCredentialId: chosenSandboxKey,
-      agentCredentialId: chosenAgentKey,
       // Sent as picked, so a task keeps what it started with.
       model: (agent?.models.some((m) => m.id === chosenModel) ? chosenModel : agent?.models[0]?.id) || undefined,
       effort: (() => {
         const { efforts, defaultEffort } = effortChoices(agent, chosenModel)
         return (efforts.includes(chosenEffort) ? chosenEffort : defaultEffort) || undefined
       })(),
-      size: chosenSize || undefined,
-      os: chosenOs === 'linux' ? undefined : chosenOs,
       access,
     })
     navigate(`/tasks/${id}`)
@@ -231,7 +254,21 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
     }
   }
 
+  const startEmpty = async () => {
+    try {
+      const project = await emptyProject.open()
+      setEnvironmentId(project.id)
+      return project
+    } catch (error) {
+      toast.error("Couldn't set up an empty project", { description: apiErrorMessage(error) })
+    }
+  }
+
   const environmentActions = [
+    // Starting without a repo: made when it's first picked, then it's in the list like any other.
+    ...(environments.data && !emptyProject.existing
+      ? [{ label: EMPTY_PROJECT, icon: <IconFolder />, onSelect: () => void startEmpty() }]
+      : []),
     { label: 'New environment', icon: <IconAdd />, onSelect: () => navigate('/environments/new') },
     { label: 'Manage environments', icon: <IconSettings />, onSelect: () => navigate('/environments') },
   ]
@@ -300,15 +337,15 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
             <span className="rounded-lg bg-background/40 backdrop-blur-md">
               <ChipSelect
                 label="Environment"
-                icon={<IconLayers />}
+                icon={fromEmpty ? <IconFolder /> : <IconLayers />}
                 value={environment?.id ?? ''}
-                placeholder="Environment"
+                placeholder={fromEmpty ? EMPTY_PROJECT : 'Environment'}
                 onChange={setEnvironmentId}
                 searchable={(environments.data?.length ?? 0) > 6}
                 menuWidth="w-80"
                 options={(environments.data ?? []).map((e) => {
-                  const repos = e.repos.map((repo) => repo.fullName).join(', ')
-                  return { value: e.id, label: e.name, hint: e.name === repos ? undefined : repos }
+                  const from = isEmptyProject(e) ? 'no repo' : startsFrom(e)
+                  return { value: e.id, label: e.name, hint: e.name === from ? undefined : from }
                 })}
                 actions={environmentActions}
               />
@@ -347,8 +384,10 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
               autoFocus={!backdrop}
               minRows={3}
               attachments={attachments}
-              placeholder="Describe a change, a bug to fix, or a question about the code…"
-              phonePlaceholder="Describe a change or ask a question…"
+              placeholder={
+                fromEmpty ? 'Describe what you want to build…' : 'Describe a change, a bug to fix, or a question about the code…'
+              }
+              phonePlaceholder={fromEmpty ? 'Describe what to build…' : 'Describe a change or ask a question…'}
               commands={chosenKey?.commands?.length ? chosenKey.commands : agent?.commands}
               modelPicker={{
                 agent,

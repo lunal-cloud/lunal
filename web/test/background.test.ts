@@ -17,20 +17,30 @@ const load = async () => {
   return import('../src/lib/background')
 }
 
-describe('the season background', () => {
-  it('is shown to someone who never picked one', async () => {
-    expect((await load()).getBackground().style).toBe('christmas')
+describe('the background', () => {
+  it('is the dots for someone who never picked one', async () => {
+    expect((await load()).getBackground().style).toBe('dots')
   })
 
-  it('replaces what was picked before the season, keeping the dot color and the saved choice', async () => {
+  it('is what was picked before the season', async () => {
     store[KEY] = JSON.stringify({ style: 'plain', color: '#0095FF' })
-    expect((await load()).getBackground()).toEqual({ style: 'christmas', color: '#0095FF' })
-    expect(JSON.parse(store[KEY]!).style).toBe('plain')
+    expect((await load()).getBackground()).toEqual({ style: 'plain', color: '#0095FF' })
   })
 
-  it('leaves what is picked during the season', async () => {
-    store[KEY] = JSON.stringify({ style: 'image', color: '#0095FF' })
-    ;(await load()).setBackground({ style: 'dots' })
-    expect((await load()).getBackground()).toEqual({ style: 'dots', color: '#0095FF' })
+  it('is what was picked during the season', async () => {
+    store[KEY] = JSON.stringify({ style: 'image', color: '#0095FF', season: 'christmas-2026' })
+    expect((await load()).getBackground()).toEqual({ style: 'image', color: '#0095FF' })
+  })
+
+  it('goes back to the dots from a Christmas saved in the season, keeping their color', async () => {
+    for (const season of [undefined, 'christmas-2026']) {
+      store[KEY] = JSON.stringify({ style: 'christmas', color: '#0095FF', season })
+      expect((await load()).getBackground()).toEqual({ style: 'dots', color: '#0095FF' })
+    }
+  })
+
+  it('stays Christmas when picked after the season', async () => {
+    ;(await load()).setBackground({ style: 'christmas' })
+    expect((await load()).getBackground().style).toBe('christmas')
   })
 })

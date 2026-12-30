@@ -16,6 +16,7 @@ const user = {
   selfHostLicensedAt: new Date('2026-01-01T00:00:00Z') as Date | null,
   selfHostOrderId: 'order-a' as string | null,
   appleTransactionId: null as string | null,
+  googlePurchaseToken: null as string | null,
 }
 
 const matches = (where: Record<string, unknown>) =>
@@ -53,6 +54,7 @@ beforeEach(() => {
   user.selfHostLicensedAt = new Date('2026-01-01T00:00:00Z')
   user.selfHostOrderId = 'order-a'
   user.appleTransactionId = null
+  user.googlePurchaseToken = null
 })
 
 describe('admin license changes', () => {
@@ -116,7 +118,7 @@ describe('admin license changes', () => {
   })
 })
 
-describe('a plan bought on the web and in the iOS app', () => {
+describe('a plan bought on the web and in the phone apps', () => {
   test('is kept until both are refunded, in either order', async () => {
     const { processPolarWebhook } = await import('../src/services/billing-service.ts')
     const { takeBackApplePurchase } = await import('../src/services/apple-purchase-service.ts')
@@ -135,5 +137,23 @@ describe('a plan bought on the web and in the iOS app', () => {
     expect(user.appleTransactionId).toBeNull()
     await webRefund('delivery-6')
     expect(user.selfHostLicensedAt).toBeNull()
+  })
+
+  test('and the same with one bought in the Android app', async () => {
+    const { processPolarWebhook } = await import('../src/services/billing-service.ts')
+    const { takeBackApplePurchase } = await import('../src/services/apple-purchase-service.ts')
+    const { takeBackGooglePurchase } = await import('../src/services/google-purchase-service.ts')
+
+    Object.assign(user, { appleTransactionId: 'apple-a', googlePurchaseToken: 'google-a' })
+    await processPolarWebhook('delivery-7', { type: 'order.refunded', data: order('order-a', 'refunded') })
+    await takeBackApplePurchase('apple-a')
+    expect(user.selfHostLicensedAt).toBeInstanceOf(Date)
+    await takeBackGooglePurchase('google-a')
+    expect(user.selfHostLicensedAt).toBeNull()
+
+    Object.assign(user, { selfHostLicensedAt: new Date(), appleTransactionId: 'apple-a', googlePurchaseToken: 'google-a' })
+    await takeBackGooglePurchase('google-a')
+    expect(user.selfHostLicensedAt).toBeInstanceOf(Date)
+    expect(user.googlePurchaseToken).toBeNull()
   })
 })

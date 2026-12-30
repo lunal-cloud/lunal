@@ -215,6 +215,18 @@ export interface RepoAccess {
   author: { name: string; email: string }
 }
 
+/** Who the user's commits are by: their GitHub account, with its noreply address. */
+const authorOf = (connection: { login: string; githubUserId: number }) => ({
+  name: connection.login,
+  email: `${connection.githubUserId}+${connection.login}@users.noreply.github.com`,
+})
+
+/** The same, or null while GitHub isn't connected. */
+export const commitAuthor = async (userId: string) => {
+  const connection = await getConnection(userId)
+  return connection && authorOf(connection)
+}
+
 /**
  * Checks the *user* can access the repo (their token only sees repos both
  * they and the app can reach), then mints a repo-scoped installation token.
@@ -241,10 +253,7 @@ export const getRepoAccess = async (userId: string, fullName: string, need: 'pul
     defaultBranch: repo.default_branch,
     canPush,
     token: repoToken,
-    author: {
-      name: connection.login,
-      email: `${connection.githubUserId}+${connection.login}@users.noreply.github.com`,
-    },
+    author: authorOf(connection),
   }
 }
 

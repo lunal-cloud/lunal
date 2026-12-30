@@ -1,7 +1,7 @@
 {
   "name": "mobile",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Mobile app for iOS and Android (Expo + React Native)",
   "main": "expo-router/entry",
   "engines": {
@@ -38,6 +38,7 @@
     "expo-image": "~58.0.19",
     "expo-image-picker": "~58.0.10",
     "expo-linking": "~58.0.18",
+    "expo-notifications": "~58.1.12",
     "expo-router": "~58.1.2",
     "expo-secure-store": "~58.0.4",
     "expo-splash-screen": "~58.0.16",

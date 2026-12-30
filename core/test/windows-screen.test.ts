@@ -14,9 +14,8 @@ vi.mock('../src/lib/prisma.ts', () => ({
 }))
 vi.mock('../src/services/task-service.ts', () => ({ taskSandbox: vi.fn() }))
 vi.mock('../src/services/daemon-service.ts', () => ({
-  BINARY: 'lunal-daemon',
-  INSTALL_DIR: '$HOME/.lunal/bin',
   callSandbox: (...args: unknown[]) => mocks.exec(...args),
+  runScreen: (...args: unknown[]) => mocks.exec(...args),
   prepareScreen: mocks.prepare,
 }))
 vi.mock('../src/services/daemon-gateway.ts', () => ({
@@ -33,7 +32,7 @@ vi.mock('../src/services/sandbox-service.ts', async (original) => ({
   endSandboxScreen: mocks.end,
 }))
 const { readyScreen, startDesktop, stopDesktop } = await import('../src/services/desktop-service.ts')
-const { desktopAuthorization, DESKTOP_PORT } = await import('../src/services/desktop-access.ts')
+const { DESKTOP_PORT } = await import('../src/services/desktop-access.ts')
 
 const PROVIDERS = { url: 'https://provider.example/screen', hosted: true }
 beforeEach(() => {
@@ -41,13 +40,10 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
-test('is streamed by Lunal, its password never in the command', async () => {
+test('is streamed by Lunal', async () => {
   const session = await startDesktop('u', 't', { video: true })
   expect(session).toEqual({ url: expect.stringMatching(new RegExp(`winbox1-${DESKTOP_PORT}-.+/_desktop/.+/$`)) })
-  const { command, env } = mocks.exec.mock.calls[0]![3] as { command: string; env: Record<string, string> }
-  expect(Object.values(env)).toEqual([desktopAuthorization('winbox1')])
-  expect(command).not.toContain(desktopAuthorization('winbox1'))
-  expect(command).toContain('"$HOME/.lunal/bin/lunal-daemon.exe"')
+  expect(mocks.exec).toHaveBeenCalledWith('u', 'winbox1')
 })
 
 test('comes straight from the sandbox where there’s a way, with the one through Lunal kept', async () => {

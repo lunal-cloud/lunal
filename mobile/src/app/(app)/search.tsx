@@ -1,12 +1,13 @@
 import { router } from 'expo-router'
 import { useDeferredValue, useEffect, useState } from 'react'
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-native'
+import { Centered } from '@/components/AboveKeyboard'
 import EmptyState from '@/components/EmptyState'
 import Icon from '@/components/Icon'
 import { Text, TextInput } from '@/components/Text'
 import ThreadRow from '@/components/ThreadRow'
 import { searchWords, THREADS_MAX, type ThreadSearchResult, useTasks, useThreadSearch } from '@/hooks/useTasks'
-import { rememberChat } from '@/lib/lastChat'
+import { openChat } from '@/lib/lastChat'
 import { noFocusRing, useColors } from '@/lib/theme'
 
 /** Search: threads by their title at once, then by what was said in them, from the server. */
@@ -50,15 +51,19 @@ export default function Search() {
         {looking && <ActivityIndicator size="small" color={c.fgSubtle} />}
       </View>
       {!words.length ? (
-        <EmptyState ios="magnifyingglass" md="search" title="Search your threads" line="By their title, or by anything said in them." />
+        <Centered>
+          <EmptyState ios="magnifyingglass" md="search" title="Search your threads" line="By their title, or by anything said in them." />
+        </Centered>
       ) : !results.length ? (
         looking ? null : (
-          <EmptyState
-            ios="magnifyingglass"
-            md="search"
-            title="No results"
-            line={found.isError ? found.error.message : `Nothing matches “${query.trim()}”.`}
-          />
+          <Centered>
+            <EmptyState
+              ios="magnifyingglass"
+              md="search"
+              title="No results"
+              line={found.isError ? found.error.message : `Nothing matches “${query.trim()}”.`}
+            />
+          </Centered>
         )
       ) : (
         <FlatList
@@ -85,7 +90,7 @@ function Result({ result: { task, match }, words }: { result: ThreadSearchResult
         accessibilityRole="button"
         accessibilityLabel={`${match.source === 'user' ? 'You' : 'Agent'}: ${match.snippet}`}
         onPress={() => {
-          rememberChat(task.id, match.chatId)
+          openChat(task.id, match.chatId)
           router.navigate({ pathname: '/tasks/[id]', params: { id: task.id } })
         }}
         style={({ pressed }) => [styles.match, { borderLeftColor: c.borderStrong }, pressed && { backgroundColor: c.wash }]}

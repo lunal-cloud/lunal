@@ -2,6 +2,7 @@ import type { Subprocess } from 'bun'
 import { createOpencodeClient, type OpencodeClient } from '@opencode-ai/sdk/v2/client'
 import type { AccessMode, AgentCommand, AgentModel, PromptPart, RequestReply, StepBody, StepKind, TodoItem } from '@lunal/shared'
 import {
+  afterwards,
   promptText,
   reason,
   Requests,
@@ -415,12 +416,14 @@ export const opencodeDriver: DriverFactory = (setup) => {
   const onPlan = !!setup.env.XDG_DATA_HOME
 
   /** Once per conversation: the models of every provider OpenCode has a key for, as "provider/model". */
-  let modelsRead = false
+  let models: Promise<void> | null = null
   /** The first of them: what the model picker shows when none is picked, so it's what runs. */
   let firstModel: string | undefined
   const readModels = async () => {
-    if (modelsRead || !client) return
-    modelsRead = true
+    // One that's under way is waited for: a run without a pick needs the first of them.
+    if (client) await (models ??= listModels())
+  }
+  const listModels = async () => {
     const answer = await Promise.race([
       sdk()
         .config.providers()
@@ -506,7 +509,9 @@ export const opencodeDriver: DriverFactory = (setup) => {
         await readCommands()
         const text = request.parts.length === 1 && request.parts[0]!.kind === 'text' ? request.parts[0]!.text.trim() : ''
         const invoked = /^\/(\S+)\s*([\s\S]*)$/.exec(text)
-        if (invoked && commandNames.has(invoked[1]!)) {
+        // Stopped before there was a turn to stop.
+        if (stopping) finish?.({ result: 'stopped' })
+        else if (invoked && commandNames.has(invoked[1]!)) {
           void sdk()
             .session.command({
               sessionID: sessionId,
@@ -517,7 +522,7 @@ export const opencodeDriver: DriverFactory = (setup) => {
               ...(request.effort ? { variant: request.effort } : {}),
             })
             .catch((error: unknown) => finish?.({ result: 'failed', error: reason(error) }))
-        } else
+        } else {
           await sdk().session.promptAsync({
             sessionID: sessionId,
             parts,
@@ -525,14 +530,23 @@ export const opencodeDriver: DriverFactory = (setup) => {
             ...(model ? { model } : {}),
             ...(request.effort ? { variant: request.effort } : {}),
           })
+          if (stopping) driver.stop()
+        }
       } catch (error) {
         finish?.({ result: 'failed', error: reason(error) })
       }
       const result = await outcome
       for (const id of steps.keys()) closeStep(id, result.result === 'done' ? 'ok' : 'failed')
       requests.drop()
-      await readModels()
+      afterwards(readModels())
       return result
+    },
+    async warm(request) {
+      emit = request.emit
+      access = request.access
+      if (!proc || !ready) ready = start()
+      await ready
+      await Promise.all([readModels(), readCommands()])
     },
     async steer(parts: PromptPart[]) {
       if (!running || stopping || !client || !sessionId) return false

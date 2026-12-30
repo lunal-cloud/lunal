@@ -82,12 +82,13 @@ function Desktop({ task }: { task: Task }) {
     }
   }
 
-  // It was on when this was last left: back to it.
+  // It was on when this was last left: back to it. Otherwise it's got ready, to be there at once when it's turned on.
   const asked = useRef(false)
   useEffect(() => {
     if (asked.current) return
     asked.current = true
     if (getPref(key) && task.sandbox?.status === 'RUNNING') void start()
+    else if (task.sandbox) api.post(`/tasks/${task.id}/desktop/prepare`, { wake: true }, { timeout: 330_000 }).catch(() => {})
   })
 
   const stop = async () => {

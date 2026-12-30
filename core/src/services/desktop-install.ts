@@ -6,7 +6,7 @@
 /** Where the desktop keeps its pids, logs and browser profile. */
 export const DESKTOP_DIR = '/tmp/lunal-desktop'
 const DIR = DESKTOP_DIR
-const KASMVNC_VERSION = '1.5.2'
+export const KASMVNC_VERSION = '1.5.2'
 /** KasmVNC builds exist for these; it comes from its GitHub release. */
 const SUPPORTED_SYSTEMS = 'debian:bookworm debian:trixie ubuntu:jammy ubuntu:noble'
 /** XFCE: a complete but light desktop, the usual choice for cloud desktops. */
@@ -39,8 +39,13 @@ export const installCommand = () => `
 D=${DIR}; mkdir -p $D
 SUDO=""; [ "$(id -u)" = 0 ] || SUDO="sudo -n"
 has_kasm() { Xvnc -version 2>&1 | grep -q KasmVNC; }
-# What it starts doesn't keep our lock.
-apt() { $SUDO apt-get -o DPkg::Lock::Timeout=200 "$@" 9>&-; }
+# What it starts doesn't keep our lock. Unpacking doesn't wait for the disk after each file, and leaves
+# out manuals and other languages: most of the time an install takes on a sandbox's disk.
+apt() {
+  $SUDO apt-get -o DPkg::Lock::Timeout=200 -o Acquire::Languages=none -o Dpkg::Options::=--force-unsafe-io \\
+    -o 'Dpkg::Options::=--path-exclude=/usr/share/man/*' -o 'Dpkg::Options::=--path-exclude=/usr/share/doc/*' \\
+    -o 'Dpkg::Options::=--path-exclude=/usr/share/locale/*' "$@" 9>&-
+}
 is_missing() {
   for tool in kasmvncpasswd xfce4-session xfce4-panel xfce4-terminal thunar mousepad dbus-launch xdotool chromium import xdpyinfo; do
     command -v $tool >/dev/null 2>&1 || return 0
@@ -57,6 +62,14 @@ if is_missing; then (
   esac
   export DEBIAN_FRONTEND=noninteractive
   (
+    # KasmVNC downloads while the package lists do.
+    deb=""; fetching=""
+    url="https://github.com/kasmtech/KasmVNC/releases/download/v${KASMVNC_VERSION}/kasmvncserver_\${ID}_\${VERSION_CODENAME}_${KASMVNC_VERSION}_$(dpkg --print-architecture).deb"
+    fetch() { curl -fsSL --retry 2 -o $D/kasmvnc.deb "$url" 9>&-; }
+    if ! has_kasm; then
+      deb=$D/kasmvnc.deb
+      if command -v curl >/dev/null 2>&1; then fetch & fetching=$!; fi
+    fi
     # Its lock is one apt doesn't wait for by itself.
     tries=0
     until apt update -qq; do
@@ -64,16 +77,14 @@ if is_missing; then (
       [ $tries -lt 60 ] && tail -n 3 $D/install.log | grep -q 'Could not get lock' || exit 1
       sleep 2
     done
-    deb=""
-    if ! has_kasm; then
+    if [ -n "$deb" ] && ! { [ -n "$fetching" ] && wait $fetching; }; then
       command -v curl >/dev/null 2>&1 || apt install -y -qq --no-install-recommends curl ca-certificates || exit 1
-      deb=$D/kasmvnc.deb
-      curl -fsSL -o $deb "https://github.com/kasmtech/KasmVNC/releases/download/v${KASMVNC_VERSION}/kasmvncserver_\${ID}_\${VERSION_CODENAME}_${KASMVNC_VERSION}_$(dpkg --print-architecture).deb" || exit 1
+      fetch || exit 1
     fi
-    apt install -y -qq --no-install-recommends $deb ${PACKAGES} && {
-      ${VIDEO_LIBRARIES}
-      apt install -y -qq --no-install-recommends $video || true
-    }
+    ${VIDEO_LIBRARIES}
+    # All at once; without the video libraries when it's them that can't be had. What's there stays as it is: a newer browser alone is 120 MB.
+    set -- install -y -qq --no-install-recommends --no-upgrade $deb ${PACKAGES}
+    apt "$@" $video || apt "$@"
   ) > $D/install.log 2>&1 || { echo "Installing the desktop failed: $(tail -c 400 $D/install.log)" >&2; exit 1; }
   rm -f $D/kasmvnc.deb
 ) 9> $D/install.lock || exit $?; fi

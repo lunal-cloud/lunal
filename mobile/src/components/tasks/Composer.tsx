@@ -26,6 +26,7 @@ export interface ComposerCommand {
 export default function Composer({
   draftKey,
   onSubmit,
+  onSendNow,
   onFocusChange,
   placeholder,
   disabled,
@@ -40,6 +41,8 @@ export default function Composer({
 }: {
   draftKey: string
   onSubmit: (text: string) => void
+  /** Given while the agent works: sends without waiting for its next step, cutting short what it's doing. */
+  onSendNow?: (text: string) => void
   /** As it's tapped and left, before the keyboard moves. */
   onFocusChange?: (focused: boolean) => void
   placeholder: string
@@ -109,12 +112,12 @@ export default function Composer({
 
   const text = value.trim()
   const canSend = !disabled && !pending && text !== ''
-  const submit = () => {
+  const submit = (send = onSubmit) => {
     const command = own.find((o) => `/${o.name}` === text.toLowerCase())
     if (command) {
       onChange('')
       command.open()
-    } else if (canSend) onSubmit(text)
+    } else if (canSend) send(text)
   }
   const attach = () =>
     showActions(
@@ -205,13 +208,27 @@ export default function Composer({
             <Icon ios="plus" md="add" size={18} color={c.fgMuted} />
           </Pressable>
           <View style={styles.chips}>{footer}</View>
+          {onSendNow && canSend && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Send now"
+              accessibilityHint="Stops what the agent is doing, for it to read this now"
+              hitSlop={8}
+              onPress={() => submit(onSendNow)}
+              style={({ pressed }) => [styles.now, pressed && { backgroundColor: c.washStrong }]}
+            >
+              <Text numberOfLines={1} style={[styles.nowText, { color: c.fgMuted }]}>
+                Send now
+              </Text>
+            </Pressable>
+          )}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={stop ? 'Stop the agent' : 'Send'}
             accessibilityState={{ disabled: !stop && !canSend, busy: !!(stop ? stopping : pending) }}
             disabled={stop ? stopping : !canSend}
             hitSlop={8}
-            onPress={stop ? onStop : submit}
+            onPress={stop ? onStop : () => submit()}
             style={({ pressed }) => [
               styles.round,
               styles.send,
@@ -257,6 +274,8 @@ const styles = StyleSheet.create({
   chips: { flex: 1, flexDirection: 'row', alignItems: 'center', minWidth: 0 },
   round: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   send: { marginLeft: 2 },
+  now: { height: 32, borderRadius: 16, paddingHorizontal: 10, justifyContent: 'center' },
+  nowText: { fontSize: 13.5, fontWeight: '500' },
   suggest: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, marginBottom: 8, overflow: 'hidden' },
   suggestList: { maxHeight: 220 },
   suggestRow: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 6, gap: 1 },

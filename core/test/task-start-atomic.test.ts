@@ -18,7 +18,13 @@ const { prisma, resumeAgentRun, stopAgentRun, closeAwaiting, dropHeldSteers } = 
 
 vi.mock('../src/lib/prisma.js', () => ({ prisma }))
 vi.mock('../src/services/billing-service.js', () => ({ requireLicense: vi.fn() }))
-vi.mock('../src/services/agent-run-service.js', () => ({ resumeAgentRun, stopAgentRun, closeAwaiting, dropHeldSteers }))
+vi.mock('../src/services/agent-run-service.js', () => ({
+  resumeAgentRun,
+  stopAgentRun,
+  closeAwaiting,
+  dropHeldSteers,
+  liveRunForChat: vi.fn(),
+}))
 
 beforeEach(() => {
   vi.resetAllMocks()

@@ -200,6 +200,7 @@ adminRoutes.get('/users', async (req, res) => {
         selfHostLicensedAt: true,
         selfHostOrderId: true,
         appleTransactionId: true,
+        googlePurchaseToken: true,
         studentUntil: true,
         polarCustomerId: true,
         country: true,
@@ -212,10 +213,10 @@ adminRoutes.get('/users', async (req, res) => {
   ])
   const page = rows.slice(0, limit)
   res.json({
-    users: page.map(({ github, _count, selfHostOrderId, appleTransactionId, ...u }) => ({
+    users: page.map(({ github, _count, selfHostOrderId, appleTransactionId, googlePurchaseToken, ...u }) => ({
       ...u,
-      /** Bought through Polar or the App Store (else granted here, or none). */
-      licensePaid: selfHostOrderId !== null || appleTransactionId !== null,
+      /** Bought through Polar, the App Store or Google Play (else granted here, or none). */
+      licensePaid: selfHostOrderId !== null || appleTransactionId !== null || googlePurchaseToken !== null,
       githubLogin: github?.login ?? null,
       tasks: _count.tasks,
       credentials: _count.credentials,

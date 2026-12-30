@@ -1,17 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { DESKTOP_DISPLAY as DISPLAY, xdotoolArgs, type DesktopAction } from '@lunal/shared'
+import { DAEMON_DESKTOP_PATH, DAEMON_ECHO_PATH, DESKTOP_DISPLAY as DISPLAY, xdotoolArgs, type DesktopAction } from '@lunal/shared'
 import { errorReason } from '../lib/error-reason.js'
 import { desktopPassword } from '../lib/crypto.js'
 import { conflict, HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { taskSandbox } from './task-service.js'
-import { DESKTOP_PORT, DESKTOP_USER, desktopAuthorization, desktopLinkPrefix, LINK_TTL_MS } from './desktop-access.js'
+import { DESKTOP_PORT, DESKTOP_USER, desktopAuthorization, desktopLinkPrefix, ECHO_PATH, LINK_TTL_MS } from './desktop-access.js'
 import { DESKTOP_DIR as DIR, installCommand } from './desktop-install.js'
+import { VIEWER_PAGE, VIEWER_SHA256 } from './desktop-viewer.js'
 import { previewOrigin } from '../lib/preview-url.js'
 import { callDaemon, daemonStatus, notifyDaemon, onDaemonEvent } from './daemon-gateway.js'
-import { BINARY, callSandbox, INSTALL_DIR, prepareScreen } from './daemon-service.js'
-import { AUTHORIZATION_VAR, SCREEN_DOWNLOADING, startScreen, STOP_SCREEN } from './windows-screen.js'
+import { callSandbox, prepareScreen, runScreen } from './daemon-service.js'
+import { SCREEN_DOWNLOADING, STOP_SCREEN } from './windows-screen.js'
 import { daemonSocketUrl, endSandboxScreen, getSandboxBrowserUrl, getSandboxScreen, sandboxToucher } from './sandbox-service.js'
 
 export { DESKTOP_PORT }
@@ -47,9 +48,12 @@ export { DESKTOP_PORT }
  * can't run) comes in the provider's viewer, framed instead.
  */
 
-/** The starting size; the viewer resizes the screen to fit its panel. */
-const WIDTH = 1280
-const HEIGHT = 800
+export interface ScreenSize {
+  width: number
+  height: number
+}
+/** The starting size when nobody is waiting to see it; the viewer resizes the screen to fit its panel. */
+const DEFAULT_SIZE: ScreenSize = { width: 1280, height: 800 }
 const START_TIMEOUT_MS = 300_000
 
 /** Where the start script finds the desktop's password: never in the script itself. */
@@ -72,21 +76,34 @@ const PASSWORD_VAR = 'LUNAL_DESKTOP_PASSWORD'
  * the login files bash -l reads run before it's unset. Both are open only to
  * the sandbox's own user, which can read KasmVNC's password file anyway.
  */
-/** Installs what's missing, then starts each piece that isn't already running. Idempotent. */
-const startCommand = () => `
+/**
+ * Installs what's missing, then starts each piece that isn't already running. Idempotent.
+ * Done (READY) once the screen can be watched: the desktop on it comes up in view, a moment later.
+ */
+const startCommand = ({ width, height }: ScreenSize) => `
 set -u +a
 unset DESKTOP_PASSWORD
 DESKTOP_PASSWORD="\${${PASSWORD_VAR}}"
 unset ${PASSWORD_VAR}
+D=${DIR}
+running() { [ -f $D/$1.pid ] && kill -0 "$(cat $D/$1.pid)" 2>/dev/null; }
+listening() { (echo > /dev/tcp/127.0.0.1/${DESKTOP_PORT}) 2>/dev/null; }
+# READY, and which viewer it has.
+ready() { echo "READY $(sha256sum /usr/share/kasmvnc/www/vnc.html 2>/dev/null | cut -c1-64)"; exit 0; }
+# On already, all of it: nothing to do.
+if running xvnc && [ -f $D/kasmpasswd ] && pgrep -x xfce4-session >/dev/null 2>&1 && listening; then ready; fi
 ${installCommand()}
 export DISPLAY=${DISPLAY}
 # Chromium's JavaScript engine reserves address space up front, which small
 # VMs without swap refuse ("V8 process OOM"): allow overcommit, add swap.
-[ "$(cat /proc/sys/vm/overcommit_memory 2>/dev/null)" = 1 ] || $SUDO sysctl -qw vm.overcommit_memory=1 >/dev/null 2>&1 || true
-if [ -z "$(swapon --show=NAME --noheadings 2>/dev/null)" ] && [ "$(awk '/MemTotal/ {print $2}' /proc/meminfo)" -lt 1500000 ]; then
-  { [ -f /swapfile ] || { $SUDO fallocate -l 1G /swapfile && $SUDO chmod 600 /swapfile && $SUDO mkswap -q /swapfile; }; } >/dev/null 2>&1
-  $SUDO swapon /swapfile >/dev/null 2>&1 || true
-fi
+# Not waited for: no browser opens by itself.
+{
+  [ "$(cat /proc/sys/vm/overcommit_memory 2>/dev/null)" = 1 ] || $SUDO sysctl -qw vm.overcommit_memory=1
+  if [ -z "$(swapon --show=NAME --noheadings 2>/dev/null)" ] && [ "$(awk '/MemTotal/ {print $2}' /proc/meminfo)" -lt 1500000 ]; then
+    [ -f /swapfile ] || { $SUDO fallocate -l 1G /swapfile && $SUDO chmod 600 /swapfile && $SUDO mkswap -q /swapfile; }
+    $SUDO swapon /swapfile
+  fi
+} > /dev/null 2>&1 < /dev/null &
 # Chromium needs these in a container however it's opened (our launch, the
 # dock, the menu): Debian's launcher reads extra flags from /etc/chromium.d.
 [ -f /etc/chromium.d/lunal ] || printf '%s\\n' 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox --test-type --disable-dev-shm-usage --disable-gpu"' \\
@@ -122,7 +139,6 @@ XML
   </property>
 </channel>
 XML
-running() { [ -f $D/$1.pid ] && kill -0 "$(cat $D/$1.pid)" 2>/dev/null; }
 start() { name=$1; shift; running $name || { setsid nohup "$@" > $D/$name.log 2>&1 < /dev/null & echo $! > $D/$name.pid; }; }
 
 # A screen this script didn't start holds the display and the port: an earlier
@@ -137,9 +153,9 @@ printf '%s\\n%s\\n' "$DESKTOP_PASSWORD" "$DESKTOP_PASSWORD" | kasmvncpasswd -u $
 # Its other codecs are too slow without a GPU. Off (images) without the libraries, which older installs lack.
 VIDEO=""
 ls /usr/lib/*/libavcodec.so.* /usr/lib/*/libavformat.so.* /usr/lib/*/libswscale.so.* >/dev/null 2>&1 && VIDEO="-videoCodec h264"
-start xvnc Xvnc ${DISPLAY} -geometry ${WIDTH}x${HEIGHT} -depth 24 -interface 127.0.0.1 -websocketPort ${DESKTOP_PORT} \\
+start xvnc Xvnc ${DISPLAY} -geometry ${width}x${height} -depth 24 -interface 127.0.0.1 -websocketPort ${DESKTOP_PORT} \\
   -httpd /usr/share/kasmvnc/www -sslOnly 0 -SecurityTypes None -KasmPasswordFile $D/kasmpasswd -AlwaysShared -nolisten tcp $VIDEO
-for i in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
+for i in $(seq 250); do [ -S /tmp/.X11-unix/X${DISPLAY.slice(1)} ] && listening && break; running xvnc || break; sleep 0.02; done
 xdpyinfo >/dev/null 2>&1 || { echo "The desktop server didn't start: $(tail -c 300 $D/xvnc.log)" >&2; exit 1; }
 # Desktops started before we used XFCE ran fluxbox: replace it.
 pkill -x fluxbox 2>/dev/null || true
@@ -147,20 +163,20 @@ pkill -x fluxbox 2>/dev/null || true
 # settings store) would fight the new ones over the tray and the theme.
 if ! pgrep -x xfce4-session >/dev/null 2>&1; then
   # Exact process names only: pkill -f would match this script's own text.
-  for p in xfce4-panel xfdesktop xfwm4 xfsettingsd xfconfd xfce4-notifyd Thunar; do pkill -x $p 2>/dev/null; done
-  sleep 0.5
+  left=""
+  for p in xfce4-panel xfdesktop xfwm4 xfsettingsd xfconfd xfce4-notifyd Thunar; do pkill -x $p 2>/dev/null && left=1; done
+  [ -z "$left" ] || sleep 0.5
   rm -f $D/wm.pid; start wm dbus-launch --exit-with-session xfce4-session
 fi
-for i in $(seq 100); do pgrep -x xfwm4 >/dev/null 2>&1 && break; sleep 0.1; done
-# Lunal's look, once per sandbox (it's the user's after that): its wallpaper (copied in before
+# Lunal's look, once per sandbox (it's the user's after that): its wallpaper (copied in while
 # this runs), over a soft dark gradient in case the image is missing, and the Applications menu
 # as "Lunal" with its logo. Set on the running desktop, through its session's bus.
 [ -f $D/brand.set ] || {
 cat > $D/brand.sh <<'SH'
 D=$1
+  for i in $(seq 200); do pgrep -x xfdesktop >/dev/null && pgrep -x xfce4-panel >/dev/null && [ -f $D/brand/ready ] && break; sleep 0.1; done
   pid=$(pgrep -x xfce4-session | head -1); [ -n "$pid" ] || exit 0
   export $(tr '\\0' '\\n' < /proc/$pid/environ | grep '^DBUS_SESSION_BUS_ADDRESS=')
-  for i in $(seq 40); do pgrep -x xfdesktop >/dev/null && pgrep -x xfce4-panel >/dev/null && break; sleep 0.5; done
   # xfdesktop keeps no settings until one is changed, so create them for every name its monitor
   # could have: the display's own outputs, KasmVNC's VNC-0, and the generic names older ones use.
   names="$(xrandr --listmonitors 2>/dev/null | awk 'NR > 1 {print $NF}') VNC-0 0 screen default"
@@ -190,7 +206,7 @@ SH
 setsid nohup sh $D/brand.sh $D > $D/brand.log 2>&1 < /dev/null &
 }
 # No app opens by itself: the desktop starts at its home screen (the browser is in the dock).
-for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/${DESKTOP_PORT}) 2>/dev/null && { echo READY; exit 0; }; sleep 0.1; done
+for i in $(seq 250); do listening && ready; sleep 0.02; done
 echo "The desktop stream didn't start: $(tail -c 300 $D/xvnc.log)" >&2; exit 1
 `
 
@@ -213,8 +229,10 @@ const liveSandbox = async (userId: string, taskId: string) => {
 export interface DesktopSession {
   /** KasmVNC's viewer (or on Windows, ours), on the sandbox's own origin, to frame. Works for 12 hours, reconnects included. */
   url: string
-  /** The same viewer streaming straight from the sandbox, where that's possible: quicker. `url` is for when it can't connect. */
+  /** The same viewer streaming straight from the sandbox, where that's possible: mostly quicker. `url` is for when it isn't, or can't connect. */
   directUrl?: string
+  /** With `directUrl`: a WebSocket each way that says back what it's sent, to tell which is quicker (DAEMON_ECHO_PATH). */
+  echo?: { direct: string; lunal: string }
   /** The provider's viewer instead, of the machine's own screen: it doesn't report to the page framing it. */
   hosted?: true
   /** With `hosted`: Lunal's viewer will do, once what it needs has downloaded (see readyScreen). */
@@ -276,15 +294,18 @@ const viewerParams = (prefix: string) =>
 /** How long opening the desktop waits to know if there's a way straight to it. It's found out meanwhile, for the next time. */
 const DIRECT_WAIT_MS = 2000
 
-/** The desktop's stream straight from the sandbox's daemon, a WebSocket, or null when there's no way to it (or none known yet). */
-const directStream = async (userId: string, sandboxId: string) => {
+/**
+ * The desktop's stream straight from the sandbox's daemon, a WebSocket, or null when there's no way to it
+ * (or none known yet). `meanwhile`: what's waited for anyway, before the time given to finding one starts.
+ */
+const directStream = async (userId: string, sandboxId: string, meanwhile: Promise<unknown> = Promise.resolve()) => {
   const daemon = daemonStatus(sandboxId)
   if (!daemon.connected || !daemon.terminalPort) return null
   try {
     const [base, link] = await Promise.all([
       Promise.race([
         getSandboxBrowserUrl(userId, sandboxId, daemon.terminalPort),
-        new Promise<null>((resolve) => setTimeout(resolve, DIRECT_WAIT_MS, null)),
+        meanwhile.catch(() => {}).then(() => new Promise<null>((resolve) => setTimeout(resolve, DIRECT_WAIT_MS, null))),
       ]),
       callDaemon(
         sandboxId,
@@ -304,6 +325,19 @@ const directStream = async (userId: string, sandboxId: string) => {
 const lookForDirect = (userId: string, sandboxId: string) => {
   const { connected, terminalPort } = daemonStatus(sandboxId)
   if (connected && terminalPort) void getSandboxBrowserUrl(userId, sandboxId, terminalPort).catch(() => {})
+}
+
+/**
+ * Where to time the two ways a desktop's stream can take. A provider can send
+ * everyone through one place, far from both the sandbox and the person: then
+ * it's quicker through here.
+ */
+const echoes = (stream: string, link: string): DesktopSession['echo'] => {
+  const direct = new URL(stream)
+  direct.pathname = `${direct.pathname.slice(0, direct.pathname.lastIndexOf(DAEMON_DESKTOP_PATH))}${DAEMON_ECHO_PATH}`
+  const lunal = new URL(`${link}${ECHO_PATH}`)
+  lunal.protocol = lunal.protocol === 'https:' ? 'wss:' : 'ws:'
+  return { direct: direct.toString(), lunal: lunal.toString() }
 }
 
 /** KasmVNC's viewer's settings for a stream. */
@@ -332,34 +366,52 @@ const readBrandFiles = () =>
     throw error
   }))
 
-/** Copies the wallpaper and logo into the sandbox for the start script. Without them it keeps its gradient. */
+/** Sandboxes that have the wallpaper and logo. */
+const branded = new Set<string>()
+const MAX_BRANDED = 10_000
+
+/** Copies the wallpaper and logo into the sandbox, while its desktop starts. Without them it keeps its gradient. */
 const copyBrandFiles = async (userId: string, sandboxId: string) => {
+  if (branded.has(sandboxId)) return
+  const write = (name: string, base64: string) =>
+    callSandbox(userId, sandboxId, 'fs.write', { path: `${DIR}/brand/${name}`, base64 }, { timeoutMs: 30_000 })
   try {
-    for (const file of await readBrandFiles()) {
-      await callSandbox(userId, sandboxId, 'fs.write', { path: `${DIR}/brand/${file.name}`, base64: file.base64 }, { timeoutMs: 30_000 })
-    }
+    await Promise.all((await readBrandFiles()).map(({ name, base64 }) => write(name, base64)))
+    // Both whole: the start script takes them from here.
+    await write('ready', '')
+    if (branded.size >= MAX_BRANDED) branded.clear()
+    branded.add(sandboxId)
   } catch (error) {
-    console.warn('Desktop brand files not copied:', error)
+    console.warn('Desktop brand files not copied:', errorReason(error))
   }
 }
 
 /** Desktops being started, by sandbox: the user and an agent asking at once share one start. */
-const starting = new Map<string, Promise<void>>()
+const starting = new Map<string, Promise<{ page: string }>>()
 
-/** Installs what's missing and gets the sandbox's desktop running. Quick when it already is. */
-const bringUp = (userId: string, sandboxId: string) => {
+/**
+ * Installs what's missing and gets the sandbox's desktop running, at the size
+ * it'll be watched at. Quick when it already is. Gives the path of its viewer's
+ * page: core's own copy, or the sandbox's when that's another version.
+ */
+const bringUp = (userId: string, sandboxId: string, size = DEFAULT_SIZE) => {
   const inflight = starting.get(sandboxId)
   if (inflight) return inflight
   const job = (async () => {
-    await copyBrandFiles(userId, sandboxId)
-    const started = await exec(userId, sandboxId, startCommand(), START_TIMEOUT_MS, { [PASSWORD_VAR]: desktopPassword(sandboxId) })
-    if (started.exitCode !== 0 || !started.stdout.includes('READY')) {
+    void copyBrandFiles(userId, sandboxId)
+    const started = await exec(userId, sandboxId, startCommand(size), START_TIMEOUT_MS, { [PASSWORD_VAR]: desktopPassword(sandboxId) })
+    const ready = /^READY ?([0-9a-f]*)$/m.exec(started.stdout)
+    if (started.exitCode !== 0 || !ready) {
       throw new HttpError(502, 'desktop_failed', (started.stderr || started.stdout).trim().slice(-600) || "Couldn't start the desktop.")
     }
+    return { page: ready[1] === VIEWER_SHA256 ? VIEWER_PAGE : '/vnc.html' }
   })().finally(() => starting.delete(sandboxId))
   starting.set(sandboxId, job)
   return job
 }
+
+/** Until windows can be opened and moved: the screen is up before what manages them. An agent acts at once. */
+const SESSION_UP = `for i in $(seq 200); do pgrep -x xfwm4 >/dev/null 2>&1 && pgrep -x xfce4-panel >/dev/null 2>&1 && break; sleep 0.05; done`
 
 /** Starts a sandbox's desktop when an agent in it asks (its desktop tools, in the daemon). */
 export const serveAgentDesktops = () =>
@@ -369,6 +421,7 @@ export const serveAgentDesktops = () =>
     void (async () => {
       const sandbox = await prisma.sandbox.findUniqueOrThrow({ where: { id: sandboxId }, select: { userId: true } })
       await bringUp(sandbox.userId, sandboxId)
+      await exec(sandbox.userId, sandboxId, SESSION_UP, 15_000)
     })().then(
       () => notifyDaemon(sandboxId, 'desktop.started', { id }),
       (error: unknown) => {
@@ -383,9 +436,7 @@ export const serveAgentDesktops = () =>
 const bringUpScreen = async (userId: string, sandboxId: string): Promise<'ready' | 'soon' | 'no'> => {
   let soon = false
   try {
-    const started = await exec(userId, sandboxId, startScreen(`${INSTALL_DIR}/${BINARY}.exe`), 30_000, {
-      [AUTHORIZATION_VAR]: desktopAuthorization(sandboxId),
-    })
+    const started = await runScreen(userId, sandboxId)
     if (started.stdout.includes('READY')) return 'ready'
     soon = started.stdout.includes(SCREEN_DOWNLOADING)
     console.log('[desktop] windows screen not up', sandboxId, (started.stdout || started.stderr).trim().slice(-600))
@@ -402,9 +453,10 @@ const windowsScreen = async (userId: string, sandboxId: string): Promise<Desktop
   lookForDirect(userId, sandboxId)
   const up = await bringUpScreen(userId, sandboxId)
   if (up !== 'ready') return up
-  const url = `${previewOrigin(sandboxId, DESKTOP_PORT)}${desktopLinkPrefix(userId, sandboxId)}/`
+  const link = `${previewOrigin(sandboxId, DESKTOP_PORT)}${desktopLinkPrefix(userId, sandboxId)}`
+  const url = `${link}/`
   const direct = await directStream(userId, sandboxId)
-  return { url, ...(direct && { directUrl: `${url}?${new URLSearchParams({ direct })}` }) }
+  return { url, ...(direct && { directUrl: `${url}?${new URLSearchParams({ direct })}`, echo: echoes(direct, link) }) }
 }
 
 /**
@@ -418,28 +470,58 @@ export const readyScreen = async (userId: string, taskId: string) => {
   return typeof session === 'string' ? null : session
 }
 
-/**
- * Starts the task's desktop if needed and returns the link to its viewer.
- * `video`: the caller can show a Windows screen in our viewer (it takes a
- * browser that decodes video itself); without it, that comes in the provider's.
- */
-export const startDesktop = async (userId: string, taskId: string, { video = false } = {}): Promise<DesktopSession> => {
+export interface DesktopOptions {
+  /** The caller can show a Windows screen in our viewer (it takes a browser that decodes video itself); without it, that comes in the provider's. */
+  video?: boolean
+  /** How large it'll be shown. */
+  size?: ScreenSize
+}
+
+/** Starts the task's desktop if needed and returns the link to its viewer. */
+export const startDesktop = async (
+  userId: string,
+  taskId: string,
+  { video = false, size }: DesktopOptions = {},
+): Promise<DesktopSession> => {
   const sandbox = await liveSandbox(userId, taskId)
   if (ownScreen(sandbox)) {
     const own = video && sandbox.os === 'windows' ? await windowsScreen(userId, sandbox.id) : 'no'
     if (typeof own !== 'string') return own
     return { url: await getSandboxScreen(userId, sandbox.id, SCREEN_LINK_MS), hosted: true, ...(own === 'soon' && { soon: true }) }
   }
-  lookForDirect(userId, sandbox.id)
-  await bringUp(userId, sandbox.id)
+  const up = bringUp(userId, sandbox.id, size)
+  // Asked for meanwhile, unless the sandbox has to wake first: the way straight to it is there before the desktop is.
+  const early = daemonStatus(sandbox.id).connected ? directStream(userId, sandbox.id, up) : null
+  const { page } = await up
   const prefix = desktopLinkPrefix(userId, sandbox.id)
-  const viewer = `${previewOrigin(sandbox.id, DESKTOP_PORT)}${prefix}/vnc.html`
+  const viewer = `${previewOrigin(sandbox.id, DESKTOP_PORT)}${prefix}${page}`
   const params = viewerParams(prefix)
   const url = `${viewer}?${params}`
-  const direct = await directStream(userId, sandbox.id)
+  const direct = await (early ?? directStream(userId, sandbox.id))
   if (!direct) return { url }
   for (const [name, value] of Object.entries(kasmParams(direct))) params.set(name, value)
-  return { url, directUrl: `${viewer}?${params}` }
+  return { url, directUrl: `${viewer}?${params}`, echo: echoes(direct, `${previewOrigin(sandbox.id, DESKTOP_PORT)}${prefix}`) }
+}
+
+/**
+ * Someone is looking at a task's desktop page with the desktop off: started
+ * for them, so it's there the moment they turn it on. Only in a sandbox that's
+ * up, unless they just opened the page (`wake`): then a Linux one that was
+ * paused or saved comes back, as it does for the files. A Mac or a Windows
+ * machine costs more than its time. Null when it isn't to be.
+ */
+export const prepareDesktop = async (
+  userId: string,
+  taskId: string,
+  user: { prepareAhead: boolean },
+  { wake = false, ...options }: DesktopOptions & { wake?: boolean } = {},
+) => {
+  if (!user.prepareAhead) return null
+  const task = await prisma.task.findFirst({ where: { id: taskId, userId }, include: { sandbox: true } })
+  if (!task?.sandbox || task.archivedAt) return null
+  const up = task.sandbox.status === 'RUNNING' && daemonStatus(task.sandbox.id).connected
+  if (!up && (!wake || ownScreen(task.sandbox))) return null
+  return startDesktop(userId, taskId, options)
 }
 
 /**

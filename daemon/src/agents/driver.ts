@@ -27,8 +27,17 @@ export interface RunOutcome {
 }
 
 export interface Driver {
-  /** Runs one prompt to its end. Never throws: failures come back as the outcome. */
+  /**
+   * Runs one prompt to its end. Never throws: failures come back as the
+   * outcome. Nothing the user isn't waiting for holds it up (see `afterwards`).
+   */
   run(request: RunRequest): Promise<RunOutcome>
+  /**
+   * Starts the agent and opens its session, for the prompt that's coming to
+   * find it up. Never called while a run is on, and a run waits for it. May
+   * throw: the run then starts a fresh one. Called again, it does what's missing.
+   */
+  warm?(request: Omit<RunRequest, 'runId' | 'parts'>): Promise<void>
   /**
    * Gives the turn that's running more from the user, for the agent to take in
    * at its next step. True once the agent has it; false when it can't take it
@@ -38,6 +47,12 @@ export interface Driver {
    * turn at once. Never throws.
    */
   steer?(parts: PromptPart[]): Promise<boolean | 'restart'>
+  /**
+   * Cuts short what the running turn is doing and has it go on with this,
+   * keeping what it was sent before and hasn't read. False when no turn is
+   * running. Without it, the turn is stopped and this starts the next.
+   */
+  interject?(parts: PromptPart[]): Promise<boolean>
   /** Stops the current run as soon as the agent can. */
   stop(): void
   /** Answers a request the current run made. */
@@ -126,6 +141,13 @@ export const promptText = (parts: PromptPart[]) =>
     .map((part) => (part.kind === 'text' ? part.text : part.kind === 'file' ? `@${part.path}` : ''))
     .filter(Boolean)
     .join('\n\n')
+
+/**
+ * What's read once a turn is over (the account's limits, its models): the turn
+ * has ended for the user, so its end doesn't wait for them, and they never fail it.
+ * They're reported on the turn's `emit` when they come, after its end.
+ */
+export const afterwards = (...reads: Promise<unknown>[]) => void Promise.allSettled(reads)
 
 /** A short message for something thrown. */
 export const reason = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 2000)

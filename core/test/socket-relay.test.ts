@@ -1,6 +1,14 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { DAEMON_PATH, DAEMON_SOCKET_PATH, decodeDaemonFrame, encodeWsMessage, PROTOCOL_VERSION } from '@lunal/shared'
+import {
+  DAEMON_ECHO_PATH,
+  DAEMON_PATH,
+  DAEMON_SOCKET_PATH,
+  DAEMON_TERMINAL_PORT,
+  decodeDaemonFrame,
+  encodeWsMessage,
+  PROTOCOL_VERSION,
+} from '@lunal/shared'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import { WebSocket } from 'ws'
 
@@ -31,6 +39,15 @@ http.on(
 let base = ''
 let daemon: WebSocket
 let welcome: Record<string, unknown> | null = null
+interface Opening {
+  id: string
+  port: number
+  path: string
+  headers: [string, string][]
+  link?: string
+}
+/** What it was last asked to open. */
+let asked!: Opening
 /** What the stand-in daemon does once a socket is open through it. */
 let opened: (id: string) => void = () => {}
 /** How it gives a socket a connection of its own, when it's one that does. */
@@ -47,9 +64,10 @@ beforeAll(async () => {
   )
   daemon.on('message', (raw: Buffer, binary) => {
     if (binary) return
-    const message = JSON.parse(raw.toString()) as { type: string; id: string; method: string; params: { id: string; link?: string } }
+    const message = JSON.parse(raw.toString()) as { type: string; id: string; method: string; params: Opening }
     if (message.type === 'welcome') welcome = message as never
     if (message.type !== 'request' || message.method !== 'ws.open') return
+    asked = message.params
     void (async () => {
       const linked = !!linking && !!message.params.link
       if (linked) await linking!(message.params.link!)
@@ -139,8 +157,8 @@ test('using the desktop keeps its sandbox up; a viewer left open doesn’t', asy
   browser.terminate()
 })
 
-const openDesktop = async () => {
-  const browser = new WebSocket(`${base}${desktopLinkPrefix('u', box)}/websockify`, {
+const openDesktop = async (path = '/websockify') => {
+  const browser = new WebSocket(`${base}${desktopLinkPrefix('u', box)}${path}`, {
     headers: { host: new URL(previewOrigin(box, DESKTOP_PORT)).host },
   })
   const messages: { data: Buffer; binary: boolean }[] = []
@@ -189,6 +207,23 @@ test('the desktop gets a connection of its own from a daemon that can', async ()
   const ended = new Promise((done) => link.on('close', done))
   second.browser.close()
   await ended
+})
+
+test('the desktop’s way can be timed: its echo is the daemon’s own, without the desktop’s password', async () => {
+  let link!: WebSocket
+  linking = async (given) => void (link = await dial(given))
+  const desktop = await openDesktop()
+  expect(asked).toMatchObject({ port: DESKTOP_PORT, path: '/websockify' })
+  expect(asked.headers.map(([name]) => name)).toContain('authorization')
+  desktop.browser.terminate()
+
+  const { browser, messages } = await openDesktop('/echo')
+  expect(asked).toMatchObject({ port: DAEMON_TERMINAL_PORT, path: DAEMON_ECHO_PATH })
+  expect(asked.headers.map(([name]) => name)).not.toContain('authorization')
+  link.on('message', (data: Buffer, binary) => link.send(data, { binary }))
+  browser.send('?')
+  await vi.waitFor(() => expect(messages.map(({ data }) => data.toString())).toEqual(['?']))
+  browser.terminate()
 })
 
 test('a browser too slow for the picture holds the sandbox back, and misses nothing', async () => {

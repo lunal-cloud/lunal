@@ -13,6 +13,8 @@ vi.mock('../src/middleware/auth.js', () => ({
     next()
   },
 }))
+// Made in the background, on a sandbox: not here.
+vi.mock('../src/services/environment-snapshots.js', () => ({ saveNewEnvironment: async () => {} }))
 vi.mock('../src/services/environment-service.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/services/environment-service.ts')>()
   return {

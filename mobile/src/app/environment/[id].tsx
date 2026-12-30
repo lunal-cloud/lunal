@@ -17,6 +17,7 @@ import { promptText } from '@/components/Sheet'
 import { Text, TextInput } from '@/components/Text'
 import TextField from '@/components/TextField'
 import {
+  EMPTY_PROJECT,
   type Environment,
   type EnvironmentVars,
   type RepoScripts,
@@ -35,7 +36,7 @@ import { setPref } from '@/lib/prefs'
 import { openText } from '@/lib/textScreen'
 import { monoFont, noFocusRing, useColors } from '@/lib/theme'
 
-/** An environment: the repos tasks clone, their scripts and their variables. `new` makes one. */
+/** An environment: the repos tasks clone (or none, for an empty project), their scripts and their variables. `new` makes one. */
 export default function EnvironmentScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const isNew = id === 'new'
@@ -121,6 +122,7 @@ function Form({ environment, onDiscard }: { environment?: Environment; onDiscard
   })
   const [repoScripts, setRepoScripts] = useState<Record<string, RepoScripts>>(environment?.repoScripts ?? {})
   const [newBranchPerTask, setNewBranchPerTask] = useState(environment?.newBranchPerTask ?? false)
+  const [startDuringSetup, setStartDuringSetup] = useState(environment?.startDuringSetup ?? false)
   const [vars, setVars] = useState<VarRow[]>(() => [
     ...(environment?.envVarNames ?? []).map((key) => ({ id: randomUUID(), key, value: '', saved: true, repo: '' })),
     ...Object.entries(environment?.repoEnvVarNames ?? {}).flatMap(([repo, keys]) =>
@@ -160,8 +162,24 @@ function Form({ environment, onDiscard }: { environment?: Environment; onDiscard
 
   const picked = repoRows.filter((row) => row.fullName)
   const repoNames = picked.map((row) => row.fullName)
+  /** A repo is optional: without one it's an empty project. A row left blank counts as none. */
+  const empty = !picked.length
+  const hasSetup = [
+    own,
+    ...Object.entries(repoScripts).flatMap(([place, s]) => (repoNames.includes(place.split('#')[0]!) ? [s] : [])),
+  ].some((s) => s.setup.trim() || s.update.trim())
   const formKey = environmentKey(
-    { name, repoRows, setupScript: own.setup, updateScript: own.update, startScript: own.start ?? '', newBranchPerTask, repoScripts, vars },
+    {
+      name,
+      repoRows,
+      setupScript: own.setup,
+      updateScript: own.update,
+      startScript: own.start ?? '',
+      newBranchPerTask,
+      startDuringSetup,
+      repoScripts,
+      vars,
+    },
     savedVars,
   )
   const [startKey] = useState(formKey)
@@ -173,7 +191,6 @@ function Form({ environment, onDiscard }: { environment?: Environment; onDiscard
     const named = vars.filter((row) => row.key.trim())
     const bad = named.find((row) => !VAR_NAME.test(row.key.trim()))
     const twice = named.find((row, i) => named.findIndex((other) => other.key.trim() === row.key.trim() && other.repo === row.repo) !== i)
-    if (!picked.length) return notify('Pick a repository first')
     if (bad) return notify(`${bad.key} isn't a valid variable name`, 'Letters, numbers and _, not starting with a number.')
     if (twice) return notify(`${twice.key} is there twice`, `Both in ${placeLabel(twice.repo)}.`)
     // A saved variable whose value isn't here keeps it.
@@ -192,6 +209,7 @@ function Form({ environment, onDiscard }: { environment?: Environment; onDiscard
       updateScript: own.update,
       startScript: own.start ?? '',
       newBranchPerTask,
+      startDuringSetup,
       repoScripts: Object.fromEntries(Object.entries(repoScripts).filter(([place]) => repoNames.includes(place.split('#')[0]!))),
       envVars: entries(''),
       repoEnvVars: Object.fromEntries(files.map((place) => [place, entries(place)])),
@@ -239,11 +257,18 @@ function Form({ environment, onDiscard }: { environment?: Environment; onDiscard
           value={name}
           onChangeText={setName}
           maxLength={80}
-          placeholder={repoNames.join(', ') || 'my-app'}
+          placeholder={repoNames.join(', ') || EMPTY_PROJECT}
           hint="Shown in the task box."
         />
 
-        <Section title="Repositories" note="Cloned into their own folders. One pull request each.">
+        <Section
+          title="Repositories"
+          note={
+            empty
+              ? 'No repo: each task starts in its own empty project. No GitHub needed.'
+              : 'Cloned into their own folders. One pull request each.'
+          }
+        >
           {repoRows.map((row, i) => (
             <View key={i} style={[styles.repo, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border }]}>
               <View style={styles.repoTop}>
@@ -268,21 +293,21 @@ function Form({ environment, onDiscard }: { environment?: Environment; onDiscard
                     ]}
                   />
                 </View>
-                {repoRows.length > 1 && (
-                  <IconButton
-                    label={`Remove ${row.fullName || 'repository'}`}
-                    ios="xmark"
-                    md="close"
-                    size={15}
-                    onPress={() => setRepoRows((rows) => rows.filter((_, j) => j !== i))}
-                  />
-                )}
+                {/* The last one too: without repos, tasks start in an empty project. */}
+                <IconButton
+                  label={`Remove ${row.fullName || 'repository'}`}
+                  ios="xmark"
+                  md="close"
+                  size={15}
+                  onPress={() => setRepoRows((rows) => rows.filter((_, j) => j !== i))}
+                />
               </View>
               {row.fullName ? <Branch repo={row.fullName} value={row.branch} onChange={(branch) => setRow(i, { branch })} /> : null}
             </View>
           ))}
           {repoRows.length < MAX_REPOS && (
             <Row
+              first={!repoRows.length}
               title="Add repository"
               chevron={false}
               right={<Icon ios="plus" md="add" size={16} color={c.fgMuted} />}
@@ -291,7 +316,8 @@ function Form({ environment, onDiscard }: { environment?: Environment; onDiscard
           )}
         </Section>
 
-        <View style={styles.block}>
+        {/* An empty project has one branch, and nowhere to push. */}
+        <View style={[styles.block, empty && { display: 'none' }]}>
           <Text style={[styles.heading, { color: c.fgMuted }]}>Tasks work on</Text>
           <Segmented
             label="Tasks work on"
@@ -310,15 +336,34 @@ function Form({ environment, onDiscard }: { environment?: Environment; onDiscard
         </View>
 
         <Scripts repos={repoNames} own={own} setOwn={setOwn} byPlace={repoScripts} setByPlace={setRepoScripts} />
+
+        {/* Only with something to wait for. */}
+        <View style={[styles.block, !hasSetup && { display: 'none' }]}>
+          <Text style={[styles.heading, { color: c.fgMuted }]}>Agent starts</Text>
+          <Segmented
+            label="When the agent starts"
+            value={startDuringSetup ? 'during' : 'after'}
+            options={[
+              { value: 'after', label: 'After setup' },
+              { value: 'during', label: 'Right away' },
+            ]}
+            onChange={(value) => setStartDuringSetup(value === 'during')}
+          />
+          <Text style={[styles.note, { color: c.fgSubtle }]}>
+            {startDuringSetup
+              ? 'It reads the code while the scripts run, and waits for them before it builds or tests.'
+              : 'Once the setup and update scripts are done.'}
+          </Text>
+        </View>
         <Variables repos={repoNames} rows={vars} setRows={setVars} saved={savedVars} failed={valuesFailed} />
 
         {environment ? (
           <Button variant="danger" label="Delete environment" onPress={() => void destroy()} />
         ) : (
-          <Button label="Create environment" loading={saving} disabled={!picked.length} onPress={() => void save()} />
+          <Button label="Create environment" loading={saving} onPress={() => void save()} />
         )}
       </Page>
-      {environment && <SaveBar open={changed} saving={saving} disabled={!picked.length} onSave={() => void save()} onDiscard={onDiscard} />}
+      {environment && <SaveBar open={changed} saving={saving} onSave={() => void save()} onDiscard={onDiscard} />}
     </View>
   )
 }

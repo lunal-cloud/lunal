@@ -8,6 +8,7 @@ const form: EnvironmentFields = {
   updateScript: '',
   startScript: '',
   newBranchPerTask: false,
+  startDuringSetup: false,
   repoScripts: {},
   vars: [
     { key: 'A', value: '', saved: true, repo: '' },
@@ -63,5 +64,6 @@ describe('whether an environment has changes to save', () => {
     expect(changed({ repoRows: [{ fullName: 'o/app', branch: 'dev' }] })).toBe(true)
     expect(changed({ startScript: 'pnpm dev' })).toBe(true)
     expect(changed({ newBranchPerTask: true })).toBe(true)
+    expect(changed({ startDuringSetup: true })).toBe(true)
   })
 })

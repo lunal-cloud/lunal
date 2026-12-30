@@ -37,6 +37,7 @@ export const students = '/students/'
 export const terms = '/terms/'
 export const privacy = '/privacy/'
 export const refund = '/refund/'
+export const deleteAccount = '/delete-account/'
 // The core API. The pricing page reads the live Self-host price from it.
 export const api = import.meta.env.PUBLIC_API_URL || 'https://api.lunal.cloud/api'
 
