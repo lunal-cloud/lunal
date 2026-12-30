@@ -18,19 +18,19 @@
     "compile:windows-x64": "bun scripts/compile.ts bun-windows-x64"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.341",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.358",
     "@lunal/shared": "workspace:*",
-    "@microsoft/copilot-sdk": "^2.0.11",
-    "@muse-code/sdk": "^1.4.28",
+    "@microsoft/copilot-sdk": "^2.0.16",
+    "@muse-code/sdk": "^1.5.5",
     "@opencode-ai/sdk": "^1.19.6",
     "@xterm/headless": "5.5.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@cursor/sdk": "^1.5.7",
+    "@cursor/sdk": "^1.7.0",
     "@mariozechner/pi-coding-agent": "^0.73.1",
     "@types/bun": "latest",
-    "typescript": "~7.0.2"
+    "typescript": "~7.1.2"
   },
   "license": "FSL-1.1-MIT"
 }
