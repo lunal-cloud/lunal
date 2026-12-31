@@ -10,6 +10,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 ## Unreleased
 
 - `lunal-cli login`: Ctrl-C now always cleans up and exits.
+- `lunal-cli login opencode` works with OpenCode 2, and still with version 1.
 
 ## web 0.1.0-beta.43 - 2026-12-31
 
