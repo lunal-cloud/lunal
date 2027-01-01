@@ -11,6 +11,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 - New sandbox provider: Cubicle. Its sandboxes are virtual machines in Europe with Docker inside, which pause with their memory when idle and resume on use. Sizes your plan doesn't include are locked.
 - `lunal-cli login`: Ctrl-C now always cleans up and exits.
+- Closing an OpenCode chat no longer stops the other agents and terminals in its sandbox. A message whose sandbox restarted now says to send it again, instead of showing as working for ever.
 - Replace All edits only the files you confirm and shows which ones it couldn't save. Bulk Git actions handle the selected paths in batches.
 
 ## web 0.1.0-beta.44 - 2027-01-01

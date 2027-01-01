@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({
   /** Holds the message's saves until let go. */
   saving: null as Promise<void> | null,
   daemon: [] as { method: string; params: Record<string, any>; held: boolean }[],
-  follow: null as null | { onEvent: (name: string, data: unknown) => void },
+  follow: null as null | { onEvent: (name: string, data: unknown) => void; onDisconnect: () => void },
   /** Whether the sandbox's daemon is connected, and what waking it waits for. */
   connected: true,
   waking: null as Promise<void> | null,
@@ -123,6 +123,8 @@ const startSandbox = vi.hoisted(() => vi.fn())
 vi.mock('../src/services/start-sandbox.js', () => ({ startSandbox, cloneWork: vi.fn(), writeEnvFiles: vi.fn() }))
 vi.mock('../src/services/push-service.js', () => ({ notifyRunEnded: async () => {} }))
 
+const { callDaemon } = await import('../src/services/daemon-gateway.ts')
+const { HttpError } = await import('../src/lib/http-error.ts')
 const { prepareMessage, sendMessage } = await import('../src/services/task-service.ts')
 const licensed = { selfHostLicensedAt: new Date(), studentUntil: null } as never
 
@@ -203,6 +205,17 @@ describe('a follow-up in a sandbox that’s up', () => {
     await settle()
     expect(ops('taskChat.update').map(({ args }) => args.data)).toContainEqual({ model: 'haiku' })
     expect(started()[0]!.params.prompt.model).toBe('haiku')
+  })
+
+  test('whose daemon was restarted ends, rather than run for ever', async () => {
+    await sendMessage('u', 't', { prompt: 'a', chatId: state.chat.id as string }, licensed)
+    await vi.waitFor(() => expect(started()).toHaveLength(1))
+    await settle()
+    vi.mocked(callDaemon).mockRejectedValueOnce(new HttpError(502, 'daemon_not_found', 'That run isn’t here.'))
+
+    state.follow!.onDisconnect()
+
+    await vi.waitFor(() => expect(state.chat.status).toBe('FAILED'))
   })
 
   test('that can’t be saved starts nothing, and lets the chat go', async () => {
