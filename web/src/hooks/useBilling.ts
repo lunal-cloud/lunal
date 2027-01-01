@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTheme } from 'next-themes'
 import api from '@/lib/api'
+import { desktop } from '@/lib/desktop'
 import { initTiun, tiun, type TiunCheckout } from '@/lib/tiun'
 
 export interface Billing {
@@ -40,6 +41,8 @@ export const useTiunAppearance = () => (useTheme().resolvedTheme === 'dark' ? 'd
 /**
  * Opens checkout for the Self-host plan: Tiun's over the page where Tiun sells
  * (TiunLicenseSync then claims the purchase), else Polar's in this tab.
+ * The desktop app runs no scripts of others, so there it's always a page, in the
+ * user's browser (the web app's Plan page for Tiun).
  * Pass 'polar' for Polar's whatever the country. Gives Polar's address, or null for Tiun's.
  */
 export const useCheckout = () => {
@@ -47,13 +50,17 @@ export const useCheckout = () => {
   const appearance = useTiunAppearance()
   return useMutation({
     mutationFn: async (provider?: 'polar') => {
-      const config = provider ? null : billing.data?.checkout
+      const config = provider || desktop ? null : billing.data?.checkout
       if (config) {
         initTiun(config, appearance)
         await tiun.checkout({ productId: config.productId })
         return null
       }
-      return (await api.post('/billing/checkout', { provider: 'polar' })).data.data.url as string
+      const url = (await api.post('/billing/checkout', { provider: desktop ? provider : 'polar' })).data.data.url as string
+      if (!desktop) return url
+      // Opens in the browser; this page stays, ready to ask again.
+      window.location.assign(url)
+      return null
     },
     onSuccess: (url) => {
       if (url) window.location.assign(url)

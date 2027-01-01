@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import { useEffect } from 'react'
 import { confirm } from '@/components/ui/ConfirmDialog'
-import { taskFilesKey, type FileContent } from '@/hooks/useTasks'
+import { taskFilesKey, type FileContent, type Task } from '@/hooks/useTasks'
 import api from '@/lib/api'
 import { apiErrorCode, apiErrorMessage } from '@/lib/apiError'
 import type { Desktop, SavedFile } from '@/lib/desktop'
@@ -11,6 +11,10 @@ import { isWaking } from '@/lib/waking'
 
 const RETRY_MS = 5000
 
+/** The agent is at work, and files can't be saved until it's done. */
+class AgentWorking extends Error {}
+const isAgentWorking = (error: unknown) => error instanceof AgentWorking || apiErrorCode(error) === 'task_running'
+
 const hashOf = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))]
     .map((byte) => byte.toString(16).padStart(2, '0'))
@@ -18,7 +22,7 @@ const hashOf = async (text: string) =>
 
 /** Worth another try by itself: the agent is working, the sandbox is waking, or core can't be reached. */
 const passes = (error: unknown) =>
-  apiErrorCode(error) === 'task_running' || isWaking(error) || (isAxiosError(error) && (error.response?.status ?? 500) >= 500)
+  isAgentWorking(error) || isWaking(error) || (isAxiosError(error) && (error.response?.status ?? 500) >= 500)
 
 /**
  * Puts what the user's editor saves into the task (the desktop app: see
@@ -49,6 +53,9 @@ export default function FileSync({ desktop }: { desktop: Desktop }) {
       )
       if (current !== content) {
         if (current === null || (await hashOf(current)) !== base) {
+          // Asked once the agent is done: until then the file can't be saved, and may change again.
+          const task = (await api.get(`/tasks/${taskId}`)).data.data as Task
+          if (task.status === 'RUNNING') throw new AgentWorking()
           const replace = await confirm({
             title: current === null ? `${name} was deleted in the task` : `${name} also changed in the task`,
             description:
@@ -56,11 +63,13 @@ export default function FileSync({ desktop }: { desktop: Desktop }) {
                 ? 'You saved it in your editor since. Put it back with your changes?'
                 : 'You saved it in your editor since. Replacing it drops the changes made in the task, such as the agent’s.',
             confirmLabel: current === null ? 'Put it back' : 'Replace with mine',
+            cancelLabel: current === null ? 'Leave it deleted' : 'Keep the task’s',
             danger: current !== null,
+            wait: true,
           })
           if (!replace) {
             desktop.settleFile(key, content, 'kept')
-            toast.info(`Kept the task’s ${name}`, { description: 'Your version is still open in your editor.' })
+            toast.info(`Kept the task’s ${name}`, { description: 'Your version stays on this computer.' })
             return
           }
         }
@@ -88,7 +97,7 @@ export default function FileSync({ desktop }: { desktop: Desktop }) {
           )
           if (!waiting.has(key))
             toast.info(`${name} will be saved soon`, {
-              description: apiErrorCode(error) === 'task_running' ? 'Once the agent is done.' : 'Once the task can be reached.',
+              description: isAgentWorking(error) ? 'Once the agent is done.' : 'Once the task can be reached.',
             })
           waiting.add(key)
         } else {

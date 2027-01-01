@@ -32,7 +32,16 @@ export interface Desktop {
   /** Another app, picked in a dialog: its id, or null. */
   browseForEditor: () => Promise<string | null>
   /** Opens copies of a task's files in an editor, at `line` when it's just one. False when it couldn't. */
-  openFiles: (input: { taskId: string; files: { path: string; content: string }[]; line?: number; editor: string }) => Promise<boolean>
+  openFiles: (input: {
+    taskId: string
+    files: { path: string; content: string }[]
+    line?: number
+    editor: string
+    /** Opens the task's version of the files in `keptFiles` too, dropping the user's. */
+    replaceKept: boolean
+  }) => Promise<boolean>
+  /** The paths of the files that have a version here the user kept out of the task. */
+  keptFiles: (input: { taskId: string; files: { path: string; content: string }[] }) => Promise<string[]>
   /** The editor saved a copy. Also given, on subscribing, what was saved while the page wasn't there. */
   onFileSaved: (listener: (file: SavedFile) => void) => () => void
   /** That version is `saved` in the task, or `kept` only on the Mac. Without it, it's given again next time. */

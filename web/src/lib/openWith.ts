@@ -1,4 +1,5 @@
 import { queryOptions, useQuery, type QueryClient } from '@tanstack/react-query'
+import { confirm } from '@/components/ui/ConfirmDialog'
 import { taskChangesQuery, taskFileQuery } from '@/hooks/useTasks'
 import { apiErrorMessage } from '@/lib/apiError'
 import { desktop, type Editor } from '@/lib/desktop'
@@ -47,7 +48,17 @@ export const openInEditor = async (queryClient: QueryClient, taskId: string, pat
     // Pictures and other binaries aren't an editor's.
     const files = read.flatMap(({ path, content, tooLarge }) => (content === null || tooLarge ? [] : [{ path, content }]))
     if (!files.length) return void toast.error(`Couldn’t open ${what} in an editor`, { description: 'Too large, or not text.' })
-    if (!current || !(await desktop.openFiles({ taskId, files, line, editor: current.id })))
+    const kept = await desktop.keptFiles({ taskId, files })
+    const replaceKept =
+      kept.length > 0 &&
+      (await confirm({
+        title: kept.length === 1 ? `You kept your own ${kept[0]!.split('/').pop()}` : `You kept your own version of ${kept.length} files`,
+        description: 'It has changes you saved in your editor that aren’t in the task. Opening the task’s version drops them.',
+        confirmLabel: 'Open the task’s',
+        cancelLabel: 'Open mine',
+        wait: true,
+      }))
+    if (!current || !(await desktop.openFiles({ taskId, files, line, editor: current.id, replaceKept })))
       return void toast.error(`Couldn’t open ${what}`, { description: 'Try another editor.' })
     if (paths.length > MAX_FILES) toast.info(`Opened the first ${MAX_FILES} of ${paths.length} changed files`)
   } catch (error) {

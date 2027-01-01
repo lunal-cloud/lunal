@@ -29,6 +29,8 @@ contextBridge.exposeInMainWorld('lunalDesktop', {
   browseForEditor: () => ipcRenderer.invoke(CHANNELS.browseForEditor),
   /** Opens copies of a task's files in an editor. False when it couldn't. */
   openFiles: (input: unknown) => ipcRenderer.invoke(CHANNELS.openFiles, input),
+  /** Which of these files have a version here that the user kept out of the task. */
+  keptFiles: (input: unknown) => ipcRenderer.invoke(CHANNELS.keptFiles, input),
   /** The editor saved a copy. Also given what was saved before the page was there. */
   onFileSaved: (listener: (saved: SavedCopy) => void) => {
     const stop = listen<SavedCopy>(CHANNELS.fileSaved)(listener)

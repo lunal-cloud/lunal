@@ -1,8 +1,8 @@
 import { watch, type FSWatcher } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { basename, join } from 'node:path'
 import { app, Notification } from 'electron'
-import { copyKey, copyPath, hashOf, keyOfFile, KEEP_MS, MAX_COPY_BYTES, type Copy, type SavedCopy } from './copies.ts'
+import { copyKey, copyPath, copyState, folderOf, hashOf, KEEP_MS, MAX_COPY_BYTES, type Copy, type SavedCopy } from './copies.ts'
 import { openIn } from './editors.ts'
 import { Store } from './store.ts'
 
@@ -19,9 +19,12 @@ const root = () => join(app.getPath('userData'), 'copies')
 /** Gives the page a saved file. False when there's no window to take it. */
 let deliver: (saved: SavedCopy) => boolean = () => false
 let openWindow = () => {}
-let watcher: FSWatcher | null = null
-/** Editors write a file in a few steps: looked at once they're done. */
+/** The folders with copies in them, by key. Each is watched by itself: a whole tree can't be everywhere. */
+const watchers = new Map<string, FSWatcher>()
+/** Editors write a file in a few steps: its folder is looked at once they're done. */
 const settling = new Map<string, NodeJS.Timeout>()
+/** Copies being written here: what's on disk isn't the editor's. */
+const writing = new Set<string>()
 /** The version a notice was shown for, so a retry doesn't show it again. */
 const noticed = new Map<string, string>()
 
@@ -30,9 +33,9 @@ const read = (key: string) => readFile(copyPath(root(), key), 'utf8').catch(() =
 /** Hands the copy over if the editor saved it since it was last dealt with. */
 export const checkCopy = async (key: unknown) => {
   const copy = typeof key === 'string' ? copies.get()[key] : undefined
-  if (typeof key !== 'string' || !copy) return
+  if (typeof key !== 'string' || !copy || writing.has(key)) return
   const content = await read(key)
-  if (content === null) return
+  if (content === null || writing.has(key)) return
   const hash = hashOf(content)
   if (hash === copy.settled) return
   if (deliver({ key, taskId: copy.taskId, path: copy.path, content, base: copy.base }) || noticed.get(key) === hash) return
@@ -45,26 +48,28 @@ export const checkCopy = async (key: unknown) => {
   notice.show()
 }
 
-const watchCopies = async () => {
-  if (watcher) return
-  await mkdir(root(), { recursive: true, mode: 0o700 })
-  watcher ??= watch(root(), { recursive: true }, (_event, file) => {
-    if (!file) return
-    const key = keyOfFile(file)
-    if (!copies.get()[key]) return
-    clearTimeout(settling.get(key))
-    settling.set(
-      key,
-      setTimeout(() => {
-        settling.delete(key)
-        void checkCopy(key)
-      }, 200),
-    )
-  })
-  watcher.on('error', () => {
-    watcher?.close()
-    watcher = null
-  })
+const watchFolder = (folder: string) => {
+  if (watchers.has(folder)) return
+  const forget = () => {
+    watchers.get(folder)?.close()
+    watchers.delete(folder)
+  }
+  try {
+    const watcher = watch(copyPath(root(), folder), () => {
+      clearTimeout(settling.get(folder))
+      settling.set(
+        folder,
+        setTimeout(() => {
+          settling.delete(folder)
+          for (const key of Object.keys(copies.get())) if (folderOf(key) === folder) void checkCopy(key)
+        }, 200),
+      )
+    })
+    watchers.set(folder, watcher)
+    watcher.on('error', forget)
+  } catch {
+    // The folder is gone: watched again once a copy is written to it.
+  }
 }
 
 /** Everything saved while there was no page: called when one is ready. */
@@ -72,36 +77,72 @@ export const checkCopies = async () => {
   for (const key of Object.keys(copies.get())) await checkCopy(key)
 }
 
-/**
- * Writes a task's file to its copy, for an editor to open. One with changes the task
- * doesn't have yet isn't replaced (`unsaved`). Null for a file that can't have a copy.
- */
-const writeCopy = async (taskId: unknown, input: unknown) => {
+/** A file the page wants opened, as its copy is now. Null for one that can't have a copy. */
+const findCopy = async (taskId: unknown, input: unknown) => {
   const { path, content } = (input ?? {}) as Record<string, unknown>
-  const key = copyKey(taskId, path)?.normalize('NFC')
+  const key = copyKey(taskId, path, copies.get())
   if (!key || typeof content !== 'string' || Buffer.byteLength(content) > MAX_COPY_BYTES) return null
-  const file = copyPath(root(), key)
   const last = copies.get()[key]
   const onDisk = last ? await read(key) : null
-  const unsaved = last && onDisk !== null && hashOf(onDisk) !== last.settled
-  if (!unsaved) {
+  return { key, path: path as string, content, onDisk, state: copyState(last, onDisk, content) }
+}
+
+/** Writes a task's file to its copy, for an editor to open. Edits the task doesn't have stay, unless the user gave up ones they `kept`. */
+const writeCopy = async (taskId: unknown, input: unknown, replaceKept: boolean) => {
+  const found = await findCopy(taskId, input)
+  if (!found) return null
+  const { key, path, content, onDisk, state } = found
+  const file = copyPath(root(), key)
+  if (state === 'replace' || (state === 'kept' && replaceKept)) {
     const hash = hashOf(content)
-    // Known before it's written, so the watcher takes it for ours.
-    void copies.set({ [key]: { taskId: taskId as string, path: path as string, base: hash, settled: hash, openedAt: Date.now() } })
-    if (onDisk !== content) {
-      await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-      await writeFile(file, content, { mode: 0o600 })
+    writing.add(key)
+    try {
+      void copies.set({ [key]: { taskId: taskId as string, path, base: hash, settled: hash, openedAt: Date.now() } })
+      if (onDisk !== content) {
+        const folder = folderOf(key)
+        // A new folder isn't the one that was watched, whatever its name.
+        if (await mkdir(copyPath(root(), folder), { recursive: true, mode: 0o700 })) {
+          watchers.get(folder)?.close()
+          watchers.delete(folder)
+        }
+        await writeFile(file, content, { mode: 0o600 })
+      }
+    } catch (error) {
+      // Half written, it would pass for an edit.
+      void copies.remove(key)
+      throw error
+    } finally {
+      writing.delete(key)
     }
   }
-  return { key, file, unsaved }
+  watchFolder(folderOf(key))
+  return { key, file, unsaved: state === 'unsaved' }
 }
+
+/** Which of these files have a version here that the user kept out of the task: opening the task's would drop it. */
+export const keptCopies = async (input: unknown) => {
+  const { taskId, files } = (input ?? {}) as Record<string, unknown>
+  if (!Array.isArray(files)) return []
+  const found = await Promise.all(files.map((file) => findCopy(taskId, file)))
+  return found.flatMap((copy) => (copy?.state === 'kept' ? [copy.path] : []))
+}
+
+let lastTurn: Promise<unknown> = Promise.resolve()
 
 /** Opens a task's files in an editor. One not saved to the task yet opens as it is, and is handed over again. */
 export const openCopies = async (input: unknown) => {
-  const { taskId, files, line, editor } = (input ?? {}) as Record<string, unknown>
+  const { taskId, files, line, editor, replaceKept } = (input ?? {}) as Record<string, unknown>
   if (!Array.isArray(files)) return false
-  await watchCopies()
-  const written = (await Promise.all(files.map((file) => writeCopy(taskId, file)))).filter((copy) => copy !== null)
+  // One after another, other calls' too: each takes its place on disk before the next looks for one.
+  const turn = lastTurn
+    .catch(() => {})
+    .then(async () => {
+      const copies = []
+      for (const file of files) copies.push(await writeCopy(taskId, file, replaceKept === true))
+      return copies.filter((copy) => copy !== null)
+    })
+  lastTurn = turn
+  const written = await turn
   if (!written.length) return false
   const opened = await openIn(
     editor,
@@ -137,5 +178,5 @@ export const startCopies = async (give: typeof deliver, show: () => void) => {
     await rm(copyPath(root(), key), { force: true })
     void copies.remove(key)
   }
-  await watchCopies()
+  for (const key of Object.keys(copies.get())) watchFolder(folderOf(key))
 }

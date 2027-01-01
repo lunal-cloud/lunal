@@ -8,6 +8,7 @@ export const CHANNELS = {
   chooseEditor: 'lunal:choose-editor',
   browseForEditor: 'lunal:browse-for-editor',
   openFiles: 'lunal:open-files',
+  keptFiles: 'lunal:kept-files',
   fileSaved: 'lunal:file-saved',
   settleFile: 'lunal:settle-file',
   checkFiles: 'lunal:check-files',

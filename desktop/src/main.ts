@@ -4,7 +4,7 @@ import { HOST, linkedPage, SCHEME } from './addresses.ts'
 import { serveApp } from './assets.ts'
 import { CHANNELS, isAppearance } from './bridge.ts'
 import { browseForEditor, choice, chooseEditor, listEditors } from './editors.ts'
-import { checkCopies, checkCopy, copies, openCopies, settleCopy, startCopies } from './files.ts'
+import { checkCopies, checkCopy, copies, keptCopies, openCopies, settleCopy, startCopies } from './files.ts'
 import { setMenu } from './menu.ts'
 import { allowPreviewCookies } from './previews.ts'
 import { sessionToken } from './session-token.ts'
@@ -46,6 +46,7 @@ on(CHANNELS.checkFiles, (key) => void (key === undefined ? checkCopies() : check
 answer(CHANNELS.editors, listEditors)
 answer(CHANNELS.browseForEditor, () => browseForEditor(appWindow()!))
 answer(CHANNELS.openFiles, openCopies)
+answer(CHANNELS.keptFiles, keptCopies)
 answer(CHANNELS.update, readyUpdate)
 on(CHANNELS.restartToUpdate, restartToUpdate)
 
