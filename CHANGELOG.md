@@ -9,6 +9,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## Unreleased
 
+- Agents pick up tools after an install and keep their working PATH if the next login shell fails.
 - `lunal-cli login`: Ctrl-C now always cleans up and exits.
 
 ## web 0.1.0-beta.44 - 2027-01-01

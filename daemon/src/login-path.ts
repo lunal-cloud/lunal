@@ -1,65 +1,144 @@
+import { readdirSync } from 'node:fs'
+import { delimiter, isAbsolute, join } from 'node:path'
+import { forgetGlobalRoot, loginEnvironment } from './agents/sdk.ts'
+import { configuredNpmPrefix, fileStamp, npmConfigKey, npmHome, npmPath } from './npm-config.ts'
+import { nativePath, npmBinOf, WINDOWS } from './windows.ts'
+
 /*
- * Agents are installed from a login shell (exec.ts), mostly with `npm i -g`,
- * and started by the daemon with its own PATH. Neither PATH need hold where
- * the install went: Debian's /etc/profile sets PATH afresh in every login
- * shell, dropping the image's ~/.npm-global/bin (where NPM_CONFIG_PREFIX
- * sends global installs), and the daemon itself was started from one. Some
- * images add more in a login shell (nvm's node, ~/.local/bin). So before an
- * agent starts, the daemon's PATH gets a login shell's, plus the folders
- * global installs go to: npm's, pnpm's and ~/.local/bin. Read again only after
- * a command has run since (an install may have added to it).
+ * Agents start outside a login shell. They need its PATH plus the folders
+ * where npm and pnpm install commands. Cache just this lookup. Commands
+ * still run their own login profile with the requested cwd and environment.
  */
 
-import { delimiter, isAbsolute, join } from 'node:path'
-import { npmBinOf, WINDOWS } from './windows.ts'
-
 const READ_TIMEOUT_MS = 10_000
+const RETRY_MS = 30_000
+type NpmLookup = { config: NodeJS.ProcessEnv; key: string }
 
 let stale = true
-let reading: Promise<void> | null = null
-/** Where `npm i -g` puts commands, once known: it doesn't move. */
-let npmBin: string | null = null
+let cached: { key: string; base: string; path: string; npm?: NpmLookup; retryAt?: number } | undefined
+let reading: { key: string; promise: Promise<void>; controller: AbortController } | undefined
 
-/** A command ran: the login shell's PATH may have changed. */
+/** A command may install a tool or edit a file sourced by a login profile. */
 export const markPathStale = () => {
   stale = true
+  forgetGlobalRoot()
 }
 
-/** Each folder once, in order. */
-const merge = (...paths: (string | undefined)[]) => {
-  const seen = new Set<string>()
-  const entries: string[] = []
-  for (const entry of paths.flatMap((path) => path?.split(delimiter) ?? [])) {
-    if (!entry || seen.has(entry)) continue
-    seen.add(entry)
-    entries.push(entry)
-  }
-  return entries.join(delimiter)
-}
-
-/** The login shell's PATH, then where global installs go, then the daemon's own. */
-export const withLoginPath = async () => {
-  if (!stale) return
-  reading ??= (async () => {
-    stale = false
-    // As Windows writes it there: Git Bash's own form means nothing to the programs we start.
-    const print = WINDOWS ? 'cygpath -wp "$PATH"' : 'printf "%s\\n" "$PATH"'
-    const script = npmBin ? print : `${print}; if command -v npm >/dev/null 2>&1; then npm prefix -g 2>/dev/null; fi`
-    const proc = Bun.spawn(['bash', '-lc', script], { env: process.env, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' })
-    const timer = setTimeout(() => proc.kill('SIGKILL'), READ_TIMEOUT_MS)
-    try {
-      const [path, prefix] = (await new Response(proc.stdout).text()).split('\n').map((line) => line.trim())
-      if ((await proc.exited) !== 0 || !path) return
-      if (prefix && isAbsolute(prefix)) npmBin = npmBinOf(prefix)
-      const home = process.env.HOME
-      process.env.PATH = merge(path, npmBin ?? undefined, process.env.PNPM_HOME, home && join(home, '.local/bin'), process.env.PATH)
-    } finally {
-      clearTimeout(timer)
+const profileKey = (env: NodeJS.ProcessEnv) => {
+  const home = npmHome(env)
+  const files = ['/etc/profile', '/etc/profile.d']
+  try {
+    for (const file of readdirSync('/etc/profile.d').sort()) {
+      if (file.endsWith('.sh')) files.push(join('/etc/profile.d', file))
     }
-  })()
-    .catch(() => {})
-    .finally(() => {
-      reading = null
+  } catch {
+    // Some images only have /etc/profile.
+  }
+  if (home) for (const file of ['.profile', '.bash_profile', '.bash_login', '.bashrc', '.nvmrc']) files.push(join(home, file))
+  const nvm = env.NVM_DIR || (home && join(home, '.nvm'))
+  if (nvm) files.push(join(nvm, 'alias/default'), join(nvm, 'versions/node'))
+  if (env.BASH_ENV) files.push(env.BASH_ENV)
+  return [env.BASH_ENV, nvm, ...files.map(fileStamp)]
+}
+
+/** Keep the first occurrence of each directory, in order. */
+const merge = (...paths: (string | undefined)[]) =>
+  [...new Set(paths.flatMap((path) => path?.split(delimiter) ?? []).filter(Boolean))].join(delimiter)
+
+const readPath = async (env: NodeJS.ProcessEnv, controller: AbortController) => {
+  // Login profiles can print banners. Separate them from the values we need.
+  const print = WINDOWS ? 'cygpath -wp "$PATH"' : 'printf "%s" "$PATH"'
+  // A command can change which Node an unchanged wrapper runs. Ask npm once
+  // per login refresh and share the complete PATH until it goes stale.
+  const script = `
+    printf '\\0'; ${print}; printf '\\0'
+    # Some profiles set nounset. The npm overrides below are optional.
+    set +u
+    if command -v npm >/dev/null 2>&1 && prefix=$(npm prefix -g 2>/dev/null); then
+      printf '%s' "$prefix"
+    fi
+    printf '\\0%s' "$HOME" "\${npm_config_userconfig:-$NPM_CONFIG_USERCONFIG}" \\
+      "\${npm_config_globalconfig:-$NPM_CONFIG_GLOBALCONFIG}" "\${npm_config_prefix:-$NPM_CONFIG_PREFIX}" ''`
+  const proc = Bun.spawn(['bash', '-lc', script], {
+    env,
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'ignore',
+  })
+  // A profile can start a background process that keeps stdout open after bash exits.
+  const { signal } = controller
+  const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS)
+  const cancelled = new Promise<never>((_, reject) => {
+    signal.addEventListener(
+      'abort',
+      () => {
+        reject(signal.reason)
+        proc.kill('SIGKILL')
+      },
+      { once: true },
+    )
+  })
+  try {
+    const output = proc.stdout.pipeThrough(new TransformStream(), { signal })
+    const [text, code] = await Promise.race([Promise.all([new Response(output).text(), proc.exited]), cancelled])
+    const [, path, prefix, home, user, global, override] = text.split('\0')
+    if (code !== 0 || !path) return
+    // A profile may point npm at files the daemon's own environment doesn't mention.
+    const config = {
+      HOME: home ?? env.HOME,
+      USERPROFILE: env.USERPROFILE,
+      npm_config_userconfig: user,
+      npm_config_globalconfig: global,
+      npm_config_prefix: override,
+    }
+    const npm = prefix?.trim() ? npmPath(prefix.trim(), config) : (await configuredNpmPrefix(config)).prefix
+    const local = npmHome(config)
+    return {
+      npm: { config, key: npmConfigKey(config) },
+      path: merge(
+        path.trimEnd(),
+        npm && isAbsolute(npm) ? npmBinOf(npm) : undefined,
+        env.PNPM_HOME && nativePath(env.PNPM_HOME),
+        local && join(local, '.local/bin'),
+        env.PATH,
+      ),
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export const withLoginPath = async () => {
+  // Start from the inherited PATH on refresh so removed entries don't accumulate.
+  const current = process.env.PATH ?? ''
+  const base = current === cached?.path ? cached.base : current
+  const env: NodeJS.ProcessEnv = loginEnvironment(base)
+  const key = JSON.stringify([profileKey(env), env.PNPM_HOME, npmConfigKey(env)])
+  // Bash can expand variables and commands in BASH_ENV before it reads the file.
+  const dynamic = env.BASH_ENV && (!isAbsolute(env.BASH_ENV) || /[$`]/.test(env.BASH_ENV))
+  if (!stale && reading?.key === key) return reading.promise
+  const npm = cached?.npm
+  const changed = npm && npm.key !== npmConfigKey(npm.config)
+  if (!reading && !stale && !changed && cached?.key === key && current === cached.path) {
+    if (cached.retryAt ? Date.now() < cached.retryAt : !dynamic) return
+  }
+  stale = false
+  const previous = reading
+  const controller = new AbortController()
+  const promise: Promise<void> = readPath(env, controller)
+    .catch(() => undefined)
+    .then((result) => {
+      // A second start may have seen newer settings. Its PATH is the one both callers need.
+      if (reading?.promise !== promise) return reading?.promise
+      // Leave a working PATH in place if the refresh failed. A command can fix
+      // the profile, in which case markPathStale bypasses the retry window.
+      if (result) process.env.PATH = result.path
+      cached = result ? { key, base, ...result } : { key, base, path: current, retryAt: Date.now() + RETRY_MS }
     })
-  await reading
+    .finally(() => {
+      if (reading?.promise === promise) reading = undefined
+    })
+  reading = { key, promise, controller }
+  previous?.controller.abort()
+  return promise
 }
