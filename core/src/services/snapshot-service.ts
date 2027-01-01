@@ -426,16 +426,18 @@ export const snapshotScript = (repos: SandboxRepo[]) => {
       repo.local
         ? 'BASE=-'
         : `BASE=$(git merge-base HEAD ${quote(`refs/remotes/origin/${repo.baseBranch}`)} 2>/dev/null || git rev-parse --verify ${quote(`refs/remotes/origin/${repo.baseBranch}^{commit}`)})`,
-      'CUR=$(git symbolic-ref --short -q HEAD || true)',
+      // --short can return heads/main when a tag is also called main.
+      `CUR="\${ORIG_REF_${i}#refs/heads/}"`,
       // What's staged goes in its own commit (not mid-conflict, when git can't commit the index), then the rest.
       'STAGED=-',
       `if [ -z "$(git ls-files -u)" ]; then ${SNAPSHOT_GIT} commit --quiet --no-verify --allow-empty -m ${quote(`${SNAPSHOT_COMMIT} (staged)`)}; STAGED=$(git rev-parse HEAD); fi`,
       repo.local ? 'git add -A -- "$@"' : 'git add -A',
       `${SNAPSHOT_GIT} commit --quiet --no-verify --allow-empty -m ${quote(SNAPSHOT_COMMIT)}`,
       'SNAP=$(git rev-parse HEAD)',
-      // Every local branch and the latest stash too, not only the one checked out.
+      // Local projects have no remote to recover tags from. Full ref globs keep
+      // both names when --branches and --tags would skip an ambiguous pair.
       'REFS=HEAD; git show-ref -q --verify refs/stash && REFS="$REFS refs/stash"',
-      `git bundle create --quiet "$D/${bundleFile(i)}" $REFS --branches${repo.local ? '' : ' "^$BASE"'}`,
+      `git bundle create --quiet "$D/${bundleFile(i)}" $REFS ${repo.local ? "'--glob=refs/heads/*' '--glob=refs/tags/*'" : '--branches "^$BASE"'}`,
       // Back as it was: the snapshot commit undone, then the staged one, still staged.
       'git reset --quiet HEAD~1',
       '[ "$STAGED" = - ] || git reset --quiet --soft HEAD~1',
@@ -533,7 +535,7 @@ export const checkout = (dir: string, repo: ManifestRepo) => {
   return [
     // --update-head-ok: the clone may be on a branch the bundle has too. Force: the base
     // branch may have advanced since the snapshot was taken, so local refs aren't fast-forwards.
-    `git fetch --quiet --update-head-ok ${bundle} '+refs/heads/*:refs/heads/*' '+HEAD:refs/lunal/head'`,
+    `git fetch --quiet --update-head-ok${repo.local ? ' --tags' : ''} ${bundle} '+refs/heads/*:refs/heads/*' '+HEAD:refs/lunal/head'`,
     `if git bundle list-heads ${bundle} | grep -q ' refs/stash$'; then`,
     `  git fetch --quiet ${bundle} 'refs/stash:refs/lunal/stash'`,
     "  git update-ref --create-reflog -m 'restored' refs/stash refs/lunal/stash && git update-ref -d refs/lunal/stash",
