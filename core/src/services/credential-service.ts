@@ -466,10 +466,12 @@ export const deleteCredential = async (
   options: { destroySandboxes: boolean },
 ) => {
   const credential = await getCredential(userId, id)
-  const active = await prisma.sandbox.findMany({
-    where: { credentialId: id, status: { in: [...ACTIVE_STATUSES] } },
-    select: { id: true, purpose: true },
-  })
+  const activeSandboxes = () =>
+    prisma.sandbox.findMany({
+      where: { credentialId: id, status: { in: [...ACTIVE_STATUSES] } },
+      select: { id: true, purpose: true },
+    })
+  const active = await activeSandboxes()
 
   if (active.length > 0) {
     // Ones Lunal has going for no task aren't worth asking about.
@@ -482,17 +484,11 @@ export const deleteCredential = async (
   }
 
   // What was saved in the account for the user's environments: without the key, nothing could delete it.
-  const saved = await prisma.environmentSnapshot.findMany({
-    where: { credentialId: id, externalId: { not: null } },
-    select: { externalId: true },
-  })
-  const provider = saved.length ? getProvider(credential.provider) : undefined
-  for (const { externalId } of saved) {
-    await provider
-      ?.deleteSnapshot?.(revealCredentials(credential), externalId!)
-      .catch((error: unknown) => console.warn('[credential] snapshot not deleted', id, error instanceof Error ? error.message : error))
-  }
+  const { deleteSnapshotsOfKey } = await import('./unused-snapshots.js')
+  await deleteSnapshotsOfKey(id, active.length > 0)
 
+  // Started while that took a while: its row goes with the key, and nothing could end it after.
+  for (const sandbox of await activeSandboxes()) await destroySandbox(userId, sandbox.id)
   await prisma.providerCredential.delete({ where: { id: credential.id } })
 }
 

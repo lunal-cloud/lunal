@@ -4,7 +4,7 @@ import { decrypt, encrypt } from '../lib/crypto.js'
 import { badRequest, conflict, notFoundError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { BRANCH_PATTERN, getRepoAccess, type RepoRef } from './github-service.js'
-import { deleteProviderSnapshot } from './sandbox-service.js'
+import { deleteMachineRows, deleteUnusedSnapshots } from './unused-snapshots.js'
 
 /*
  * Environments: one or more repos plus what it takes to work on them (a setup
@@ -321,12 +321,14 @@ export const updateEnvironment = async (userId: string, id: string, input: Envir
 
 /** Deletes the environment and its snapshots. Its tasks keep working from their repos. */
 export const deleteEnvironment = async (userId: string, id: string) => {
-  const environment = await getEnvironment(userId, id)
-  for (const snapshot of environment.snapshots) {
-    if (!snapshot.externalId) continue
-    await deleteProviderSnapshot(userId, snapshot.credentialId, snapshot.externalId).catch((error: unknown) =>
-      console.warn('[environment]', id, 'snapshot delete failed:', error instanceof Error ? error.message : error),
-    )
-  }
-  await prisma.environment.delete({ where: { id } })
+  await getEnvironment(userId, id)
+  const dropped = await prisma.$transaction(async (tx) => {
+    const rows = await deleteMachineRows(tx, { environmentId: id })
+    await tx.environment.delete({ where: { id } })
+    return rows
+  })
+  // Best effort: the sweep tries again.
+  await deleteUnusedSnapshots({ credential: { userId }, externalId: { in: dropped.flatMap((row) => row.externalId ?? []) } }).catch(
+    () => {},
+  )
 }
