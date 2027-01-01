@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import CodeSkeleton from '@/components/tasks/CodeSkeleton'
 import { IconDownload, IconFile, IconSave } from '@/icons'
 import ImagePreview from '@/components/tasks/ImagePreview'
@@ -12,6 +12,7 @@ import Segmented from '@/components/ui/Segmented'
 import { buttonClass } from '@/components/ui/classes'
 import { useSaveTaskFile, useTaskFile, type FileContent } from '@/hooks/useTasks'
 import { apiErrorMessage } from '@/lib/apiError'
+import { draftAfterSave, draftFromEditor, shownDraft } from '@/lib/editorDraft'
 import { formatSize } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
@@ -66,6 +67,12 @@ export default function FileViewer({
   const [mode, setMode] = useState<'preview' | 'code'>('preview')
   /** Unsaved edits; null = matches the file. */
   const [draft, setDraft] = useState<string | null>(null)
+  const saved = file.data?.content ?? null
+  // Latest saved text even if Monaco calls a stale render's onChange handler.
+  const savedRef = useRef(saved)
+  useLayoutEffect(() => {
+    savedRef.current = saved
+  }, [saved])
   const dirty = draft !== null && draft !== file.data?.content
 
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
@@ -80,11 +87,16 @@ export default function FileViewer({
 
   const onSave = async () => {
     if (!dirty || readOnly || save.isPending || draft === null) return
+    const sent = draft
+    const before = savedRef.current
     try {
-      await save.mutateAsync({ path, content: draft })
-      setDraft(null)
+      await save.mutateAsync({ path, content: sent })
+      // Keep anything typed while the save was in flight; a failed save keeps the draft too.
+      setDraft((current) => draftAfterSave(current, sent))
       toast.success('Saved', { description: path })
     } catch (error) {
+      // A failed save that was typed back to the saved text leaves no ghost draft.
+      setDraft((current) => (current === before ? null : current))
       toast.error("Couldn't save", { description: apiErrorMessage(error) })
     }
   }
@@ -106,7 +118,7 @@ export default function FileViewer({
   if (file.isError || !file.data) return <Note>{apiErrorMessage(file.error, "Couldn't open this file.")}</Note>
   const data = file.data
   const name = path.slice(path.lastIndexOf('/') + 1)
-  const text = draft ?? data.content ?? ''
+  const text = shownDraft(draft, data.content)
   const view = canToggle ? mode : data.kind === 'text' && !isMarkdown(path) ? 'code' : 'preview'
 
   return (
@@ -170,7 +182,17 @@ export default function FileViewer({
       <div className="flex min-h-0 flex-1 flex-col overflow-auto">
         {editable && view === 'code' ? (
           <Suspense fallback={<CodeSkeleton />}>
-            <CodeEditor path={path} value={text} readOnly={readOnly} active={active} reveal={reveal} onChange={setDraft} onSave={onSave} />
+            <CodeEditor
+              taskId={taskId}
+              path={path}
+              value={text}
+              readOnly={readOnly}
+              active={active}
+              reveal={reveal}
+              // While a save is pending the cache is optimistic: keep the draft so a failed save doesn't lose it.
+              onChange={(next) => setDraft(draftFromEditor(next, save.isPending ? undefined : savedRef.current))}
+              onSave={onSave}
+            />
           </Suspense>
         ) : (
           <Preview data={data} text={text} url={url} path={path} />

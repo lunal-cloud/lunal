@@ -1,6 +1,6 @@
 import { isAxiosError } from 'axios'
 import CodeSkeleton from '@/components/tasks/CodeSkeleton'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { IconFile, IconSave } from '@/icons'
 import { Breadcrumbs } from '@/components/tasks/fileBits'
 import { useEditorActions } from '@/components/tasks/editorActions'
@@ -8,6 +8,7 @@ import Button from '@/components/ui/Button'
 import Segmented from '@/components/ui/Segmented'
 import { useGitFile, useSaveTaskFile, useTaskFile } from '@/hooks/useTasks'
 import { apiErrorMessage } from '@/lib/apiError'
+import { draftAfterSave, draftFromEditor, shownDraft } from '@/lib/editorDraft'
 import type { DiffSide } from '@/lib/gitStatus'
 import { toast } from '@/lib/toast'
 
@@ -48,6 +49,11 @@ export default function DiffViewer({
   const gone = working && file.isError && isAxiosError(file.error) && file.error.response?.status === 404
   const right = working ? (gone ? { content: '' } : file.data) : staged.data && { ...staged.data, content: staged.data.content ?? '' }
   const saved = right?.content ?? null
+  // Latest saved text even if Monaco calls a stale render's onChange handler.
+  const savedRef = useRef(saved)
+  useLayoutEffect(() => {
+    savedRef.current = saved
+  }, [saved])
   const dirty = draft !== null && saved !== null && draft !== saved
   const editable = working && !gone && !readOnly
 
@@ -55,11 +61,16 @@ export default function DiffViewer({
 
   const onSave = async () => {
     if (!dirty || !editable || save.isPending || draft === null) return
+    const sent = draft
+    const before = savedRef.current
     try {
-      await save.mutateAsync({ path, content: draft })
-      setDraft(null)
+      await save.mutateAsync({ path, content: sent })
+      // Keep anything typed while the save was in flight.
+      setDraft((current) => draftAfterSave(current, sent))
       toast.success('Saved', { description: path })
     } catch (error) {
+      // A failed save that was typed back to the saved text leaves no ghost draft.
+      setDraft((current) => (current === before ? null : current))
       toast.error("Couldn't save", { description: apiErrorMessage(error) })
     }
   }
@@ -128,13 +139,16 @@ export default function DiffViewer({
         ) : (
           <Suspense fallback={<CodeSkeleton />}>
             <DiffCodeEditor
+              taskId={taskId}
               path={path}
+              side={side}
               original={left?.content ?? ''}
-              modified={saved ?? ''}
+              modified={shownDraft(draft, saved)}
               readOnly={!editable}
               sideBySide={sideBySide}
               active={active}
-              onChange={setDraft}
+              // While a save is pending the cache is optimistic: keep the draft so a failed save doesn't lose it.
+              onChange={(next) => setDraft(draftFromEditor(next, save.isPending ? undefined : savedRef.current))}
               onSave={onSave}
             />
           </Suspense>

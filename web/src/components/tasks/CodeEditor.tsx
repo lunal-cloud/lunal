@@ -4,6 +4,7 @@ import { useTheme } from 'next-themes'
 import { useEffect, useMemo, useRef } from 'react'
 import type { Reveal } from '@/hooks/useEditorTabs'
 import { addCommands, letGo, publishStatus, revealIn, useViewOptions } from '@/lib/editorCommands'
+import { editorModelPath } from '@/lib/editorDraft'
 import { setActiveEditor } from '@/lib/editorState'
 import { EDITOR_OPTIONS, languageFor, monaco } from '@/lib/monaco'
 
@@ -12,6 +13,7 @@ import { EDITOR_OPTIONS, languageFor, monaco } from '@/lib/monaco'
  * lazy-loaded: Monaco is a few MB.
  */
 export default function CodeEditor({
+  taskId,
   path,
   value,
   readOnly,
@@ -20,6 +22,7 @@ export default function CodeEditor({
   onChange,
   onSave,
 }: {
+  taskId: string
   path: string
   value: string
   readOnly: boolean
@@ -62,8 +65,8 @@ export default function CodeEditor({
 
   return (
     <Editor
-      // A path per file gives each its own model (undo history, language).
-      path={path}
+      // A model per task and file, so two tasks with the same path don't share undo history.
+      path={editorModelPath(taskId, path)}
       language={languageFor(path)}
       value={value}
       theme={resolvedTheme === 'dark' ? 'lunal-dark' : 'lunal-light'}
