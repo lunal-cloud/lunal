@@ -15,12 +15,25 @@ const createSandbox = vi.fn()
 const destroySandbox = vi.fn()
 
 vi.mock('../src/lib/prisma.js', () => ({ prisma: db }))
+const kinds: Record<string, string> = {
+  'claude-code': 'claude-code',
+  codex: 'codex',
+  opencode: 'opencode',
+  pi: 'pi',
+  gemini: 'gemini',
+  qwen: 'qwen',
+  copilot: 'copilot',
+  cursor: 'cursor',
+  goose: 'goose',
+  kimi: 'kimi',
+  kiro: 'kiro',
+  muse: 'muse',
+  'acp-registry': 'acp',
+  antigravity: 'acp',
+}
+
 vi.mock('../src/agents/registry.js', () => ({
-  getAgent: (id: string) =>
-    ({
-      'claude-code': { info: { id: 'claude-code' }, runtime: { kind: 'claude-code' } },
-      codex: { info: { id: 'codex' }, runtime: { kind: 'codex' } },
-    })[id],
+  getAgent: (id: string) => (kinds[id] ? { info: { id }, runtime: { kind: kinds[id] } } : undefined),
 }))
 vi.mock('../src/services/agent-run-service.js', () => ({ ensureAgentInstalled: vi.fn(async () => void calls.push('install')) }))
 vi.mock('../src/services/credential-service.js', () => ({
@@ -90,6 +103,28 @@ describe('discoverModels', () => {
     await discoverModels(key('k1', 'codex'))
     await discoverModels({ ...(key('k2') as object), status: 'INVALID' } as never)
     expect(createSandbox).not.toHaveBeenCalled()
+  })
+
+  test('asks every agent whose catalog comes from the agent, before the first task', async () => {
+    const { canDiscover } = await load()
+    for (const provider of [
+      'claude-code',
+      'opencode',
+      'pi',
+      'gemini',
+      'qwen',
+      'copilot',
+      'cursor',
+      'goose',
+      'kimi',
+      'kiro',
+      'muse',
+      'acp-registry',
+      'antigravity',
+    ]) {
+      expect(canDiscover(key('k', provider)), provider).toBe(true)
+    }
+    expect(canDiscover(key('k', 'codex'))).toBe(false)
   })
 
   test('one discovery per key at a time, and a recent try isn’t repeated unless forced', async () => {

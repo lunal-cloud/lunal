@@ -215,19 +215,21 @@ const modelsOf = (credential: ProviderCredential) =>
   Array.isArray(credential.models) ? (credential.models as unknown as AgentModel[]) : []
 
 /**
- * Reads the models an agent key can use from its provider, before the agent
- * has run, and stores them. Never throws. Only
- * fills a key the agent hasn't listed its own models on yet, unless `force`
- * (a new key, whose old list was another account's).
+ * Reads the models an agent key can use, before the agent has run, and stores
+ * them. Never throws. A provider list fills a key the agent hasn't listed its
+ * own models on yet, unless `force` (a new key, whose old list was another
+ * account's). With no list of its own, or one that comes back empty, the agent
+ * is asked in a short-lived sandbox.
  */
 const refreshModels = (credential: ProviderCredential, force = false) => {
   const agent = credential.kind === 'AGENT' && credential.status === 'VALID' ? getAgent(credential.provider) : undefined
-  if (!agent?.models) return Promise.resolve()
+  if (!agent) return Promise.resolve()
   const running = modelReads.get(credential.id)
   if (running) return running
   modelsTriedAt.set(credential.id, Date.now())
   const read = (async () => {
-    const models = await agent.models!(revealCredentials(credential)).catch(() => null)
+    // No `models()` (Copilot, Cursor, Muse, Goose, Kiro, ACP): only the agent can list them.
+    const models = agent.models ? await agent.models(revealCredentials(credential)).catch(() => null) : null
     if (!models?.length) {
       // Only the agent knows this account's models (a subscription login): ask it, in a short-lived sandbox.
       const { discoverModels } = await import('./model-discovery.js')
