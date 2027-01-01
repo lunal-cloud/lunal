@@ -5,11 +5,12 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
-import { FEED } from './releases.mjs'
+import { RELEASES } from './releases.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
+// (On Windows pnpm is a script, which only a shell runs.)
 const run = (command, args) => {
-  const { status, error } = spawnSync(command, args, { cwd: root, stdio: 'inherit' })
+  const { status, error } = spawnSync(command, args, { cwd: root, stdio: 'inherit', shell: process.platform === 'win32' })
   if (error) throw error
   if (status) process.exit(status)
 }
@@ -43,7 +44,7 @@ await Promise.all([
     outfile: 'dist/main.cjs',
     // Clerk's optional native passkeys, which we don't turn on.
     external: ['electron', '@clerk/electron-passkeys'],
-    define: { __INLINE_SCRIPT_HASHES__: JSON.stringify(hashes), __UPDATE_FEED__: JSON.stringify(FEED) },
+    define: { __INLINE_SCRIPT_HASHES__: JSON.stringify(hashes), __RELEASES__: JSON.stringify(RELEASES) },
   }),
   build({ ...shared, entryPoints: ['src/preload.ts'], outfile: 'dist/preload.cjs' }),
 ])

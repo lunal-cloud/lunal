@@ -6,7 +6,11 @@ const store = new Store<Record<string, string>>('session.json')
 /** Decrypted once: Clerk asks for its token before every request. */
 const known = new Map<string, string>()
 
-/** Clerk's session token, encrypted with a key in the Mac's keychain. Never written in the clear. */
+/**
+ * Clerk's session token, encrypted with a key from the system: the Mac's keychain, Windows' own
+ * encryption, or Linux's keyring (GNOME's or KDE's). Never written in the clear: on a Linux without
+ * a keyring it's only kept until Lunal quits.
+ */
 export const sessionToken: TokenStorage & { saved: () => Promise<void> } = {
   getItem(key) {
     const cached = known.get(key)
@@ -18,7 +22,7 @@ export const sessionToken: TokenStorage & { saved: () => Promise<void> } = {
       known.set(key, value)
       return value
     } catch {
-      // The keychain's key changed or was refused: they sign in again.
+      // The system's key changed or was refused: they sign in again.
       return null
     }
   },

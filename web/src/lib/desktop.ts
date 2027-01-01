@@ -1,4 +1,4 @@
-/** An editor on this Mac. */
+/** An editor on this computer. */
 export interface Editor {
   id: string
   name: string
@@ -18,15 +18,17 @@ export interface SavedFile {
 
 /** What the desktop app's preload script offers (desktop/src/preload.ts): change both together. */
 export interface Desktop {
+  /** The system it runs on, as Node names it: 'darwin' is a Mac. */
+  platform: string
   /** Matches the window, its menus and the next launch's first frame to the app's theme. `background`: `rgb(r, g, b)`. */
   setAppearance: (appearance: { theme: 'light' | 'dark' | 'system'; background: string }) => void
   /** A page to show, from the menu bar or a link. */
   onOpen: (listener: (path: string) => void) => () => void
   /** Back from a page that opened in the browser (GitHub, Slack, checkout). */
   onReturned: (listener: () => void) => () => void
-  /** Where the window's buttons end, from the page's left, in its own pixels at its zoom. 0 in full screen: there are none. */
+  /** Where the window's buttons end, from the page's left, in its own pixels at its zoom (on a Mac). 0 in full screen: there are none. */
   onWindowButtons: (listener: (end: number) => void) => () => void
-  /** The editors on this Mac, and the one files open in (none until it's picked). */
+  /** The editors on this computer, and the one files open in (none until it's picked). */
   editors: () => Promise<{ editors: Editor[]; chosen: string | null }>
   chooseEditor: (id: string) => void
   /** Another app, picked in a dialog: its id, or null. */
@@ -44,7 +46,7 @@ export interface Desktop {
   keptFiles: (input: { taskId: string; files: { path: string; content: string }[] }) => Promise<string[]>
   /** The editor saved a copy. Also given, on subscribing, what was saved while the page wasn't there. */
   onFileSaved: (listener: (file: SavedFile) => void) => () => void
-  /** That version is `saved` in the task, or `kept` only on the Mac. Without it, it's given again next time. */
+  /** That version is `saved` in the task, or `kept` only here. Without it, it's given again next time. */
   settleFile: (key: string, content: string, result: 'saved' | 'kept') => void
   /** Gives the copy again if it still isn't settled. */
   recheckFile: (key: string) => void
@@ -56,15 +58,18 @@ export interface Desktop {
 /** Null in a browser. */
 export const desktop: Desktop | null = (globalThis as { lunalDesktop?: Desktop }).lunalDesktop ?? null
 
-// The window has no title bar: its buttons sit on the page, which leaves room for them (`window-buttons:`
+/** What to call the computer it runs on. */
+export const computer = desktop?.platform === 'darwin' ? 'Mac' : 'computer'
+
+// A Mac's window has no title bar: its buttons sit on the page, which leaves room for them (`window-buttons:`
 // in index.css). In full screen they're gone.
-if (desktop) {
+if (desktop?.platform === 'darwin') {
   const { classList, style } = document.documentElement
   const place = (end: number) => {
     classList.toggle('window-buttons', end > 0)
     style.setProperty('--window-buttons', `${end}px`)
   }
-  classList.add('desktop')
+  classList.add('page-titlebar')
   place(84)
   desktop.onWindowButtons(place)
 }

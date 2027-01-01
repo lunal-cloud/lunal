@@ -5,7 +5,7 @@
 /* A touch screen with no mouse (phones, tablets): `hover:` never applies there, so
    anything shown on hover needs `touch:` too. Same query as TOUCH in lib/media.ts. */
 @custom-variant touch (@media (hover: none) and (pointer: coarse));
-/* The desktop app while its window's close, minimize and zoom buttons sit on the page (lib/desktop.ts). */
+/* The Mac app while its window's close, minimize and zoom buttons sit on the page (lib/desktop.ts). */
 @custom-variant window-buttons (&:where(.window-buttons, .window-buttons *));
 
 :root {
@@ -307,23 +307,23 @@
   }
 }
 
-/* ---- The desktop app: the page is also the window's title bar ---- */
+/* ---- The Mac app: the page is also the window's title bar ---- */
 /* The window moves by its top edge, and by the rows marked as title bars. */
-.desktop body::before {
+.page-titlebar body::before {
   content: "";
   position: fixed;
   inset: 0 0 auto;
   height: 10px;
   -webkit-app-region: drag;
 }
-.desktop [data-titlebar] {
+.page-titlebar [data-titlebar] {
   -webkit-app-region: drag;
 }
 /* Not by what's there to press, nor by what lies on top. The window takes a press before the page
    sees it, whatever the z-index: of two areas in one spot, the later in the page wins. */
-.desktop [data-titlebar] :is(a, button, input, [role="tab"]),
-.desktop [data-titlebar-cover],
-.desktop :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]) {
+.page-titlebar [data-titlebar] :is(a, button, input, [role="tab"]),
+.page-titlebar [data-titlebar-cover],
+.page-titlebar :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]) {
   -webkit-app-region: no-drag;
 }
 

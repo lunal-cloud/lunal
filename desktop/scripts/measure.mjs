@@ -1,5 +1,5 @@
 // Memory and startup time of the packaged app (`pnpm --filter desktop run app` first), as Activity
-// Monitor counts them. It runs signed out, with a data folder of its own that's thrown away after.
+// Monitor counts them, so on a Mac. It runs signed out, with a data folder of its own that's thrown away after.
 //   node scripts/measure.mjs [runs=5] [-- extra Electron flags]
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'

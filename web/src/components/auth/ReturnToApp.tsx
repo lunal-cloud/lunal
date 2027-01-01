@@ -13,7 +13,7 @@ import { desktop } from '@/lib/desktop'
 const FROM_APP = /^[\w-]+\.[\w-]+\.(app|desktop)$/
 const APPS = {
   app: { address: 'lunal://github-callback', where: 'on your phone' },
-  desktop: { address: 'lunal-desktop://app/github/callback', where: 'on your Mac' },
+  desktop: { address: 'lunal-desktop://app/github/callback', where: 'on your computer' },
 }
 
 export default function ReturnToApp({ children }: { children: ReactNode }) {

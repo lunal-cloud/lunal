@@ -1,9 +1,9 @@
-import { app, autoUpdater, dialog } from 'electron'
+import { app, autoUpdater, dialog, net } from 'electron'
 import { CHANNELS } from './bridge.ts'
 import { sendToPage } from './window.ts'
 
-/** Set when building (scripts/releases.mjs). */
-declare const __UPDATE_FEED__: string
+/** Where releases are: set when building (scripts/releases.mjs). */
+declare const __RELEASES__: string
 
 const FIRST_MS = 30_000
 const EVERY_MS = 4 * 60 * 60_000
@@ -13,11 +13,14 @@ let ready: string | null = null
 let checking = false
 /** Someone asked, so they're told how it went. */
 let asked = false
+/** How this system looks for a new version and downloads it, and how it restarts into it. */
+let look: () => void = () => {}
+let restart: () => void = () => {}
 
 export const readyUpdate = () => ready
 
 export const restartToUpdate = () => {
-  if (ready) autoUpdater.quitAndInstall()
+  if (ready) restart()
 }
 
 const tell = (message: string, detail?: string) => {
@@ -26,11 +29,31 @@ const tell = (message: string, detail?: string) => {
   void dialog.showMessageBox({ message, detail })
 }
 
+const found = () => tell('A new version is downloading', 'Lunal says when it’s ready.')
+const upToDate = () => {
+  checking = false
+  tell('Lunal is up to date', `You have version ${app.getVersion()}.`)
+}
+const downloaded = (version: string) => {
+  checking = false
+  ready = version
+  sendToPage(CHANNELS.update, ready)
+}
+/** Offline, an unsigned build, or an app that isn't installed: tried again next time. */
+const failed = (error: unknown) => {
+  checking = false
+  console.error('update:', error instanceof Error ? error.message : error)
+  tell(
+    'Couldn’t check for updates',
+    process.platform === 'darwin' ? 'Check your connection, and that Lunal is in your Applications folder.' : 'Check your connection.',
+  )
+}
+
 const check = () => {
   // One that's waiting to start is enough: the next is found after it.
   if (checking || ready) return
   checking = true
-  autoUpdater.checkForUpdates()
+  look()
 }
 
 /** From the menu bar. */
@@ -50,28 +73,52 @@ export const askForUpdate = async () => {
   check()
 }
 
-/** Looks for a new version now and then, and downloads it. macOS only takes one signed by the same developer. */
-export const startUpdates = () => {
-  if (!app.isPackaged) return
-  autoUpdater.on('update-available', () => tell('A new version is downloading', 'Lunal says when it’s ready.'))
-  autoUpdater.on('update-not-available', () => {
-    checking = false
-    tell('Lunal is up to date', `You have version ${app.getVersion()}.`)
-  })
-  autoUpdater.on('update-downloaded', (_event, _notes, name) => {
-    checking = false
-    ready = name
-    sendToPage(CHANNELS.update, ready)
-  })
-  // Offline, an unsigned build, or an app run from its disk image: tried again next time.
-  autoUpdater.on('error', (error) => {
-    checking = false
-    console.error('update:', error.message)
-    tell('Couldn’t check for updates', 'Check your connection, and that Lunal is in your Applications folder.')
-  })
+/** Electron's own updater. macOS only takes a version signed by the same developer. */
+const useMac = () => {
+  autoUpdater.on('update-available', found)
+  autoUpdater.on('update-not-available', upToDate)
+  autoUpdater.on('update-downloaded', (_event, _notes, name) => downloaded(name))
+  autoUpdater.on('error', failed)
   // An Intel build on Apple silicon gets the right one.
   const arch = app.runningUnderARM64Translation ? 'arm64' : process.arch
-  autoUpdater.setFeedURL({ url: `${__UPDATE_FEED__}${arch}.json`, serverType: 'json' })
+  autoUpdater.setFeedURL({ url: `${__RELEASES__}/desktop-updates/mac-${arch}.json`, serverType: 'json' })
+  look = () => autoUpdater.checkForUpdates()
+  restart = () => autoUpdater.quitAndInstall()
+}
+
+/** electron-builder's updater, for its Windows installer, AppImage and .deb: Electron has none for them. */
+const useInstallers = async () => {
+  const { autoUpdater: updater } = await import('electron-updater')
+  updater.logger = null
+  // A .deb asks for the user's password, so not at a quit that has nothing to do with it.
+  updater.autoInstallOnAppQuit = process.platform === 'win32' || !!process.env.APPIMAGE
+  updater.on('update-available', found)
+  updater.on('update-not-available', upToDate)
+  updater.on('update-downloaded', ({ version }) => downloaded(version))
+  updater.on('error', failed)
+  restart = () => updater.quitAndInstall(true, true)
+  look = async () => {
+    try {
+      // First which version is current, then that version's own release, where its files are.
+      const response = await net.fetch(`${__RELEASES__}/desktop-updates/${process.platform === 'win32' ? 'windows' : 'linux'}.json`)
+      if (!response.ok) throw new Error(`The list of versions answered ${response.status}`)
+      const { version } = (await response.json()) as { version?: unknown }
+      if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('The list of versions has none')
+      if (version === app.getVersion()) return upToDate()
+      updater.setFeedURL({ provider: 'generic', url: `${__RELEASES__}/desktop-v${version}` })
+      // Null where it can't update, as in an unpacked build. Its failures are also an 'error', told once.
+      if (!(await updater.checkForUpdates())) throw new Error('This build doesn’t update itself')
+    } catch (error) {
+      if (checking) failed(error)
+    }
+  }
+}
+
+/** Looks for a new version now and then, and downloads it. */
+export const startUpdates = async () => {
+  if (!app.isPackaged) return
+  if (process.platform === 'darwin') useMac()
+  else await useInstallers()
   setTimeout(check, FIRST_MS)
   setInterval(check, EVERY_MS)
 }

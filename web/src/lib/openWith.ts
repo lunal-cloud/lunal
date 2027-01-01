@@ -5,10 +5,10 @@ import { apiErrorMessage } from '@/lib/apiError'
 import { desktop, type Editor } from '@/lib/desktop'
 import { toast } from '@/lib/toast'
 
-/** The desktop app opens files in an editor on the Mac. Until one is picked, it's the first one found. */
+/** The desktop app opens files in an editor on the computer. Until one is picked, it's the first one found. */
 
 const editorsQuery = queryOptions({
-  queryKey: ['mac-editors'],
+  queryKey: ['local-editors'],
   queryFn: async () => {
     const { editors, chosen } = (await desktop?.editors()) ?? { editors: [], chosen: null }
     return { editors, current: editors.find(({ id }) => id === chosen) ?? editors[0] ?? null }
@@ -16,7 +16,7 @@ const editorsQuery = queryOptions({
   staleTime: 60_000,
 })
 
-/** The editors on this Mac, and the one files open in. */
+/** The editors on this computer, and the one files open in. */
 export const useEditors = (): { editors: Editor[]; current: Editor | null } =>
   useQuery({ ...editorsQuery, enabled: !!desktop }).data ?? { editors: [], current: null }
 

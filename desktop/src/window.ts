@@ -17,6 +17,9 @@ export const state = new Store<State>('window.json')
 const devServer = app.isPackaged ? undefined : process.env.LUNAL_DEV_SERVER
 const origin = devServer ? originOf(devServer)! : APP_ORIGIN
 
+/** A Mac's window has no title bar: its buttons sit on the page. Elsewhere it has the system's own. */
+const mac = process.platform === 'darwin'
+
 let window: BrowserWindow | null = null
 /** A page that would have replaced the app (GitHub, Slack, checkout) is open in the browser instead. */
 let away = false
@@ -49,7 +52,7 @@ const BUTTONS_END = 84
 
 /** Lines the buttons and the page up with each other: they don't zoom, and the page does. */
 const placeButtons = () => {
-  if (!window) return
+  if (!window || !mac) return
   const zoom = window.webContents.getZoomFactor()
   window.setWindowButtonPosition(buttonsAt(zoom))
   window.webContents.send(CHANNELS.windowButtons, window.isFullScreen() ? 0 : Math.ceil(BUTTONS_END / zoom))
@@ -72,8 +75,7 @@ const createWindow = (page: string) => {
     minWidth: 800,
     minHeight: 520,
     show: false,
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: buttonsAt(1),
+    ...(mac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: buttonsAt(1) } : { autoHideMenuBar: true }),
     // An opaque window: translucency (vibrancy) keeps the GPU blending every frame.
     backgroundColor: background ?? (nativeTheme.shouldUseDarkColors ? '#0c0c0d' : '#f7f7f8'),
     webPreferences: {
@@ -92,7 +94,7 @@ const createWindow = (page: string) => {
 
   created.once('ready-to-show', () => created.show())
   created.on('close', () => void state.set({ bounds: created.getNormalBounds(), maximized: created.isMaximized() }))
-  // Closing the window ends its page's process, so the app waits in the Dock with almost no memory.
+  // Closing the window ends its page's process, so a Mac's app waits in the Dock with almost no memory.
   created.on('closed', () => {
     if (window === created) window = null
   })

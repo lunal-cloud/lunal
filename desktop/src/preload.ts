@@ -15,14 +15,15 @@ exposeClerkBridge()
 
 /** Typed for the web app in web/src/lib/desktop.ts: change both together. */
 contextBridge.exposeInMainWorld('lunalDesktop', {
+  platform: process.platform,
   setAppearance: (appearance: Appearance) => ipcRenderer.send(CHANNELS.appearance, appearance),
   /** A page to show, from the menu or a link. */
   onOpen: listen<string>(CHANNELS.open),
   /** Back in the app after a page it opened in the browser. */
   onReturned: listen<void>(CHANNELS.returned),
-  /** Where the window's buttons end, in the page's pixels; 0 when there are none. */
+  /** Where the window's buttons end, in the page's pixels; 0 when there are none on it. */
   onWindowButtons: listen<number>(CHANNELS.windowButtons),
-  /** The editors on this Mac, and the one files open in. */
+  /** The editors on this computer, and the one files open in. */
   editors: () => ipcRenderer.invoke(CHANNELS.editors),
   chooseEditor: (id: string) => ipcRenderer.send(CHANNELS.chooseEditor, id),
   /** Another app, picked in a dialog: its id, or null. */

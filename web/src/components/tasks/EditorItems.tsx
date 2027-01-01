@@ -1,11 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { IconCheck } from '@/icons'
+import { IconCheck, IconCode } from '@/icons'
 import { MenuItem, MenuSeparator } from '@/components/ui/Menu'
 import type { Editor } from '@/lib/desktop'
 import { browseForEditor, chooseEditor, useEditors } from '@/lib/openWith'
 
 export const EditorIcon = ({ editor }: { editor: Editor | null }) =>
-  editor?.icon ? <img src={editor.icon} alt="" draggable={false} className="size-4 shrink-0" /> : null
+  editor?.icon ? <img src={editor.icon} alt="" draggable={false} className="size-4 shrink-0" /> : <IconCode className="size-4 shrink-0" />
 
 /** A menu's rows to pick the editor files open in (the desktop app). */
 export function EditorItems({ onPicked }: { onPicked?: () => void }) {

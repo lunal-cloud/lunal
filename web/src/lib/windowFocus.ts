@@ -2,7 +2,7 @@ import { desktop } from '@/lib/desktop'
 
 /**
  * For animations behind the page. In the desktop app they stop while another app
- * is in front, so the Mac can free the graphics memory they hold; a browser tab
+ * is in front, so the system can free the graphics memory they hold; a browser tab
  * keeps them. Tells `onChange` when that changes, and says how it is now.
  */
 export const watchWindowFocus = (onChange: (focused: boolean) => void) => {

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 
 /*
- * A task's files are in its sandbox. One opened in an editor on this Mac is a
+ * A task's files are in its sandbox. One opened in an editor on this computer is a
  * copy, kept under the app's data folder as <task>/<path in the repo>, or close
  * to it: see `copyKey`.
  */

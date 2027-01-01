@@ -3,16 +3,18 @@
   "private": true,
   "version": "0.1.0",
   "productName": "Lunal",
-  "description": "The macOS app: the web app in a small Electron shell",
+  "description": "The app for Mac, Windows and Linux: the web app in a small Electron shell",
   "author": "Lunal",
+  "homepage": "https://lunal.cloud",
   "type": "module",
   "main": "dist/main.cjs",
+  "desktopName": "lunal.desktop",
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "compile": "node scripts/compile.mjs",
     "start": "node scripts/compile.mjs && node scripts/electron.mjs",
-    "app": "node scripts/compile.mjs && electron-builder --config electron-builder.config.mjs --mac --dir",
-    "dist": "node scripts/compile.mjs && electron-builder --config electron-builder.config.mjs --mac",
+    "app": "node scripts/compile.mjs && electron-builder --config electron-builder.config.mjs --dir",
+    "dist": "node scripts/compile.mjs && electron-builder --config electron-builder.config.mjs --publish never",
     "measure": "node scripts/measure.mjs",
     "typecheck": "tsc --noEmit"
   },
@@ -23,6 +25,7 @@
     "@types/node": "^24.19.2",
     "electron": "45.8.2",
     "electron-builder": "26.18.0",
+    "electron-updater": "6.8.12",
     "esbuild": "^0.28.2",
     "typescript": "~7.0.2"
   }

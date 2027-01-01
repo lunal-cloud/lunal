@@ -42,7 +42,7 @@ export const checkCopy = async (key: unknown) => {
   noticed.set(key, hash)
   const notice = new Notification({
     title: `Open Lunal to save ${basename(copy.path)}`,
-    body: 'Your changes are on this Mac. They reach the task once Lunal’s window is open.',
+    body: 'Your changes are on this computer. They reach the task once Lunal’s window is open.',
   })
   notice.on('click', openWindow)
   notice.show()
