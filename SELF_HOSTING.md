@@ -22,7 +22,8 @@ pnpm start:core
 | `PREVIEW_BASE_URL` | For previews | A wildcard DNS record (`*.preview.example.com`) pointing at core. |
 | `GITHUB_APP_*` | For GitHub | A GitHub App to clone repos and open PRs (all of its values or none). |
 | `R2_*` | Recommended | Cloudflare R2 for uploads (students' documents too), daemon binaries and saved work (all of its values or none). |
-| `BILLING_ENABLED`, `POLAR_*` | No | Paid licenses through Polar. Off: anyone can start tasks. |
+| `BILLING_ENABLED`, `POLAR_*`, `TIUN_*` | No | Paid licenses through Polar, Tiun or both. Off: anyone can start tasks. |
+| `RESEND_API_KEY`, `EMAIL_FROM` | No | Emails students about their free year, through Resend (both or neither). |
 | `ADMIN_API_KEY` | No | Turns on the admin API at `/admin/v1`. |
 
 **Web (app).** A static build. In production it's a Cloudflare Worker serving `web/dist` (`web/wrangler.jsonc`):

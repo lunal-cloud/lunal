@@ -2,14 +2,32 @@ import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
-import { DESKTOP_ACTIVE_EVERY_MS, isDesktopInput, previewClose, type HeaderList, type HttpResponseHead } from '@lunal/shared'
+import {
+  DAEMON_ECHO_PATH,
+  DAEMON_TERMINAL_PORT,
+  DESKTOP_ACTIVE_EVERY_MS,
+  isDesktopInput,
+  previewClose,
+  type HeaderList,
+  type HttpResponseHead,
+} from '@lunal/shared'
 import { WebSocketServer, type RawData, type WebSocket } from 'ws'
 import { devtoolsToken, previewSignature } from '../lib/crypto.js'
 import { localLocation, previewBase as base } from '../lib/preview-url.js'
 import { prisma } from '../lib/prisma.js'
 import { callDaemon, daemonStatus, followDaemon, notifyDaemon, offerLink, onDaemonEvent, sendDaemonWsMessage } from './daemon-gateway.js'
 import { ensureDaemon } from './daemon-service.js'
-import { authorizeDesktopRequest, DESKTOP_PORT } from './desktop-access.js'
+import { authorizeDesktopRequest, desktopAuthorization, DESKTOP_PORT, ECHO_PATH } from './desktop-access.js'
+import {
+  isSharedViewerFile,
+  keepViewerFile,
+  keptViewerFile,
+  MAX_VIEWER_FILE_BYTES,
+  pathInSandbox,
+  viewerFileName,
+  viewerResponse,
+  type ViewerFile,
+} from './desktop-viewer.js'
 import { CHII_TARGET_JS, type createDevtoolsServer } from './devtools-service.js'
 import { sandboxToucher, withSandboxAwake } from './sandbox-service.js'
 
@@ -28,7 +46,8 @@ import { sandboxToucher, withSandboxAwake } from './sandbox-service.js'
  *
  * The desktop's port (KasmVNC) is the exception: it only answers under a
  * ticket from our API (/_desktop/<ticket>/…, see desktop-access), gets its
- * password added here, and its pages are passed on untouched.
+ * password added here, and its pages are passed on untouched. The files of its
+ * viewer come from here once a sandbox has served them (desktop-viewer).
  */
 
 const SUFFIX = `.${base.hostname}`
@@ -325,6 +344,46 @@ const serveDevtoolsProxy = (preview: Preview, req: IncomingMessage, res: ServerR
   )
 }
 
+/** The desktop's viewer's files being fetched from a sandbox: whoever asks for one meanwhile waits for it too. */
+const fetching = new Map<string, Promise<ViewerFile | null>>()
+
+/** A file of the desktop's viewer from a sandbox, to keep. Null when it has another one, or can't be asked. */
+const fetchViewerFile = (preview: Preview, name: string) => {
+  const key = `${preview.sandboxId}/${name}`
+  const inflight = fetching.get(key)
+  if (inflight) return inflight
+  const job = new Promise<Buffer | null>((resolve) => {
+    const chunks: Buffer[] = []
+    let size = 0
+    let ok = false
+    const request = requestLocal(
+      preview,
+      {
+        method: 'GET',
+        path: `/${name}`,
+        headers: [
+          ['host', `localhost:${preview.port}`],
+          ['authorization', desktopAuthorization(preview.sandboxId)],
+        ],
+      },
+      {
+        head: ({ status }) => (ok = status === 200),
+        data: (chunk) => {
+          size += chunk.length
+          if (size <= MAX_VIEWER_FILE_BYTES) return void chunks.push(chunk)
+          request.cancel()
+          resolve(null)
+        },
+        end: (error) => resolve(ok && !error ? Buffer.concat(chunks) : null),
+      },
+    )
+  })
+    .then((body) => body && keepViewerFile(name, body))
+    .finally(() => fetching.delete(key))
+  fetching.set(key, job)
+  return job
+}
+
 /** Handles a request if it's for a preview host. Returns false otherwise. */
 export const handlePreviewRequest = (req: IncomingMessage, res: ServerResponse) => {
   const preview = previewLabel(req.headers.host)
@@ -335,10 +394,20 @@ export const handlePreviewRequest = (req: IncomingMessage, res: ServerResponse) 
     const desktop = preview.port === DESKTOP_PORT
     let authorization: string | undefined
     if (desktop) {
-      const access = authorizeDesktopRequest(preview.sandboxId, req.url)
+      const access = isSharedViewerFile(path) ? { path, authorization: '' } : authorizeDesktopRequest(preview.sandboxId, req.url)
       if (!access) return page(res, 403, 'Link expired', 'Open the desktop again from the task.')
       path = access.path
       authorization = access.authorization
+      const name = viewerFileName(path)
+      if (name) {
+        const file =
+          keptViewerFile(name) ?? ((await reach(preview.sandboxId).catch(() => false)) ? await fetchViewerFile(preview, name) : null)
+        if (!file) return page(res, 502, 'Desktop unavailable', 'The desktop’s viewer didn’t load. Open the desktop again from the task.')
+        const { headers, body } = viewerResponse(name, file, req.headers['accept-encoding'])
+        res.writeHead(200, headers)
+        return void res.end(req.method === 'HEAD' ? undefined : body)
+      }
+      path = pathInSandbox(path)
     }
     const bare = path.split('?')[0]!
     if (!desktop && req.method === 'GET' && bare === '/__lunal/tab.js') {
@@ -492,6 +561,7 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
   if (!preview) return false
   let path = req.url ?? '/'
   const desktop = preview.port === DESKTOP_PORT
+  let { port } = preview
   let authorization: string | undefined
   if (desktop) {
     const access = authorizeDesktopRequest(preview.sandboxId, req.url)
@@ -499,8 +569,14 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
       reject(socket, '403 Forbidden')
       return true
     }
-    path = access.path
-    authorization = access.authorization
+    if (access.path === ECHO_PATH) {
+      // The way the desktop's stream takes, to its other end and back.
+      port = DAEMON_TERMINAL_PORT
+      path = DAEMON_ECHO_PATH
+    } else {
+      path = access.path
+      authorization = access.authorization
+    }
   }
 
   const devtools = desktop ? null : DEVTOOLS_PATH.exec(path.split('?')[0]!)
@@ -555,10 +631,10 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
         'ws.open',
         {
           id,
-          port: preview.port,
+          port,
           path,
           headers: [
-            ...localHeaders(req.headers, preview.port).filter(([name]) => !name.startsWith('sec-websocket') && name !== 'authorization'),
+            ...localHeaders(req.headers, port).filter(([name]) => !name.startsWith('sec-websocket') && name !== 'authorization'),
             ...(authorization ? ([['authorization', authorization]] as HeaderList) : []),
           ],
           protocols,

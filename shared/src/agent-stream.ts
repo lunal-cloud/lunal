@@ -1,3 +1,4 @@
+import type { SlackMessageContext } from './slack.js'
 /*
  * The agent stream: one language for every coding agent Lunal runs.
  *
@@ -51,8 +52,10 @@ export type AgentInput =
    * More from the user while the run works: the agent takes it in as soon as
    * it can (at its next step), without stopping. One that can't steer has its
    * turn stopped, and gets it as the next turn of the same run at once.
+   * With `now` it isn't waited for: what the agent is doing is cut short, and
+   * it goes on with this. (An older daemon doesn't look at it.)
    */
-  | { type: 'steer'; runId: string; steerId: string; parts: PromptPart[]; shown: SteerShown }
+  | { type: 'steer'; runId: string; steerId: string; parts: PromptPart[]; shown: SteerShown; now?: boolean }
   /** Stops the run as soon as the agent can. */
   | { type: 'stop'; runId: string }
   /** Answers a request the agent made. */
@@ -70,6 +73,7 @@ export interface SteerFile {
 export interface SteerShown {
   text: string
   files?: SteerFile[]
+  slackContext?: SlackMessageContext
 }
 
 // ── What comes out ──

@@ -41,7 +41,7 @@ export const SETTINGS_PAGES = [
     to: '/settings/plan',
     label: 'Plan',
     icon: IconPlan,
-    keywords: 'billing payment license self-host price receipt invoice polar student school free',
+    keywords: 'billing payment license self-host price receipt invoice polar tiun student school free',
   },
   {
     group: null,

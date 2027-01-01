@@ -4,20 +4,103 @@ All notable changes to Lunal are documented here. Versions follow [Semantic Vers
 
 Each product has its own version and tag: `web-vX.Y.Z` (web app + core) and `cli-vX.Y.Z` (npm `lunal-cli`).
 
-The landing page's changelog (`/changelog`) is built from this file: each release is a `## web 0.1.0 - YYYY-MM-DD` (or `cli`) heading, an optional paragraph, then `- ` bullets.
+The landing page's changelog (`/changelog`) is built from this file: each release is a `## web 0.1.0 - YYYY-MM-DD` (or `cli`) heading, an optional `### Short title` (shown on the home page's changelog cards), an optional paragraph, then `- ` bullets.
+
+
+## Unreleased
+
+- New sandbox provider: Cubicle. Its sandboxes are virtual machines in Europe with Docker inside, which pause with their memory when idle and resume on use. Sizes your plan doesn't include are locked.
+- `lunal-cli login`: Ctrl-C now always cleans up and exits.
+- Replace All edits only the files you confirm and shows which ones it couldn't save. Bulk Git actions handle the selected paths in batches.
+- Menus stay open while an agent is writing, and the sign-in page is smoother.
+
+## web 0.1.0-beta.44 - 2027-01-01
+
+### New repos from Lunal
+
+- Start a project in a new GitHub repo without leaving Lunal: in an environment, pick **New repository…** from the repo picker, name it, and it's created on GitHub and picked. If you connected GitHub before this, approve it once there for your account or organization.
+
+## web 0.1.0-beta.43 - 2026-12-31
+
+### Counting visits
+
+- lunal.cloud and app.lunal.cloud count visits with PostHog: which page was opened, without cookies and without linking it to your account. What's on the page, and task and environment ids, are never sent. A self-hosted app sends nothing.
+
+## web 0.1.0-beta.42 - 2026-12-30
+
+### Checkout through Tiun or Polar
+
+- Buying the Self-host plan on the web: checkout is through Tiun in the countries it sells to, over the app, and through Polar everywhere else. If Tiun's doesn't work for you, **Use another checkout** opens Polar's.
+
+## web 0.1.0-beta.41 - 2026-12-30
+
+### A faster desktop
+
+- The desktop opens much faster. Its page gets it ready while you look at it, so turning it on shows it at once. Settings → Sandboxes → **Get ready ahead** turns that off.
+- A Linux desktop starts in under half a second, and the first time in a sandbox takes less than half as long as before. Its viewer comes from Lunal, so your browser keeps it.
+- Windows desktops show in Lunal's own viewer again: it kept reconnecting without a picture, and the provider's slower one took over. It's also smoother now, at up to 60 pictures a second, and scrolling takes about a quarter of the data.
+- The desktop streams the quicker way for where you are: straight from the sandbox, or through Lunal.
+- Students get an email when their free year is approved, or when their document couldn't be verified.
+
+## web 0.1.0-beta.40 - 2026-12-30
+
+### Faster replies
+
+- Follow-up messages reach the agent faster: the run is got ready while your message is being saved, and one sent while the agent works goes straight to it.
+- Typing in a task you already have wakes its sandbox and starts its agent, so both are up when you send. Settings → Sandboxes → **Get ready ahead** turns it off.
+- **Send now** (⌘Enter) while the agent works: it stops what it's doing and reads your message at once, instead of at its next step. Enter still waits for that.
+- A reply ends as soon as the agent is done: your usage limits are read afterwards, instead of holding it up for up to 5 seconds.
+
+## web 0.1.0-beta.39 - 2026-12-30
+
+### Faster new tasks
+
+- New tasks start faster: repositories are cloned side by side, and the agent is installed and git signed in meanwhile instead of afterwards.
+- Big repositories are ready much sooner: the agent starts on the latest commit, and the rest of the history, the other branches and the tags follow while it works.
+- Codex, OpenCode and Cursor come with Lunal's sandbox image, like Claude Code: a new sandbox no longer installs them first.
+- A new task's sandbox starts while you're still typing: it connects, clones and runs your setup meanwhile, so little is left to wait for when you send. Don't send it, and it's gone 5 minutes after you stop. Settings → Sandboxes → **Get ready ahead** turns it off.
+- An environment with a setup script is set up once and saved in your own sandbox account; new tasks start from that, with everything installed, and only get the latest commits. It's made in the background and kept up to date on its own, on the providers that can save a sandbox (Daytona, Modal, Vercel, Morph and more). **Get ready ahead** turns this off too.
+- An environment can have its agent start **right away** instead of after its setup scripts (Environments → Scripts → Agent starts). It reads the code meanwhile, and waits for setup before it builds or tests.
+
+## web 0.1.0-beta.38 - 2026-12-29
+
+### Start without GitHub
+
+- GitHub is optional now: pick **Start without GitHub** in onboarding, or **Empty project** on a new task, and the agent builds in an empty project on your sandbox. It's saved whole when an unused sandbox is deleted, and comes back with your next message.
+- Setting up an environment is optional too: pick a repo in one click during onboarding, or just continue and start in an empty project.
+- An environment can have no repositories: its tasks start in an empty project.
+- Onboarding is easier to follow, with one look for every step. You can disconnect GitHub and delete an environment right there, and it ends with where to find us: GitHub, Discord, X and more.
+- Christmas is over: the new task page is back to the dots, or to the background you'd picked. Christmas is still there in Settings → Appearance → Background.
+
+## web 0.1.0-beta.37 - 2026-12-29
+
+### A new look for lunal.cloud
+
+- The website is redesigned, with painted backgrounds, feature windows you can click through, and a preview of the app with the current sidebar.
+- The students page is redesigned too, with the steps and what you get as cards.
+- The website's pictures are less than half the size, so pages load faster, most of all on phones.
+- The browser tab reads "Lunal is waiting" while you're on another one, in the app and on the website.
+- A Self-host license granted by hand in admin stays when an old order is refunded.
+- Saved work comes back even if the base branch moved while the task slept, and a failed snapshot leaves no temporary commits behind.
+- Large environment and sandbox setups save instead of failing, and oversized request bodies say what's too large.
+
+## web 0.1.0-beta.36 - 2026-12-26
+
+- The students page at lunal.cloud/students is easier to follow: who can get the free year, what you need, two ways to verify, and how to renew.
+- Searching old threads for a word in a message is faster on large histories.
+- Self-hosted Postgres on localhost can use more than one connection. The built-in development database still uses one.
+- Cleaning up old snapshots takes fewer requests to R2.
 
 ## web 0.1.0-beta.35 - 2026-12-25
+### A smoother Desktop view
 
 - The Desktop view is smoother and uses less data: up to 60 frames a second, sent as video where the sandbox and your browser can.
 - The Desktop view and terminals connect straight to the sandbox on more providers, instead of going through Lunal's server.
 - Windows desktops open in the provider's viewer and move to Lunal's own once it's ready. The page says how it's connected and how the setup is going.
 - Using the Desktop view keeps its sandbox awake, and a big paste no longer disconnects it.
-- Searching old threads for a word in a message is faster on large histories.
 - Filter the sidebar's threads by environment, with a clearer By environment view.
-- Self-hosted Postgres on localhost can use more than one connection. The built-in development database still uses one.
 - Pick the region your Vercel and Modal sandboxes start in.
 - Lunal no longer limits how many sandboxes run at once. Only your provider's limit applies.
-- Cleaning up old snapshots takes fewer requests to R2.
 - Task pages stay quick while an agent types, on web and mobile.
 - Large file transfers no longer drop the sandbox's connection.
 - Previews follow relative redirects to the right page.
@@ -27,7 +110,8 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## web 0.1.0-beta.34 - 2026-12-25
 
-- Menus stay open while an agent is writing, and the sign-in page is smoother.
+### Windows and Mac desktops
+
 - The sidebar can filter threads by environment: pick one or more from the filter button beside Threads. Grouped by environment, it's easier to read, with the environment you used last on top.
 - In a preview, a redirect like `?saved=1` keeps you on the current page instead of sending you back to the site’s root.
 - On sandboxes without curl, a snapshot file that’s too large to transfer now gives a size error instead of dropping the sandbox connection.
@@ -41,14 +125,19 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Signing out, or deleting your account, takes you to the website.
 - Blaxel sandboxes stay awake for as long as they were last asked to.
 - Previews preserve the original size of cached pages and return exactly the bytes requested for part of a page.
+- Git in a sandbox without `curl` can log in to GitHub repos whose path has a space or other special character.
 
 ## web 0.1.0-beta.33 - 2026-12-24
+
+### A page for students
 
 - Students have their own page at lunal.cloud/students. Its button takes you through sign-in and on to verifying.
 - The student form sits beside the Self-host plan in Settings → Plan, with a link to it in the sidebar.
 - Santa's gift is now 75% off Furlo.
 
 ## web 0.1.0-beta.32 - 2026-12-24
+
+### Sign in with Apple, and free for students
 
 - Sign in with Apple, next to Google and GitHub.
 - Students get the Self-host plan free for a year. Verify your school email, or upload a student ID or enrollment letter, in Settings → Plan.

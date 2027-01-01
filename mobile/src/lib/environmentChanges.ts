@@ -20,6 +20,7 @@ export interface EnvironmentFields {
   updateScript: string
   startScript: string
   newBranchPerTask: boolean
+  startDuringSetup: boolean
   repoScripts: Record<string, { setup: string; update: string; start?: string }>
   vars: VarRow[]
 }
@@ -35,6 +36,7 @@ export const environmentKey = (fields: EnvironmentFields, saved: SavedVars) =>
     repos: fields.repoRows.filter((row) => row.fullName).map((row) => [row.fullName, row.branch.trim()]),
     scripts: [fields.setupScript, fields.updateScript, fields.startScript],
     newBranchPerTask: fields.newBranchPerTask,
+    startDuringSetup: fields.startDuringSetup,
     repoScripts: Object.entries(fields.repoScripts)
       .map(([place, { setup, update, start = '' }]) => [place, setup, update, start])
       .filter(([, ...scripts]) => scripts.some((script) => script!.trim()))

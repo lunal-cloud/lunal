@@ -2,7 +2,9 @@ import { verifyWebhook } from '@clerk/express/webhooks'
 import express, { Router } from 'express'
 import { env } from '../config/env.js'
 import { prisma } from '../lib/prisma.js'
-import { billingEnabled, processPolarWebhook, verifyPolarWebhook } from '../services/billing-service.js'
+import { appleProductId, processAppleNotification } from '../services/apple-purchase-service.js'
+import { polarEnabled, processPolarWebhook, verifyPolarWebhook } from '../services/billing-service.js'
+import { processTiunWebhook, tiunEnabled } from '../services/tiun-service.js'
 import { deleteUserByClerkId, syncUserFromClerk } from '../services/user-service.js'
 
 export const webhooksRouter = Router()
@@ -49,7 +51,7 @@ webhooksRouter.post('/clerk', express.raw({ type: 'application/json', limit: '51
 
 // Polar (Standard Webhooks): the Self-host license's orders.
 webhooksRouter.post('/polar', express.raw({ type: 'application/json', limit: '512kb' }), async (req, res) => {
-  if (!billingEnabled) {
+  if (!polarEnabled) {
     res.status(503).json({ error: { code: 'webhooks_disabled', message: 'Payments are not configured.' } })
     return
   }
@@ -71,4 +73,31 @@ webhooksRouter.post('/polar', express.raw({ type: 'application/json', limit: '51
   }
   const handled = await processPolarWebhook(headers.id!, event)
   res.json({ received: true, ...(!handled && { duplicate: true }) })
+})
+
+// Tiun: the Self-host license's access. Deliveries are unsigned and carry ids
+// only, so the handler re-reads the state from Tiun's API and trusts nothing else.
+webhooksRouter.post('/tiun', express.json({ limit: '64kb' }), async (req, res) => {
+  if (!tiunEnabled) {
+    res.status(503).json({ error: { code: 'webhooks_disabled', message: 'Payments are not configured.' } })
+    return
+  }
+  const handled = await processTiunWebhook((req.body ?? {}) as Parameters<typeof processTiunWebhook>[0])
+  res.json({ received: true, ...(!handled && { ignored: true }) })
+})
+
+// The App Store (Server Notifications V2): refunds of the plan bought in the iOS app. The body itself is signed.
+webhooksRouter.post('/apple', express.json({ limit: '512kb' }), async (req, res) => {
+  if (!appleProductId) {
+    res.status(503).json({ error: { code: 'webhooks_disabled', message: 'In-app purchases are not configured.' } })
+    return
+  }
+  const signedPayload: unknown = req.body?.signedPayload
+  if (typeof signedPayload !== 'string') {
+    res.status(400).json({ error: { code: 'invalid_body', message: 'signedPayload is missing.' } })
+    return
+  }
+  // Handling one again changes nothing, so deliveries aren't recorded.
+  await processAppleNotification(signedPayload)
+  res.json({ received: true })
 })

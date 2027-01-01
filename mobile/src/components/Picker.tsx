@@ -293,6 +293,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     marginHorizontal: 8,
+    marginTop: 12,
     marginBottom: 8,
   },
   searchInput: { flex: 1, height: 44, fontSize: 16, padding: 0, ...noFocusRing },

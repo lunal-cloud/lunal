@@ -31,6 +31,8 @@ import { Loading } from '@/components/ui/Spinner'
 import AgentSteps from '@/components/tasks/AgentSteps'
 import AccessChip from '@/components/tasks/AccessChip'
 import RequestCard from '@/components/tasks/run/RequestCard'
+import SlackQuotes from '@/components/tasks/SlackQuotes'
+import { linkedTaskRequest, taskRequestLink, type TaskRequestLink } from '@/lib/taskRequestLink'
 import { preloadFileIcons } from '@/lib/fileIcons'
 import UsageButton from '@/components/agents/UsageButton'
 import Skeleton from '@/components/ui/Skeleton'
@@ -75,8 +77,11 @@ import {
   newChatId,
   useNewChats,
 } from '@/hooks/useTasks'
+import { EMPTY_PROJECT } from '@/hooks/useEnvironments'
 import { useHarnesses } from '@/hooks/useHarnesses'
+import { usePrepareMessage } from '@/hooks/usePrepareTask'
 import { effortChoices, resolveModel } from '@/hooks/useProviders'
+import { useSettings } from '@/hooks/useSettings'
 import { useAccessMode } from '@/lib/accessMode'
 import { accessPicker, agentPicker } from '@/lib/commandPickers'
 import { apiErrorMessage, apiErrorCode } from '@/lib/apiError'
@@ -145,6 +150,8 @@ export default function TaskPage() {
 
 /** Opens the task as its page was left, here or on another device. */
 function OpenTask({ task, fresh }: { task: Task; /** Loaded since the page opened, not from the cache. */ fresh: boolean }) {
+  const { search } = useLocation()
+  const requestLink = taskRequestLink(search)
   const [opened, setOpened] = useState(() => layoutFor(task.id, task.layout))
   // Shown from the cache first: if another device changed it since, it opens again as that left it. Only
   // now, not later: a page in use never changes under you.
@@ -154,7 +161,7 @@ function OpenTask({ task, fresh }: { task: Task; /** Loaded since the page opene
     const latest = layoutFor(task.id, task.layout)
     if (latest.elsewhere && latest.savedAt > opened.savedAt) setOpened(latest)
   }
-  return <TaskView key={opened.savedAt} task={task} saved={opened.layout} />
+  return <TaskView key={`${opened.savedAt}:${requestLink ? search : ''}`} task={task} saved={opened.layout} requestLink={requestLink} />
 }
 
 /** Below this width the task's header takes two rows. */
@@ -179,14 +186,14 @@ const readSidebar = (): { open: boolean; tab: SidebarTab } => {
   }
 }
 
-function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
+function TaskView({ task, saved, requestLink }: { task: Task; saved: TaskLayout | null; requestLink: TaskRequestLink | null }) {
   const { sidebarCollapsed } = useOutletContext<ShellContext>()
   const queryClient = useQueryClient()
   const location = useLocation()
   const find = (location.state as FindState | null)?.find
   // A search result is in the chat, whatever was open. The desktop app has no editor or browser to come back to.
   const elsewhere = desktop && (saved?.view === 'editor' || saved?.view === 'browser')
-  const [view, setView] = useState<View>(find || elsewhere ? 'chat' : (saved?.view ?? 'chat'))
+  const [view, setView] = useState<View>(find || requestLink || elsewhere ? 'chat' : (saved?.view ?? 'chat'))
   /** The editor stays mounted once opened, so switching to chat never drops unsaved edits. */
   const [editorOpened, setEditorOpened] = useState(view === 'editor')
   /**
@@ -337,9 +344,9 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
     })
   const createChat = useCreateChat(task.id)
   const closeChat = useCloseChat(task.id)
-  const [chatId, setChatId] = useState(() =>
-    saved?.chatId && task.chats.some((c) => c.id === saved.chatId) ? saved.chatId : task.chats[0]?.id,
-  )
+  const initialChatId = requestLink?.chatId ?? saved?.chatId
+  const [chatId, setChatId] = useState(() => task.chats.find((chat) => chat.id === initialChatId)?.id ?? task.chats[0]?.id)
+  const [dismissedRequestLink, dismissRequestLink] = useState(false)
   // The tab shown last: kept for the moment a picked one isn't in the task yet (a new tab, a frame
   // before it's added), instead of jumping to the first tab and back.
   const [shownId, setShownId] = useState(chatId)
@@ -423,6 +430,7 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
   const emptyAgent = chat && !messages.length && !steering[chat.id]?.length && agentOf(harness).id ? agentOf(harness) : null
   const running = chat?.status === 'RUNNING'
   const [access, setAccess] = useAccessMode()
+  const settings = useSettings()
   const refreshTask = useRefreshTask(task.id)
   const replyToAgent = useReplyToAgent(task.id)
   const lastReply = messages.findLast((m) => m.role === 'AGENT')
@@ -452,6 +460,7 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
   }, [task.chats])
 
   const selectChat = (id: string) => {
+    dismissRequestLink(true)
     setChatId(id)
     nearBottom.current = true
     showView('chat')
@@ -568,7 +577,8 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
   // The marks go with the chat they're in.
   useEffect(() => () => clearWordHighlights(), [chat?.id])
 
-  const submit = async () => {
+  /** `now`: the agent drops what it's doing for it, instead of getting to it at its next step. */
+  const submit = async (now = false) => {
     const text = prompt.trim()
     const target = chat?.id
     const files = await attachments.take()
@@ -588,6 +598,7 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
         attachments: files.payload.length ? files.payload : undefined,
         attachmentInfo: files.info,
         steerId,
+        now: (now && !!steerId) || undefined,
       })
       // It started a run of its own instead (the agent had just finished): the conversation has it.
       settle(sent.steered)
@@ -599,14 +610,29 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
     }
   }
 
+  // An effort the model doesn't take (picked for another model) becomes the model's own default.
+  const { efforts, defaultEffort } = effortChoices(agentInfo, model)
+  const sentEffort = !effort || efforts.includes(effort) ? effort : defaultEffort
+  // While a follow-up is typed, its sandbox is woken and its agent started. At work, both are up.
+  const canPrepare = settings.data?.prepareAhead && chat && !running && !unsaved(chat.id) && !task.archived && !send.isPending
+  usePrepareMessage(
+    task.id,
+    chat?.id ?? '',
+    prompt,
+    canPrepare ? { chatId: chat.id, model, effort: sentEffort, access, agentCredentialId: pick.harness } : null,
+  )
+
   const sendPrompt = async (
     text: string,
-    files: { attachments?: AttachmentPayload[]; reuseAttachments?: string[]; attachmentInfo?: AttachmentInfo[]; steerId?: string },
+    files: {
+      attachments?: AttachmentPayload[]
+      reuseAttachments?: string[]
+      attachmentInfo?: AttachmentInfo[]
+      steerId?: string
+      now?: boolean
+    },
   ) => {
     nearBottom.current = true
-    // An effort the model doesn't take (picked for another model) becomes the model's own default.
-    const { efforts, defaultEffort } = effortChoices(agentInfo, model)
-    const sentEffort = !effort || efforts.includes(effort) ? effort : defaultEffort
     return send.mutateAsync({
       prompt: text,
       model,
@@ -648,6 +674,16 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
               onCloseBrowser={closeBrowserTab}
               onNewBrowser={newBrowserTab}
             />
+            {task.slackOrigin && (
+              <a
+                className="self-start px-3 pb-1 text-xs text-fg-muted hover:text-foreground hover:underline"
+                href={task.slackOrigin.url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {task.slackOrigin.connected ? 'Open in Slack' : 'Open Slack origin (disconnected)'}
+              </a>
+            )}
             <div className="flex min-h-0 flex-1">
               {editorOpened && (
                 <div data-shortcut-area="editor" className={`min-h-0 min-w-0 flex-1 ${view === 'editor' ? '' : 'hidden'}`}>
@@ -767,23 +803,29 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
                           This task's sandbox was cleaned up after going unused. Your work is saved, and your next message restores it.
                         </p>
                       )}
-                      {chat && lastReply?.status === 'RUNNING' && (
+                      {((requestLink && !dismissedRequestLink) || (chat && lastReply?.status === 'RUNNING')) && (
                         <LiveRequestCard
                           stream={stream}
-                          fallbackRun={lastReply.run}
-                          onReply={(requestId, reply) =>
-                            replyToAgent.mutateAsync({ chatId: chat.id, requestId, reply }).catch((error: unknown) => {
+                          fallbackRun={lastReply?.status === 'RUNNING' ? lastReply.run : null}
+                          liveMessageId={liveMessageId}
+                          chatId={chat?.id}
+                          focusLink={dismissedRequestLink ? null : requestLink}
+                          onDismiss={() => dismissRequestLink(true)}
+                          onReply={(runId, requestId, reply) => {
+                            if (!chat) return Promise.resolve()
+                            return replyToAgent.mutateAsync({ chatId: chat.id, runId, requestId, reply }).catch((error: unknown) => {
                               toast.error("Couldn't answer the agent", { description: apiErrorMessage(error) })
                               throw error
                             })
-                          }
+                          }}
                         />
                       )}
                       <Composer
                         key={chat?.id}
                         value={prompt}
                         onChange={setPrompt}
-                        onSubmit={submit}
+                        onSubmit={() => void submit()}
+                        onSendNow={running ? () => void submit(true) : undefined}
                         pending={send.isPending}
                         onStop={running ? stopRun : undefined}
                         stopping={stop.isPending}
@@ -973,6 +1015,8 @@ function TaskHeader({
   onCloseBrowser: (id: string) => void
   onNewBrowser: () => void
 }) {
+  /** Under the title: its repo, if it has one. */
+  const from = task.repoFullName || EMPTY_PROJECT
   const pullRequests = (task.sandbox?.repos ?? []).flatMap((repo) =>
     repo.pullRequestUrl ? [{ repo: repo.fullName, url: repo.pullRequestUrl }] : [],
   )
@@ -1133,9 +1177,9 @@ function TaskHeader({
         <>
           <div className="flex h-12 items-center gap-1">
             <MenuButton />
-            <div className="min-w-0 flex-1 px-1" title={`${task.title}\n${task.repoFullName}`}>
+            <div className="min-w-0 flex-1 px-1" title={`${task.title}\n${from}`}>
               <h1 className="truncate text-sm leading-5 font-medium tracking-[-0.01em]">{task.title}</h1>
-              <p className="truncate text-[12px] leading-4 text-fg-subtle">{task.repoFullName}</p>
+              <p className="truncate text-[12px] leading-4 text-fg-subtle">{from}</p>
             </div>
             {pullRequestLinks}
             {sidebarButton}
@@ -1153,10 +1197,7 @@ function TaskHeader({
       ) : (
         <>
           <div className="flex min-w-0 flex-1 items-center gap-3">
-            <h1
-              className="max-w-[40%] min-w-0 shrink-0 truncate text-sm font-medium tracking-[-0.01em]"
-              title={`${task.title}\n${task.repoFullName}`}
-            >
+            <h1 className="max-w-[40%] min-w-0 shrink-0 truncate text-sm font-medium tracking-[-0.01em]" title={`${task.title}\n${from}`}>
               {task.title}
             </h1>
             {viewTabs}
@@ -1222,6 +1263,7 @@ const UserMessage = memo(function UserMessage({ taskId, message }: { taskId: str
             {open ? 'Show less' : 'Show more'}
           </button>
         )}
+        {message.slackContext && <SlackQuotes context={message.slackContext} />}
         {/* On hover (always, on touch): when it was sent, and copy it. */}
         <div className="flex h-[30px] items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 touch:opacity-100">
           <time
@@ -1258,19 +1300,45 @@ function PendingSteerBubble({ taskId, item, stream }: { taskId: string; item: Pe
 function LiveRequestCard({
   stream,
   fallbackRun,
+  liveMessageId,
+  chatId,
+  focusLink,
+  onDismiss,
   onReply,
 }: {
   stream: LiveStream
   fallbackRun: RunState | null
-  onReply: (requestId: string, reply: RequestReply) => Promise<unknown>
+  liveMessageId: string | undefined
+  chatId: string | undefined
+  focusLink: TaskRequestLink | null
+  onDismiss: () => void
+  onReply: (runId: string, requestId: string, reply: RequestReply) => Promise<unknown>
 }) {
-  const waiting = useLivePart(stream, (live) => {
-    const run = live ?? fallbackRun
-    return run?.status === 'running' ? run.waiting : EMPTY_WAITING
-  })
-  const first = waiting[0]
-  if (!first) return null
-  return <RequestCard key={first.id} request={first} more={waiting.length - 1} onReply={(reply) => onReply(first.id, reply)} />
+  const live = useLivePart(stream, (run) => run)
+  const run = live ?? fallbackRun
+  const waiting = run?.status === 'running' ? run.waiting : EMPTY_WAITING
+  const request = focusLink ? linkedTaskRequest(focusLink, chatId, run) : waiting[0]
+  if (focusLink && !request) {
+    const loading = !live && !fallbackRun && chatId === focusLink.chatId && liveMessageId === focusLink.runId
+    return (
+      <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-surface px-3 py-2 text-sm">
+        <span role="status">{loading ? 'Looking for the linked request…' : 'The linked request is no longer pending.'}</span>
+        <Button size="sm" variant="ghost" onClick={onDismiss}>
+          Back to chat
+        </Button>
+      </div>
+    )
+  }
+  if (!run || !request) return null
+  return (
+    <RequestCard
+      key={`${run.id}:${request.id}`}
+      request={request}
+      focusRequest={Boolean(focusLink)}
+      more={waiting.length - 1}
+      onReply={(reply) => onReply(run.id, request.id, reply)}
+    />
+  )
 }
 
 const AgentMessage = memo(function AgentMessage({ taskId, message, stream }: { taskId: string; message: TaskMessage; stream: LiveStream }) {

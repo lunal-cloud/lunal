@@ -31,6 +31,9 @@ export class GitHubError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly retryAfterMs?: number,
+    /** What was wrong with each field, where GitHub says so ("name already exists on this account"). */
+    readonly details: string[] = [],
   ) {
     super(message)
     this.name = 'GitHubError'
@@ -51,8 +54,21 @@ export const githubRequest = async <T>(path: string, token: string, options: { m
     signal: AbortSignal.timeout(TIMEOUT_MS),
   })
   if (!response.ok) {
-    const payload = (await response.json().catch(() => null)) as { message?: string } | null
-    throw new GitHubError(response.status, payload?.message ?? response.statusText)
+    const payload = (await response.json().catch(() => null)) as { message?: string; errors?: unknown } | null
+    const retryAfter = response.headers.get('retry-after')
+    const reset = response.headers.get('x-ratelimit-remaining') === '0' ? response.headers.get('x-ratelimit-reset') : null
+    const delay = retryAfter ? Number(retryAfter) * 1000 : reset ? Number(reset) * 1000 - Date.now() : undefined
+    const errors: unknown[] = Array.isArray(payload?.errors) ? payload.errors : []
+    const details = errors.flatMap((error) => {
+      const message = typeof error === 'string' ? error : (error as { message?: unknown } | null)?.message
+      return typeof message === 'string' ? [message] : []
+    })
+    throw new GitHubError(
+      response.status,
+      payload?.message ?? response.statusText,
+      delay !== undefined && Number.isFinite(delay) ? Math.max(0, delay) : undefined,
+      details,
+    )
   }
   return (response.status === 204 ? undefined : await response.json()) as T
 }
@@ -68,6 +84,29 @@ const appJwt = () => {
   // iat is backdated to tolerate clock drift, as GitHub recommends.
   const data = `${encode({ alg: 'RS256', typ: 'JWT' })}.${encode({ iat: now - 60, exp: now + 540, iss: clientId })}`
   return `${data}.${sign('RSA-SHA256', Buffer.from(data), signingKey).toString('base64url')}`
+}
+
+/** What the app, or an installation of it, may do: "contents" → "write". */
+export type GitHubPermissions = Record<string, string | undefined>
+
+/** Whether these let the app make repos: GitHub's permission for just that, or Administration, which includes it. */
+export const allowsRepoCreation = (permissions: GitHubPermissions | undefined) =>
+  permissions?.repository_creation === 'write' || permissions?.administration === 'write'
+
+const APP_PERMISSIONS_MS = 10 * 60_000
+let appPermissions: { at: number; permissions: GitHubPermissions } | undefined
+
+/**
+ * Whether the app asks for the permission to make repos. Accounts that installed
+ * it before it did have to approve that first; one that never asks has nothing
+ * to approve. Read from GitHub, and kept for ten minutes.
+ */
+export const appAsksForRepoCreation = async () => {
+  if (!appPermissions || Date.now() - appPermissions.at > APP_PERMISSIONS_MS) {
+    const { permissions } = await githubRequest<{ permissions: GitHubPermissions }>('/app', appJwt())
+    appPermissions = { at: Date.now(), permissions }
+  }
+  return allowsRepoCreation(appPermissions.permissions)
 }
 
 export const getRepoInstallationId = async (owner: string, repo: string) =>

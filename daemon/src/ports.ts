@@ -1,4 +1,5 @@
 import { DAEMON_PATH, DAEMON_SOCKET_PATH, previewClose } from '@lunal/shared'
+import { headStart } from './head-start.ts'
 import { holdBack } from './hold-back.ts'
 import * as p from './params.ts'
 import { MethodError, type Rpc } from './rpc.ts'
@@ -104,14 +105,18 @@ const openLink = (coreUrl: string, token: string) =>
 const join = (socket: WebSocket, link: WebSocket, early: (string | ArrayBuffer)[]) => {
   linkedSockets++
   const sent = holdBack(socket, () => (link.readyState === WebSocket.OPEN ? link.bufferedAmount : 0))
+  const start = headStart((data) => socket.send(data))
   const send = (data: string | ArrayBuffer) => {
     if (link.readyState !== WebSocket.OPEN) return
+    start.heard(data)
     link.send(data)
     sent()
   }
   for (const data of early.splice(0)) send(data)
   socket.onmessage = (event) => send(event.data as string | ArrayBuffer)
-  link.onmessage = (event) => socket.readyState === WebSocket.OPEN && socket.send(event.data as string | ArrayBuffer)
+  link.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
+    if (socket.readyState === WebSocket.OPEN && start.passes(data)) socket.send(data)
+  }
   link.onclose = () => socket.close()
   socket.onclose = (event) => {
     linkedSockets--

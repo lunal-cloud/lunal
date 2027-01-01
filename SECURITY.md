@@ -35,14 +35,14 @@ Test against your own account and your own install. Don't access other users' da
 - **Credential exposure:** agent logins, API keys, GitHub tokens or `CREDENTIALS_ENCRYPTION_KEY` leaking into logs, responses, the browser, another sandbox, or a process that shouldn't have them.
 - **Core availability:** a single request, or code in a user's own sandbox, that crashes core or exhausts its memory or CPU for everyone (for example through the preview gateway, WebSocket upgrades, search and replace, or daemon messages).
 - **Web app:** XSS, CSRF, clickjacking, open redirects, or anything that makes the app approve agent actions the user didn't approve.
-- **Webhooks:** forging or replaying Clerk, GitHub or Polar webhooks.
+- **Webhooks:** forging or replaying Clerk, GitHub, Polar or Tiun webhooks.
 - **The daemon protocol:** a sandbox or daemon getting core to act outside that sandbox's own task and user.
 - **Supply chain:** weaknesses in the GitHub Actions workflows, the published sandbox image, daemon binaries, or the `lunal-cli` package on npm.
 
 ### Out of scope
 
 - What an agent does inside your own sandbox. Running arbitrary code there is the product; it becomes a vulnerability only if it reaches outside that sandbox or your account.
-- Vulnerabilities in a sandbox provider (E2B, Modal, Daytona, Vercel and others), in Clerk, GitHub or Polar, or in the agent CLIs themselves. Report those to the vendor. Tell us too if Lunal's use of them makes it worse.
+- Vulnerabilities in a sandbox provider (E2B, Modal, Daytona, Vercel and others), in Clerk, GitHub, Polar or Tiun, or in the agent CLIs themselves. Report those to the vendor. Tell us too if Lunal's use of them makes it worse.
 - Self-hosted installs that are misconfigured, out of date, or exposed differently from the [self-hosting guide](SELF_HOSTING.md).
 - Attacks that need physical access, a compromised device or browser extension, or a stolen session.
 - Volumetric denial of service, rate limiting without a demonstrated impact, and social engineering.

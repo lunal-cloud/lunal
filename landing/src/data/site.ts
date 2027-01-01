@@ -16,6 +16,7 @@ export const repo = 'lunal-cloud/lunal'
 export const github = `https://github.com/${repo}`
 export const discord = 'https://discord.gg/3jJSy3HWX9'
 export const x = 'https://x.com/uselunal'
+export const appStore = 'https://apps.apple.com/in/app/lunal-cloud-coding-agents/id6853563014'
 export const instagram = 'https://www.instagram.com/uselunal'
 export const facebook = 'https://www.facebook.com/profile.php?id=61597937787655'
 export const linkedin = 'https://www.linkedin.com/company/uselunal/'
@@ -34,22 +35,28 @@ export const home = '/'
 export const changelog = '/changelog/'
 export const pricing = '/pricing/'
 export const students = '/students/'
+export const download = '/download/'
 export const terms = '/terms/'
 export const privacy = '/privacy/'
 export const refund = '/refund/'
+export const deleteAccount = '/delete-account/'
 // The core API. The pricing page reads the live Self-host price from it.
 export const api = import.meta.env.PUBLIC_API_URL || 'https://api.lunal.cloud/api'
 
 // Buying: the button checks Clerk's session (the same instance as the app, so
 // the sign-in is shared across lunal.cloud). Signed out goes to the app's login
-// and back; signed in goes straight to Polar's checkout. The key is public, as
-// in web/.env.production.
+// and back; signed in goes to the checkout for their country (Tiun's or
+// Polar's). The key is public, as in web/.env.production.
 export const clerkKey = import.meta.env.PUBLIC_CLERK_PUBLISHABLE_KEY || 'pk_live_Y2xlcmsubHVuYWwuY2xvdWQk'
 // Set it when the app's VITE_CLERK_PROXY_URL is, to the same address, or the sign-in isn't shared.
 export const clerkProxyUrl = import.meta.env.PUBLIC_CLERK_PROXY_URL || ''
 
+// PostHog's write-only project key, public like the ones above: counts visits,
+// on lunal.cloud only (scripts/analytics.ts). The app uses the same one.
+export const posthogKey = 'phc_osS9w9NuVrAVq6nFFrwWpxBqa7admMZHaBMUQbkth8BG'
+
 // The Self-host price the page is built with, in cents: the charged price
-// (Polar's) and the crossed-out one (the database's selfhost.originalCents).
+// (Polar's or Tiun's) and the crossed-out one (the database's selfhost.originalCents).
 // The page swaps in the live pair from the API when it answers.
 export const selfHostPrice = { amount: 499, currency: 'usd', original: 4999 }
 
@@ -79,7 +86,7 @@ export const faq = [
   },
   {
     q: 'Which agents and sandboxes can I use?',
-    a: '22 sandbox providers and 13+ coding agents, including Claude Code, Codex and Gemini. Nearly every other agent works too, through the ACP Registry.',
+    a: '23 sandbox providers and 13+ coding agents, including Claude Code, Codex and Gemini. Nearly every other agent works too, through the ACP Registry.',
   },
   {
     q: 'Do I pay Lunal for my agents and sandboxes?',
@@ -108,7 +115,9 @@ export const faq = [
 ]
 
 export const nav = [
+  { label: 'Agents', href: `${home}#agents` },
   { label: 'Features', href: `${home}#features` },
   { label: 'Pricing', href: pricing },
+  { label: 'Students', href: students },
   { label: 'Changelog', href: changelog },
 ]

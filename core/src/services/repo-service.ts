@@ -4,7 +4,7 @@ import { badRequest, HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { callSandbox } from './daemon-service.js'
 import { splitRepoEnvKey } from './environment-service.js'
-import { BRANCH_PATTERN, getRepoAccess, type RepoAccess, type RepoRef } from './github-service.js'
+import { BRANCH_PATTERN, commitAuthor, getRepoAccess, type RepoAccess, type RepoRef } from './github-service.js'
 import { getSandbox } from './sandbox-service.js'
 
 /*
@@ -18,6 +18,8 @@ import { getSandbox } from './sandbox-service.js'
 export const GIT_AUTH = `git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $GIT_AUTH"`
 const GIT_TIMEOUT_MS = 5 * 60_000
 const MARKER = '__LUNAL_RESULT__'
+const STALE = '__LUNAL_STALE__'
+const NEWER = '__LUNAL_NEWER__'
 /** Where clones go in a sandbox. */
 const WORKSPACE = '$HOME/workspace'
 
@@ -40,9 +42,12 @@ const resultLine = (stdout: string) =>
     ?.slice(MARKER.length)
     .trim()
 
-/** A repo cloned into a sandbox. */
+/** A repo in a sandbox: cloned from GitHub, or an empty project's own. */
 export interface SandboxRepo {
+  /** owner/name, or PROJECT_NAME for an empty project. */
   fullName: string
+  /** An empty project: made in the sandbox, on no GitHub repo, so all of it is saved with the task's work. */
+  local?: true
   /** The branch the work started from, and that pull requests target. */
   baseBranch: string
   /** The work branch. */
@@ -94,25 +99,74 @@ export const workBranchName = (prefix: string | null, message: string | undefine
   return BRANCH_PATTERN.test(named) ? named : `${DEFAULT_BRANCH_PREFIX}${sandboxId.slice(-10)}`
 }
 
+/** Repos' older commits on their way into a sandbox, by sandbox: git can't fetch twice at once in one repo. */
+const histories = new Map<string, Promise<void>>()
+
+/** Ends once the sandbox's repos have their whole history, or it couldn't be fetched. */
+export const historyFetched = (sandboxId: string) => histories.get(sandboxId) ?? Promise.resolve()
+
+/** Whether it's still on its way. */
+export const historyUnderWay = (sandboxId: string) => histories.has(sandboxId)
+
+/**
+ * Fetches what a clone of the latest commit left out: the commits before it,
+ * the other branches and the tags. Then it's as a whole clone would be.
+ */
+export const historyScript = (path: string, defaultBranch: string) =>
+  [
+    'set -e',
+    `cd ${quote(path)}`,
+    '[ -f "$(git rev-parse --git-path shallow)" ] || exit 0',
+    `${GIT_AUTH} fetch --quiet --unshallow origin`,
+    `git remote set-head origin ${quote(defaultBranch)}`,
+  ].join('\n')
+
+/** Fetches it for each repo, while the agent works. One that fails twice stays without: git can still fetch it later. */
+const fetchHistory = (userId: string, sandboxId: string, repos: { path: string; access: RepoAccess }[]) => {
+  const job = Promise.all(
+    repos.map(async ({ path, access }) => {
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const result = await callSandbox(
+          userId,
+          sandboxId,
+          'exec',
+          { command: historyScript(path, access.defaultBranch), env: authEnv(access), timeoutMs: GIT_TIMEOUT_MS },
+          { timeoutMs: GIT_TIMEOUT_MS + 10_000 },
+        ).catch((error: unknown) => ({ exitCode: 1, stdout: '', stderr: error instanceof Error ? error.message : String(error) }))
+        if (result.exitCode === 0) return
+        console.warn('[repo] history not fetched', sandboxId, access.fullName, tail(result.stderr || result.stdout, 200))
+      }
+    }),
+  ).then(() => {
+    if (histories.get(sandboxId) === job) histories.delete(sandboxId)
+  })
+  histories.set(sandboxId, job)
+}
+
 /**
  * Gets each repo into the sandbox on a fresh work branch from its base: a
  * clone, or where one is there already, the latest base checked out over it.
- * Records the repos on the sandbox.
+ * Records the repos on the sandbox. A clone starts with the latest commit
+ * only, which is all the agent needs to begin; the rest follows on its own.
+ *
+ * In a machine set up before (`keep`) the files its setup changed stay. Where
+ * the latest commits don't go with them, the repo is cloned anew and setup
+ * counts as not run. `keep` is told of each repo that isn't as it was: with
+ * newer commits, or cloned anew ("stale").
  */
 export const prepareRepos = async (
   userId: string,
   sandboxId: string,
   repos: RepoRef[],
   /** onBase: the agent works on each repo's base branch itself (pushes go straight to it); else a branch named from the first message. */
-  options: { onBase?: boolean; firstMessage?: string } = {},
+  options: { onBase?: boolean; firstMessage?: string; keep?: (change: 'newer' | 'stale') => unknown } = {},
 ) => {
   const sandbox = await getSandbox(userId, sandboxId)
   const user = options.onBase ? null : await prisma.user.findUnique({ where: { id: userId }, select: { branchPrefix: true } })
   const newBranch = options.onBase ? null : workBranchName(user?.branchPrefix ?? null, options.firstMessage, sandbox.id)
   const folders = repoFolders(repos.map((repo) => repo.fullName))
-  const prepared: SandboxRepo[] = []
-
-  for (const [i, repo] of repos.entries()) {
+  await historyFetched(sandboxId)
+  const prepare = async (repo: RepoRef, i: number) => {
     if (repo.baseBranch && !BRANCH_PATTERN.test(repo.baseBranch)) throw badRequest('invalid_branch', 'Invalid branch name.')
     const access = await getRepoAccess(userId, repo.fullName, 'pull')
     const base = repo.baseBranch || access.defaultBranch
@@ -122,13 +176,25 @@ export const prepareRepos = async (
       'set -e',
       `command -v git >/dev/null 2>&1 || { echo "git not found in this sandbox." >&2; exit 127; }`,
       `mkdir -p "${WORKSPACE}" && cd "${WORKSPACE}"`,
+      ...(options.keep
+        ? [
+            `was=$(git -C ${folder} rev-parse HEAD 2>/dev/null || true)`,
+            `if [ -d ${folder}/.git ] && ! (cd ${folder} && ${GIT_AUTH} fetch --quiet origin ${quote(base)} && git checkout --quiet -B ${quote(workBranch)} FETCH_HEAD); then`,
+            `  rm -rf ${folder} "$HOME/.lunal/setup"`,
+            `  echo ${STALE}`,
+            `elif [ "$was" != "$(git -C ${folder} rev-parse HEAD 2>/dev/null || true)" ]; then echo ${NEWER}; fi`,
+          ]
+        : []),
       `if [ -d ${folder}/.git ]; then`,
       `  cd ${folder}`,
-      `  ${GIT_AUTH} fetch --quiet origin ${quote(base)}`,
-      `  git checkout --quiet -f -B ${quote(workBranch)} FETCH_HEAD`,
+      ...(options.keep
+        ? []
+        : [`  ${GIT_AUTH} fetch --quiet origin ${quote(base)}`, `  git checkout --quiet -f -B ${quote(workBranch)} FETCH_HEAD`]),
       'else',
-      `  ${GIT_AUTH} clone --quiet --branch ${quote(base)} ${quote(`https://github.com/${access.fullName}.git`)} ${folder}`,
+      `  ${GIT_AUTH} clone --quiet --depth 1 --branch ${quote(base)} ${quote(`https://github.com/${access.fullName}.git`)} ${folder}`,
       `  cd ${folder}`,
+      // --depth clones the one branch: fetches from here on get them all, as in any clone.
+      "  git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'",
       ...(newBranch ? [`  git checkout --quiet -b ${quote(workBranch)}`] : []),
       'fi',
       `git config user.name ${quote(access.author.name)}`,
@@ -147,12 +213,108 @@ export const prepareRepos = async (
     if (result.exitCode !== 0 || !path) {
       throw new HttpError(422, 'clone_failed', `Couldn't clone ${access.fullName}: ${tail(result.stderr || result.stdout)}`)
     }
-    prepared.push({ fullName: access.fullName, baseBranch: base, branch: workBranch, path, pullRequestUrl: null })
+    if (options.keep && result.stdout.includes(STALE)) options.keep('stale')
+    else if (options.keep && result.stdout.includes(NEWER)) options.keep('newer')
+    const prepared: SandboxRepo = { fullName: access.fullName, baseBranch: base, branch: workBranch, path, pullRequestUrl: null }
+    return { prepared, access }
   }
+
+  // Side by side, each in its own folder. All are waited for before one's failure is told: the next
+  // message tries again, and must not find a clone still being written.
+  const results = await Promise.allSettled(repos.map(prepare))
+  const done = results.map((result) => {
+    if (result.status === 'rejected') throw result.reason
+    return result.value
+  })
+  const prepared = done.map((repo) => repo.prepared)
+  fetchHistory(
+    userId,
+    sandboxId,
+    done.map(({ prepared: { path }, access }) => ({ path, access })),
+  )
 
   return prisma.sandbox.update({
     where: { id: sandboxId },
     data: { repos: prepared as unknown as Prisma.InputJsonValue, repoPath: workPath(prepared.map((repo) => repo.path)) },
+  })
+}
+
+/** Puts clones that are on their base branch on a work branch, where they are. */
+export const startWorkBranch = async (userId: string, sandbox: Sandbox, firstMessage: string) => {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { branchPrefix: true } })
+  const branch = workBranchName(user?.branchPrefix ?? null, firstMessage, sandbox.id)
+  const repos = sandboxRepos(sandbox).map((repo) => ({ ...repo, branch }))
+  const command = ['set -e', ...repos.map((repo) => `git -C ${quote(repo.path)} checkout --quiet -b ${quote(branch)}`)].join('\n')
+  const result = await callSandbox(userId, sandbox.id, 'exec', { command, timeoutMs: 30_000 }, { timeoutMs: 40_000 })
+  if (result.exitCode !== 0) throw new HttpError(422, 'branch_failed', `Couldn't start ${branch}: ${tail(result.stderr || result.stdout)}`)
+  return prisma.sandbox.update({ where: { id: sandbox.id }, data: { repos: repos as unknown as Prisma.InputJsonValue } })
+}
+
+/** What an empty project is called: its folder, and its name where a repo's would be. */
+export const PROJECT_NAME = 'project'
+const PROJECT_BRANCH = 'main'
+
+/**
+ * What git leaves out of an empty project, which starts without a .gitignore:
+ * folders that are always installed or built again, never written by hand.
+ */
+const PROJECT_IGNORED = ['node_modules', '.venv', 'venv', '__pycache__', '.next', '.nuxt', '.svelte-kit', '.turbo', '.expo', '.gradle']
+
+/** Makes the folder it runs in a git repo with nothing in it yet, unless it is one. */
+export const projectInit = [
+  `[ -e .git ] || { git init --quiet . && git symbolic-ref HEAD refs/heads/${PROJECT_BRANCH}; }`,
+  'EXCLUDE=$(git rev-parse --git-path info/exclude)',
+  'mkdir -p "$(dirname "$EXCLUDE")"',
+  `for f in ${PROJECT_IGNORED.map((name) => quote(`${name}/`)).join(' ')}; do grep -qxF "$f" "$EXCLUDE" 2>/dev/null || echo "$f" >> "$EXCLUDE"; done`,
+]
+
+/**
+ * Gives it a first, empty commit where it has none, for changes to be told
+ * apart from. Made without the index, so what's staged stays staged.
+ */
+export const projectFirstCommit =
+  'git rev-parse -q --verify HEAD >/dev/null || git update-ref HEAD "$(git -c user.name=Lunal -c user.email=noreply@lunal.invalid commit-tree "$(git hash-object -w -t tree /dev/null)" -m "Initial commit")"'
+
+/** Who commits in an empty project are by, where nothing says so yet: the user's GitHub account if it's connected. */
+export const projectAuthor = async (userId: string) => {
+  const author = (await commitAuthor(userId)) ?? { name: 'Lunal', email: 'noreply@lunal.invalid' }
+  return [
+    `git config --local user.name >/dev/null || git config user.name ${quote(author.name)}`,
+    `git config --local user.email >/dev/null || git config user.email ${quote(author.email)}`,
+  ]
+}
+
+/**
+ * Gets an empty project into the sandbox: a folder where repos go, with git in
+ * it, so files, changes and saving work as they do for a clone. Records it on
+ * the sandbox.
+ */
+export const prepareProject = async (userId: string, sandboxId: string) => {
+  const script = [
+    'set -e',
+    `command -v git >/dev/null 2>&1 || { echo "git not found in this sandbox." >&2; exit 127; }`,
+    `mkdir -p "${WORKSPACE}/${PROJECT_NAME}" && cd "${WORKSPACE}/${PROJECT_NAME}"`,
+    ...projectInit,
+    projectFirstCommit,
+    ...(await projectAuthor(userId)),
+    `echo "${MARKER}$(pwd)"`,
+  ].join('\n')
+  const result = await callSandbox(userId, sandboxId, 'exec', { command: script, timeoutMs: 30_000 }, { timeoutMs: 40_000 })
+  const path = resultLine(result.stdout)
+  if (result.exitCode !== 0 || !path) {
+    throw new HttpError(422, 'project_failed', `Couldn't make the project: ${tail(result.stderr || result.stdout)}`)
+  }
+  const project: SandboxRepo = {
+    fullName: PROJECT_NAME,
+    local: true,
+    baseBranch: PROJECT_BRANCH,
+    branch: PROJECT_BRANCH,
+    path,
+    pullRequestUrl: null,
+  }
+  return prisma.sandbox.update({
+    where: { id: sandboxId },
+    data: { repos: [project] as unknown as Prisma.InputJsonValue, repoPath: path },
   })
 }
 

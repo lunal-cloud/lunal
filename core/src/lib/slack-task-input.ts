@@ -2,16 +2,48 @@ import { z } from 'zod'
 
 const id = z.string().regex(/^[A-Z][A-Z0-9]{1,63}$/)
 const ts = z.string().regex(/^\d{1,16}\.\d{1,16}$/)
-const message = z.object({
+const slackAuthor = z.object({ id: id.optional(), name: z.string().max(200).optional(), bot: z.boolean().optional() })
+
+export const slackMessage = z.object({
+  deleted_ts: ts.optional(),
+  user: z
+    .union([id, z.literal('')])
+    .nullish()
+    .transform((value) => value || undefined),
+  username: z.string().max(200).optional(),
+  bot_profile: z.object({ name: z.string().max(200).optional() }).nullish(),
   ts,
   thread_ts: ts.optional(),
   text: z.string().max(40_000).default(''),
   bot_id: z.string().optional(),
   subtype: z.string().optional(),
   files: z.array(z.unknown()).max(50).optional(),
-  blocks: z.array(z.unknown()).max(100).optional(),
-  attachments: z.array(z.unknown()).max(50).optional(),
+  blocks: z
+    .array(z.unknown())
+    .nullish()
+    .transform((value) => value?.slice(0, 100)),
+  attachments: z
+    .array(z.unknown())
+    .nullish()
+    .transform((value) => value?.slice(0, 50)),
 })
+
+export const redactSlackPrivateValues = (text: string) =>
+  text
+    .replace(/\bhttps?:\/\/(?:files\.slack\.com|slack-files\.com)\/[^\s<>"|)]+/gi, '[private Slack file URL]')
+    .replace(/\bxox[a-z0-9]+-[a-zA-Z0-9-]{8,}/g, '[Slack credential]')
+
+export const slackFileCandidate = z.object({
+  id: z.string().regex(/^F[A-Z0-9]{1,63}$/),
+  name: z.string().trim().min(1).max(255),
+})
+export type SlackFileCandidate = z.infer<typeof slackFileCandidate>
+
+export const slackFileCandidates = (files: unknown[] = []) =>
+  files.flatMap((value) => {
+    const parsed = slackFileCandidate.safeParse(value)
+    return parsed.success ? [{ ...parsed.data, name: redactSlackPrivateValues(parsed.data.name) }] : []
+  })
 
 export const slackTaskInput = z.object({
   teamId: id,
@@ -20,11 +52,17 @@ export const slackTaskInput = z.object({
   userId: id,
   sourceTs: ts,
   rootTs: ts,
-  source: z.enum(['mention', 'dm', 'shortcut']),
+  source: z.enum(['mention', 'dm', 'shortcut', 'thread_control']),
   text: z.string().max(40_000),
   isDm: z.boolean(),
+  files: z.array(slackFileCandidate).max(50).optional(),
   hasAttachments: z.boolean().optional(),
+  restartBindingId: z
+    .string()
+    .regex(/^c[a-z0-9]{20,31}$/)
+    .optional(),
   unreadableContent: z.boolean().optional(),
+  sourceAuthor: slackAuthor.optional(),
 })
 
 export type SlackTaskInput = z.infer<typeof slackTaskInput>
@@ -48,7 +86,7 @@ const taskEvent = z.object({
   team_id: id,
   api_app_id: id,
   is_ext_shared_channel: z.boolean().optional(),
-  event: message.extend({
+  event: slackMessage.extend({
     type: z.enum(['app_mention', 'message']),
     channel: id,
     user: id,
@@ -164,7 +202,7 @@ const collectAttachmentText = (attachment: unknown, out: string[]) => {
   }
 }
 
-const extractSlackMessageText = (msg: z.infer<typeof message>): { text: string; unreadableContent?: boolean } => {
+export const extractSlackMessageText = (msg: z.infer<typeof slackMessage>): { text: string; unreadableContent?: boolean } => {
   const plain = slackPlainText(msg.text).trim()
   const hadRichPayload = Boolean(msg.blocks?.length || msg.attachments?.length)
   const isBotMessage = Boolean(msg.bot_id) || msg.subtype === 'bot_message'
@@ -204,11 +242,27 @@ export const normalizeSlackTaskEvent = (payload: unknown): SlackTaskInput | null
     sourceTs: event.ts,
     rootTs: event.thread_ts ?? event.ts,
     source: isDm ? 'dm' : 'mention',
-    text: event.text,
+    text: redactSlackPrivateValues(event.text),
     isDm,
-    ...(hasAttachments && { hasAttachments: true }),
+    ...(hasAttachments && { hasAttachments: true, files: slackFileCandidates(event.files) }),
   }
 }
+
+const requestId = z.string().uuid()
+const reviewReference = z.string().regex(/^[0-9a-f-]{36}:\d{1,9}$/i)
+
+export const slackReviewReference = (id: string, version: number) => `${id}:${version}`
+export const parseSlackReviewReference = (value: string) => {
+  const [id = '', version = '0'] = value.split(':')
+  return { id, version: Number(version) }
+}
+
+export const THREAD_ACTIONS = ['lunal_follow_up', 'lunal_stop', 'lunal_mute', 'lunal_unmute', 'lunal_disconnect'] as const
+export type SlackThreadAction = (typeof THREAD_ACTIONS)[number]
+const threadAction = z.object({
+  action_id: z.enum(THREAD_ACTIONS),
+  value: z.string().regex(/^c[a-z0-9]{20,31}:\d{1,9}(?::c[a-z0-9]{20,31})?$/),
+})
 
 const interaction = z.discriminatedUnion('type', [
   z.object({
@@ -219,7 +273,7 @@ const interaction = z.discriminatedUnion('type', [
     user: z.object({ id, team_id: id.optional() }),
     channel: z.object({ id }),
     trigger_id: z.string().min(1).max(256),
-    message,
+    message: slackMessage,
   }),
   z.object({
     type: z.literal('block_actions'),
@@ -227,29 +281,68 @@ const interaction = z.discriminatedUnion('type', [
     api_app_id: id.optional(),
     user: z.object({ id, team_id: id.optional() }),
     trigger_id: z.string().min(1).max(256),
-    actions: z.tuple([z.object({ action_id: z.literal('lunal_choose_route'), value: z.string().uuid() })]),
+    view: z.object({ id, hash: z.string().optional() }).optional(),
+    channel: z.object({ id }).optional(),
+    container: z.object({ message_ts: ts.optional(), channel_id: id.optional() }).optional(),
+    actions: z.tuple([
+      z.union([
+        z.object({ action_id: z.enum(['lunal_choose_route', 'lunal_answer_question']), value: requestId }),
+        threadAction,
+        z.object({
+          action_id: z.enum(['lunal_retry_context', 'lunal_retry_files', 'lunal_continue_with_files']),
+          value: reviewReference,
+        }),
+      ]),
+    ]),
   }),
   z.object({
     type: z.literal('view_submission'),
     team: z.object({ id }),
     api_app_id: id.optional(),
     user: z.object({ id, team_id: id.optional() }),
-    view: z.object({
-      callback_id: z.literal('lunal_start_task'),
-      private_metadata: z.string().uuid(),
-      state: z.object({
-        values: z.record(
-          z.string(),
-          z.record(
+    view: z.discriminatedUnion('callback_id', [
+      z.object({
+        callback_id: z.literal('lunal_start_task'),
+        private_metadata: z.union([requestId, reviewReference]),
+        state: z.object({
+          values: z.record(
             z.string(),
-            z.object({
-              value: z.string().nullish(),
-              selected_option: z.object({ value: z.string() }).nullish(),
-            }),
+            z.record(
+              z.string(),
+              z.object({
+                value: z.string().nullish(),
+                selected_option: z.object({ value: z.string() }).nullish(),
+                selected_options: z
+                  .array(z.object({ value: z.string() }))
+                  .max(10)
+                  .optional(),
+              }),
+            ),
           ),
-        ),
+        }),
       }),
-    }),
+      z.object({
+        callback_id: z.literal('lunal_answer_question'),
+        id,
+        private_metadata: requestId,
+        state: z.object({
+          values: z.object({
+            answer: z
+              .object({
+                value: z.object({
+                  value: z.string().max(20_000).nullish(),
+                  selected_option: z.object({ value: z.string().max(3) }).nullish(),
+                  selected_options: z
+                    .array(z.object({ value: z.string().max(3) }))
+                    .max(50)
+                    .nullish(),
+                }),
+              })
+              .optional(),
+          }),
+        }),
+      }),
+    ]),
   }),
 ])
 
@@ -259,6 +352,12 @@ export const parseSlackTaskInteraction = (payload: unknown) => {
   const input = result.data
   return input.user.team_id && input.user.team_id !== input.team.id ? null : input
 }
+
+export const slackMessageAuthor = (message: z.infer<typeof slackMessage>) => ({
+  id: message.user,
+  name: message.bot_profile?.name ?? message.username,
+  bot: Boolean(message.bot_id) || message.subtype === 'bot_message',
+})
 
 export const normalizeSlackShortcut = (
   input: Extract<NonNullable<ReturnType<typeof parseSlackTaskInteraction>>, { type: 'message_action' }>,
@@ -272,9 +371,11 @@ export const normalizeSlackShortcut = (
     channelId: input.channel.id,
     sourceTs: input.message.ts,
     rootTs: input.message.thread_ts ?? input.message.ts,
-    text: extracted.text,
+    text: redactSlackPrivateValues(extracted.text),
     ...(extracted.unreadableContent && { unreadableContent: true }),
     isDm: input.channel.id.startsWith('D'),
     source: 'shortcut',
+    sourceAuthor: slackMessageAuthor(input.message),
+    ...(input.message.files?.length && { hasAttachments: true, files: slackFileCandidates(input.message.files) }),
   }
 }

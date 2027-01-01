@@ -1,6 +1,8 @@
 import type { GitHubConnection } from '../generated/prisma/client.js'
 import { decrypt, encrypt, signState, verifyState } from '../lib/crypto.js'
 import {
+  allowsRepoCreation,
+  appAsksForRepoCreation,
   authorizeUrl,
   createRepoToken,
   exchangeOAuthCode,
@@ -11,10 +13,11 @@ import {
   installUrl,
   refreshUserToken,
   revokeUserGrant,
+  type GitHubPermissions,
   type UserTokenSet,
 } from '../lib/github.js'
 import { errorReason } from '../lib/error-reason.js'
-import { badRequest, conflict, HttpError, notFoundError } from '../lib/http-error.js'
+import { badRequest, conflict, forbidden, HttpError, notFoundError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 
 const secretContext = (userId: string) => `github-connection:${userId}`
@@ -54,7 +57,7 @@ const getConnection = (userId: string) => prisma.gitHubConnection.findUnique({ w
  * tokens are single-use, so a concurrent request may have refreshed first;
  * on failure we re-read and use whatever that request stored.
  */
-const userToken = async (userId: string): Promise<string> => {
+export const userToken = async (userId: string): Promise<string> => {
   const connection = await getConnection(userId)
   if (!connection) throw conflict('github_not_connected', 'Connect GitHub first.')
 
@@ -81,7 +84,22 @@ interface GitHubInstallation {
   id: number
   html_url: string
   repository_selection: 'all' | 'selected'
-  account: { login: string; avatar_url: string; type: string } | null
+  permissions?: GitHubPermissions
+  account: { id: number; login: string; avatar_url: string; type: string } | null
+}
+
+/**
+ * Whether new repos can be made where the app is installed: "ready", or once the
+ * permission for it is approved on GitHub. Never on someone else's own account,
+ * which is listed too for people they share a repo with.
+ */
+export type RepoCreation = 'ready' | 'needs_approval' | 'unavailable'
+
+const repoCreation = (installation: GitHubInstallation, githubUserId: number, asked: boolean): RepoCreation => {
+  const { account } = installation
+  if (!account || (account.type !== 'Organization' && account.id !== githubUserId)) return 'unavailable'
+  if (allowsRepoCreation(installation.permissions)) return 'ready'
+  return asked ? 'needs_approval' : 'unavailable'
 }
 
 export const getGitHubStatus = async (userId: string) => {
@@ -96,6 +114,8 @@ export const getGitHubStatus = async (userId: string) => {
     const { installations } = await github(() =>
       githubRequest<{ installations: GitHubInstallation[] }>('/user/installations?per_page=100', token),
     )
+    // Only a part of the page: without an answer, new repos just aren't offered.
+    const asked = installations.length > 0 && (await appAsksForRepoCreation().catch(() => false))
     return {
       configured: true as const,
       connected: true as const,
@@ -107,6 +127,7 @@ export const getGitHubStatus = async (userId: string) => {
         type: installation.account?.type ?? 'User',
         repositorySelection: installation.repository_selection,
         settingsUrl: installation.html_url,
+        repoCreation: repoCreation(installation, connection.githubUserId, asked),
       })),
       ...urls,
     }
@@ -165,6 +186,14 @@ interface GitHubRepo {
   permissions?: { pull: boolean; push: boolean }
 }
 
+const toRepoDto = (repo: GitHubRepo) => ({
+  fullName: repo.full_name,
+  private: repo.private,
+  defaultBranch: repo.default_branch,
+  pushedAt: repo.pushed_at,
+  canPush: repo.permissions?.push ?? false,
+})
+
 /** Repos both the user and the app can reach, most recently pushed first. */
 export const listRepos = async (userId: string) => {
   const token = await userToken(userId)
@@ -183,14 +212,58 @@ export const listRepos = async (userId: string) => {
   return pages
     .flatMap((page) => page.repositories)
     .sort((a, b) => (b.pushed_at ?? '').localeCompare(a.pushed_at ?? ''))
-    .map((repo) => ({
-      fullName: repo.full_name,
-      private: repo.private,
-      defaultBranch: repo.default_branch,
-      pushedAt: repo.pushed_at,
-      canPush: repo.permissions?.push ?? false,
-    }))
+    .map(toRepoDto)
 }
+
+/**
+ * Makes a repo on GitHub as the user, in their account or an organization the
+ * app is installed on. The app reaches the repos it makes, also where it was
+ * given only some. It starts with a README: a repo with no commit has no branch
+ * for a task to start from.
+ */
+export const createRepo = async (userId: string, input: { owner: string; name: string; private: boolean }) => {
+  const token = await userToken(userId)
+  const connection = (await getConnection(userId))!
+  const { installations } = await github(() =>
+    githubRequest<{ installations: GitHubInstallation[] }>('/user/installations?per_page=100', token),
+  )
+  const installation = installations.find((i) => i.account?.login.toLowerCase() === input.owner.toLowerCase())
+  if (!installation?.account) throw notFoundError(`The GitHub App isn't installed on ${input.owner}.`)
+  const owner = installation.account.login
+  // Asked or not makes no difference here: it isn't allowed yet either way.
+  if (repoCreation(installation, connection.githubUserId, true) !== 'ready') {
+    throw forbidden('github_repo_creation_not_allowed', `The GitHub App isn't allowed to create repositories in ${owner} yet.`)
+  }
+
+  try {
+    const repo = await githubRequest<GitHubRepo>(
+      installation.account.type === 'Organization' ? `/orgs/${encodeURIComponent(owner)}/repos` : '/user/repos',
+      token,
+      { method: 'POST', body: { name: input.name, private: input.private, auto_init: true } },
+    )
+    return { ...toRepoDto(repo), canPush: true }
+  } catch (error) {
+    if (error instanceof GitHubError) {
+      if (error.status === 422) {
+        if (error.details.some((detail) => /already exists/i.test(detail))) {
+          throw conflict('github_repo_exists', `${owner}/${input.name} already exists.`)
+        }
+        // An organization's own rules (no public repos, say), in GitHub's words.
+        throw badRequest('github_invalid_request', (error.details.join(' ') || error.message).slice(0, 300))
+      }
+      if ((error.status === 403 && !/rate limit/i.test(error.message)) || error.status === 404) {
+        throw forbidden(
+          'github_repo_creation_refused',
+          `GitHub didn't let you create a repository in ${owner}. You may not have the rights to.`,
+        )
+      }
+    }
+    return toHttpError(error)
+  }
+}
+
+/** A new repo's name. GitHub takes the same characters, and not these two names. */
+export const REPO_NAME_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/
 
 export const REPO_PATTERN = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/
 
@@ -213,6 +286,18 @@ export interface RepoAccess {
   token: string
   /** Commit identity: the user's GitHub noreply address. */
   author: { name: string; email: string }
+}
+
+/** Who the user's commits are by: their GitHub account, with its noreply address. */
+const authorOf = (connection: { login: string; githubUserId: number }) => ({
+  name: connection.login,
+  email: `${connection.githubUserId}+${connection.login}@users.noreply.github.com`,
+})
+
+/** The same, or null while GitHub isn't connected. */
+export const commitAuthor = async (userId: string) => {
+  const connection = await getConnection(userId)
+  return connection && authorOf(connection)
 }
 
 /**
@@ -241,10 +326,7 @@ export const getRepoAccess = async (userId: string, fullName: string, need: 'pul
     defaultBranch: repo.default_branch,
     canPush,
     token: repoToken,
-    author: {
-      name: connection.login,
-      email: `${connection.githubUserId}+${connection.login}@users.noreply.github.com`,
-    },
+    author: authorOf(connection),
   }
 }
 

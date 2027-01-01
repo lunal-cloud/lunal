@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { FaGithub } from 'react-icons/fa'
-import { IconAdd, IconBranch, IconChevronRight, IconLayers } from '@/icons'
+import { IconAdd, IconBranch, IconChevronRight, IconFolder, IconLayers } from '@/icons'
 import { EmptyState, PageHeader } from '@/components/ui/Card'
 import { cardClass } from '@/components/settings/SettingsFrame'
 import { buttonClass } from '@/components/ui/classes'
 import SearchField, { NoMatches } from '@/components/ui/SearchField'
 import { cx } from '@/components/ui/cx'
-import { useEnvironments, type Environment } from '@/hooks/useEnvironments'
+import { isEmptyProject, startsFrom, useEnvironments, type Environment } from '@/hooks/useEnvironments'
 import { useEnvironmentsBase } from '@/hooks/useEnvironmentsBase'
 
 /** What it has beyond its repos, in a few words: "Scripts · 12 variables". */
@@ -93,8 +93,8 @@ export default function EnvironmentsPage() {
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium">{environment.name}</p>
                         <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12.5px] text-fg-muted [&>svg]:size-3 [&>svg]:shrink-0">
-                          <FaGithub />
-                          <span className="truncate">{environment.repos.map((repo) => repo.fullName).join(', ')}</span>
+                          {isEmptyProject(environment) ? <IconFolder /> : <FaGithub />}
+                          <span className="truncate">{startsFrom(environment)}</span>
                           {/* The branch shows for a single repo; with several, they're on the environment's page. */}
                           {environment.repos.length === 1 && environment.repos[0]!.baseBranch && (
                             <>

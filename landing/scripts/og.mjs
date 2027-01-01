@@ -16,6 +16,9 @@ const { agents } = await import(pathToFileURL(join(landing, 'src/lib/marks.ts'))
 const font = pathToFileURL(join(landing, 'node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')).href
 const logo = `data:image/png;base64,${readFileSync(join(landing, 'public/logo.png')).toString('base64')}`
 
+// The hero's painted ceiling, a little stronger than on the page so it still shows in a small preview.
+const ceiling = pathToFileURL(join(landing, 'src/assets/ceiling.webp')).href
+
 // A plain charcoal, a step lighter than the page's dark mode.
 const c = { bg: '#131315', ink: '#ededed', text: '#c8c8cc', muted: '#8b8b92', surface: '#1c1c1f', border: '#2d2d32' }
 
@@ -34,6 +37,7 @@ const html = `<!doctype html>
 html, body { width: 1200px; height: 630px; overflow: hidden; }
 body { font-family: Inter, sans-serif; background: ${c.bg}; color: ${c.ink}; -webkit-font-smoothing: antialiased;
   display: flex; flex-direction: column; justify-content: center; padding-left: 214px; }
+body::before { content: ''; position: absolute; inset: 0; z-index: -1; background: url(${ceiling}) top / cover; opacity: 0.2; }
 .lockup { display: flex; align-items: center; gap: 36px; }
 .lockup img { width: 168px; height: 168px; border-radius: 40px; }
 .lockup span { font-size: 196px; line-height: 1; font-weight: 700; letter-spacing: -0.055em; margin-top: -12px; }

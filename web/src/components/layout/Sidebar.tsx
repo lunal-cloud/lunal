@@ -60,7 +60,7 @@ import { useSidebarThreads } from '@/lib/sidebarThreads'
 import { shortAge } from '@/lib/time'
 import { toast } from '@/lib/toast'
 import BetaTag from '@/components/shared/BetaTag'
-import { ONBOARDING_STEPS, ONBOARDING_STEP_LABELS, useOnboardingSteps } from '@/hooks/useOnboarding'
+import { ONBOARDING_STEP_LABELS, useOnboardingSteps } from '@/hooks/useOnboarding'
 
 /** Sidebar rows: a wash on hover, a raised white row when active. */
 const rowClass = (active: boolean) =>
@@ -836,12 +836,12 @@ function OnboardingCard({ onNavigate }: { onNavigate?: () => void }) {
       <span className="flex items-center justify-between gap-2">
         <span className="text-[13px] font-medium">Finish onboarding</span>
         <span className="text-[12px] text-fg-subtle tabular-nums">
-          {steps.count} of {steps.total}
+          {steps.count} of {steps.steps.length}
         </span>
       </span>
       {/* Each step, a check once it's done. */}
       <span className="mt-2.5 flex flex-col gap-2">
-        {ONBOARDING_STEPS.map((id) => (
+        {steps.steps.map((id) => (
           <span key={id} className="flex items-center gap-2 text-[12.5px]">
             {steps.done[id] ? (
               <span className="grid size-4 shrink-0 place-items-center rounded-full bg-success-soft text-success">

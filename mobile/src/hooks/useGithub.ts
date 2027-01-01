@@ -8,6 +8,8 @@ export interface GithubInstallation {
   type: string
   repositorySelection: 'all' | 'selected'
   settingsUrl: string
+  /** Whether new repos can be made there: now, once its owner approves the permission on GitHub, or not at all. */
+  repoCreation?: 'ready' | 'needs_approval' | 'unavailable'
 }
 
 export type GithubStatus =
@@ -70,6 +72,27 @@ export const useRepoBranches = (repo: string | null) =>
     enabled: !!repo,
     staleTime: 60_000,
   })
+
+/** Where a new repo can go: accounts ready for one first, then those that have to approve it. None: it isn't offered. */
+export const repoOwners = (status: GithubStatus | undefined) => {
+  const all = status?.configured && status.connected && !status.needsReconnect ? status.installations : []
+  return [...all.filter((i) => i.repoCreation === 'ready'), ...all.filter((i) => i.repoCreation === 'needs_approval')]
+}
+
+/** What GitHub takes as a repo's name. */
+export const REPO_NAME = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/
+
+/** Makes a repo on GitHub. It's in the list at once, with its one branch. */
+export const useCreateRepo = () => {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { owner: string; name: string; private: boolean }) => api.post<GithubRepo>('/github/repos', input),
+    onSuccess: (repo) => {
+      queryClient.setQueryData<GithubRepo[]>(REPOS_KEY, (repos) => repos && [repo, ...repos.filter((r) => r.fullName !== repo.fullName)])
+      queryClient.setQueryData(['github-branches', repo.fullName], { defaultBranch: repo.defaultBranch, branches: [repo.defaultBranch] })
+    },
+  })
+}
 
 export const useCompleteGithubConnection = () => {
   const queryClient = useQueryClient()

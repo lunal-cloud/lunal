@@ -45,7 +45,7 @@ const schema = z
 
     /**
      * Payments on or off. false hides the Self-host plan and lets anyone start
-     * tasks, even with Polar's keys set (for local development).
+     * tasks, even with Polar's or Tiun's keys set (for local development).
      */
     BILLING_ENABLED: z
       .enum(['true', 'false', '1', '0'])
@@ -53,8 +53,10 @@ const schema = z
       .transform((value) => value === 'true' || value === '1'),
 
     /**
-     * Polar payments for the Self-host license. Without all three, billing is off
-     * and anyone can start tasks (a server run for yourself needs no license).
+     * Payments for the Self-host license, through Polar, Tiun or both. With both,
+     * Tiun sells in the countries it covers (lib/tiun-countries.ts) and Polar
+     * everywhere else. With neither, billing is off and anyone can start tasks
+     * (a server run for yourself needs no license). Each needs all three of its values.
      */
     POLAR_ACCESS_TOKEN: z.string().trim().min(1).optional(),
     /** The webhook endpoint's secret, for /api/webhooks/polar. */
@@ -63,6 +65,56 @@ const schema = z
     POLAR_SELFHOST_PRODUCT_ID: z.string().trim().min(1).optional(),
     /** Polar's sandbox (test payments) or production. */
     POLAR_SERVER: z.enum(['sandbox', 'production']).default('sandbox'),
+    /** Tiun's server key (API & Webhook → API Keys in its dashboard). A secret. */
+    TIUN_API_KEY: z.string().trim().min(1).optional(),
+    /** The checkout snippet's id (public: the app loads checkout with it). */
+    TIUN_SNIPPET_ID: z.string().trim().min(1).optional(),
+    /** The Self-host license: a one-time product in Tiun (p-live-… or p-test-…). */
+    TIUN_SELFHOST_PRODUCT_ID: z.string().trim().min(1).optional(),
+    /** Tiun's sandbox (test payments) instead of live. Its key, snippet and product are separate. */
+    TIUN_SANDBOX: z
+      .enum(['true', 'false', '1', '0'])
+      .default('false')
+      .transform((value) => value === 'true' || value === '1'),
+
+    /** The iOS app's bundle ID: whose Apple sign-ins and purchases these are. */
+    APPLE_BUNDLE_ID: z.string().trim().min(1).default('cloud.lunal.app'),
+    /**
+     * The Sign in with Apple key, to end that sign-in when an account is
+     * deleted (Apple asks for it). All three or none; without them it's left.
+     */
+    APPLE_TEAM_ID: z.string().trim().min(1).optional(),
+    APPLE_KEY_ID: z.string().trim().min(1).optional(),
+    /** The .p8 file's contents. `\\n` escapes are accepted for single-line env files. */
+    APPLE_PRIVATE_KEY: z
+      .string()
+      .transform((key) => key.replaceAll('\\n', '\n'))
+      .optional(),
+    /** The app's number in App Store Connect ("Apple ID"). Set: the Self-host plan can be bought in the iOS app, while billing is on. */
+    APPLE_APP_ID: z.coerce.number().int().positive().optional(),
+    /** The Self-host plan in App Store Connect: a non-consumable in-app purchase. */
+    APPLE_SELFHOST_PRODUCT_ID: z.string().trim().min(1).default('cloud.lunal.app.selfhost'),
+
+    /** The Android app's package name: whose Google Play purchases these are. */
+    GOOGLE_PLAY_PACKAGE: z.string().trim().min(1).default('cloud.lunal.app'),
+    /**
+     * A Google service account's JSON key, on one line, let into Play Console.
+     * Set: the Self-host plan can be bought in the Android app, while billing is on.
+     */
+    GOOGLE_PLAY_SERVICE_ACCOUNT: z
+      .string()
+      .transform((json, ctx) => {
+        try {
+          return JSON.parse(json) as unknown
+        } catch {
+          ctx.addIssue({ code: 'custom', message: 'must be the JSON key file’s contents' })
+          return z.NEVER
+        }
+      })
+      .pipe(z.object({ client_email: z.string().min(1), private_key: z.string().min(1) }))
+      .optional(),
+    /** The Self-host plan in Play Console: a one-time product. */
+    GOOGLE_PLAY_SELFHOST_PRODUCT_ID: z.string().trim().min(1).default('cloud.lunal.app.selfhost'),
 
     /** Frontend origins allowed by CORS and accepted as the token's `azp` claim. */
     WEB_ORIGINS: csv.default(['http://localhost:3000']),
@@ -124,6 +176,13 @@ const schema = z
     R2_SECRET_ACCESS_KEY: z.string().min(1).optional(),
     R2_BUCKET: z.string().min(1).optional(),
     /**
+     * Resend, for the emails Lunal sends itself (a student's free year). Both
+     * or neither; without them none are sent. Sign-in codes come from Clerk.
+     */
+    RESEND_API_KEY: z.string().trim().startsWith('re_').optional(),
+    /** Who they're from, on a domain verified in Resend: `Lunal <students@example.com>`. */
+    EMAIL_FROM: z.string().trim().includes('@').optional(),
+    /**
      * For working on the daemon: a folder of binaries built here (daemon/dist), which sandboxes
      * then download from this server instead of the published ones.
      */
@@ -163,11 +222,22 @@ const schema = z
   )
   .refine(
     (value) => {
+      const set = [value.APPLE_TEAM_ID, value.APPLE_KEY_ID, value.APPLE_PRIVATE_KEY]
+      return set.every(Boolean) || !set.some(Boolean)
+    },
+    { message: 'Set all of APPLE_TEAM_ID, APPLE_KEY_ID and APPLE_PRIVATE_KEY, or none.', path: ['APPLE_KEY_ID'] },
+  )
+  .refine(
+    (value) => {
       const set = [value.R2_ACCOUNT_ID, value.R2_ACCESS_KEY_ID, value.R2_SECRET_ACCESS_KEY, value.R2_BUCKET]
       return set.every(Boolean) || !set.some(Boolean)
     },
     { message: 'Set all of R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET, or none.', path: ['R2_BUCKET'] },
   )
+  .refine((value) => Boolean(value.RESEND_API_KEY) === Boolean(value.EMAIL_FROM), {
+    message: 'Set both RESEND_API_KEY and EMAIL_FROM, or neither.',
+    path: ['EMAIL_FROM'],
+  })
   .refine(
     (value) => {
       const set = [value.SLACK_CLIENT_ID, value.SLACK_CLIENT_SECRET, value.SLACK_SIGNING_SECRET]

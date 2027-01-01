@@ -30,6 +30,9 @@ model User {
   sandboxIdleMinutes         Int       @default(15)
   /// Days a paused sandbox is kept after its last activity before it's deleted.
   sandboxDeleteDays          Int       @default(7)
+  /// Lunal may use their sandbox provider before a task asks for it, for tasks to start faster:
+  /// saving a set-up machine per environment, and starting a sandbox while a task is typed.
+  prepareAhead               Boolean   @default(true)
   /// New-task defaults: the agent key (harness), its model and effort. Null = the first key / the agent's default.
   defaultAgentCredentialId   String?
   defaultModel               String?
@@ -47,12 +50,18 @@ model User {
   keybindings                Json?
   /// What new work branches start with, before a name from the task's first message ("lunal/add-search-ab12cd"). Null = "lunal/"; "" = none.
   branchPrefix               String?
+  /// The Tiun account that bought the Self-host license (Tiun has its own sign-in), for buyers in the countries Tiun sells to. One Tiun purchase licenses one user. Null = not bought there, or refunded.
+  tiunUserId                 String?   @unique
   /// Polar's customer for this user (checkout sets its external id to the user's id).
   polarCustomerId            String?   @unique
   /// When the Self-host license was bought. Null = not bought, or refunded. Starting tasks needs it.
   selfHostLicensedAt         DateTime?
   /// The Polar order that bought it, so a refund of that order takes it back.
   selfHostOrderId            String?   @unique
+  /// The App Store purchase that bought it, when that's how: one purchase is one account's. Cleared when Apple refunds it.
+  appleTransactionId         String?   @unique
+  /// The same for a Google Play purchase: its purchase token.
+  googlePurchaseToken        String?   @unique
   /// A verified student has the Self-host plan free until then. Null = never verified, or taken back. The records are in StudentVerification.
   studentUntil               DateTime?
   /// Where they last signed in from, as Clerk resolves it from the session's IP (the IP itself isn't kept): country and city names ("India", "Faridabad").
@@ -80,8 +89,21 @@ model User {
   slackAuditActions        SlackAdminAuditEvent[]  @relation("SlackAuditActor")
   slackAuditTargets        SlackAdminAuditEvent[]  @relation("SlackAuditTarget")
   slackTaskBindings       SlackTaskBinding[]
+  pushDevices             PushDevice[]
 
   @@index([email])
+}
+
+/// A phone told when an agent finishes. It's one account's at a time: whoever signed in on it last.
+model PushDevice {
+  /// Expo's push token ("ExponentPushToken[…]").
+  token     String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
 }
 
 /// Processed Clerk (Svix) webhook deliveries, for idempotency.
@@ -201,6 +223,9 @@ model Sandbox {
   /// Generation of the sandbox's daemon and git-helper tokens (lib/crypto.ts).
   /// Bumped to revoke every token issued for it, and on each daemon restart.
   tokenVersion  Int                @default(0)
+  /// Why Lunal made it for no task (services/spare-sandboxes.ts): "snapshot", an environment's setup
+  /// is saved from it; "warm", it waits for the task being typed. Null = a task's, or made by its owner.
+  purpose       String?
   createdAt     DateTime           @default(now())
   updatedAt     DateTime           @updatedAt
   terminatedAt  DateTime?
@@ -212,6 +237,7 @@ model Sandbox {
   @@index([userId, status])
   @@index([credentialId, status])
   @@index([pauseWhenIdle, status, lastActiveAt])
+  @@index([purpose, status])
 }
 
 /// A user's linked GitHub account, via our GitHub App's user authorization.
@@ -340,30 +366,32 @@ model TaskChat {
 }
 
 model TaskMessage {
-  id          String           @id @default(cuid())
-  taskId      String
-  task        Task             @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  chatId      String
-  chat        TaskChat         @relation(fields: [chatId], references: [id], onDelete: Cascade)
-  role        MessageRole
-  status      MessageStatus    @default(DONE)
+  id           String           @id @default(cuid())
+  taskId       String
+  task         Task             @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  chatId       String
+  chat         TaskChat         @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  role         MessageRole
+  status       MessageStatus    @default(DONE)
   /// Prompt, or the agent's final message.
-  content     String           @default("")
+  content      String           @default("")
+  /// Slack quotes and source identifiers, kept apart from the requester’s prompt.
+  slackContext Json?
   /// What the run is doing right now (starting sandbox, cloning, ...). RUNNING only.
-  phase       String?
+  phase        String?
   /// The CLI's raw event stream, truncated. Agent messages only.
-  output      String?
+  output       String?
   /// What the agent did (text, tool calls), from before runs had the agent stream. Agent messages only.
-  steps       Json?
+  steps        Json?
   /// The agent's run (a RunState from @lunal/shared): its steps, requests and
   /// usage, saved a few times a second while RUNNING. Agent messages only.
-  run         Json?
-  error       String?
-  durationMs  Int?
+  run          Json?
+  error        String?
+  durationMs   Int?
   /// Files sent with a prompt (pictures, documents): a USER message's, or on an
   /// AGENT message, those sent to steer its run (named by its steer steps).
-  attachments TaskAttachment[]
-  createdAt   DateTime         @default(now())
+  attachments  TaskAttachment[]
+  createdAt    DateTime         @default(now())
 
   @@index([taskId, createdAt])
   @@index([chatId, createdAt])
@@ -412,6 +440,9 @@ model Environment {
   /// Each task works on a branch of its own (named with the user's branch prefix). Off: the agent
   /// works on the base branch itself and pushes straight to it.
   newBranchPerTask Boolean @default(false)
+  /// The agent starts while the setup and update scripts still run, and is told how to wait for
+  /// them. Off: it starts once they're done.
+  startDuringSetup Boolean @default(false)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -432,7 +463,7 @@ enum EnvironmentSnapshotStatus {
 
 /// A machine with the environment set up (repo cloned, setup script run),
 /// saved by the sandbox provider in the user's own account. One per
-/// environment and sandbox key; new task sandboxes start from it.
+/// environment, sandbox key and machine size; new task sandboxes start from it.
 model EnvironmentSnapshot {
   id            String                    @id @default(cuid())
   environmentId String
@@ -440,9 +471,14 @@ model EnvironmentSnapshot {
   credentialId  String
   credential    ProviderCredential        @relation(fields: [credentialId], references: [id], onDelete: Cascade)
   provider      String
+  /// The machine size it was saved at ("" = the default): most providers start it at that size only.
+  size          String                    @default("")
+  /// How the last build went, or is going. One being rebuilt is still used meanwhile.
   status        EnvironmentSnapshotStatus @default(BUILDING)
   /// The provider's id for the snapshot. Null until it's saved.
   externalId    String?
+  /// When that one was saved.
+  builtAt       DateTime?
   /// Fingerprint of what the snapshot was built from (repo, branch, setup script, env vars).
   /// A different one means the environment changed since: it's rebuilt.
   setupHash     String
@@ -456,7 +492,7 @@ model EnvironmentSnapshot {
   createdAt     DateTime                  @default(now())
   updatedAt     DateTime                  @updatedAt
 
-  @@unique([environmentId, credentialId])
+  @@unique([environmentId, credentialId, size])
   @@index([status, updatedAt])
 }
 
@@ -765,6 +801,9 @@ model SlackTaskRequest {
   input          Json
   versions       Json?
   choices        Json?
+  reviewVersion  Int               @default(0)
+  contextPreview Json?
+  fileReview     Json?
   expiresAt      DateTime
   claimedAt      DateTime?
 
@@ -772,14 +811,26 @@ model SlackTaskRequest {
   @@index([installationId, expiresAt])
 }
 
-/// One Lunal task per Slack conversation thread. The task ID is reserved before
-/// provisioning so concurrent starts cannot start separate sandboxes.
+/// One active Lunal task per Slack conversation thread. Disconnected rows retain their task origin.
 model SlackTaskBinding {
   id               String            @id @default(cuid())
   installationId   String
   installation     SlackInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
   channelId        String
   threadTs         String
+  /// Null after disconnect. The nullable unique key allows historical bindings for a thread.
+  activeThreadTs       String?
+  /// The Slack root of a disconnected task; threadTs then holds an inert unique key for older core versions.
+  disconnectedThreadTs String?
+  /// The original recipient for bot DMs. Older bindings verify it on first use.
+  slackOwnerUserId     String?
+  mutedAt          DateTime?
+  controlVersion   Int               @default(0)
+  cardTs           String?
+  /// Non-null while an initial Slack post needs an acknowledgement or reconciliation.
+  cardLeaseUntil   DateTime?
+  cardFingerprint  String?
+  sourceUrl        String?
   ownerId          String
   owner            User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   taskId           String            @unique
@@ -787,7 +838,67 @@ model SlackTaskBinding {
   chatId           String            @unique
   chat             TaskChat          @relation(fields: [chatId, taskId], references: [id, taskId], onDelete: Cascade)
   createdAt        DateTime          @default(now())
+  inputNotices     SlackInputNotice[]
+
+  pullRequests SlackPullRequest[]
 
   @@unique([installationId, channelId, threadTs])
+  @@unique([installationId, channelId, activeThreadTs])
+  @@index([installationId, channelId, disconnectedThreadTs, createdAt], map: "SlackTaskBinding_thread_history_idx")
   @@unique([chatId, taskId])
+}
+
+
+/// A private Slack notification and opaque action reference for one pending request.
+model SlackInputNotice {
+  id                 String           @id @default(uuid())
+  bindingId          String
+  binding            SlackTaskBinding @relation(fields: [bindingId], references: [id], onDelete: Cascade)
+  runId              String
+  requestId          String
+  requestFingerprint String
+  slackUserId        String
+  linkId             String
+  linkVersion        Int
+  createdAt          DateTime         @default(now())
+
+  @@unique([bindingId, runId, requestId, linkId, linkVersion], map: "SlackInputNotice_request_link_key")
+}
+
+/// Durable Slack operations. Finished inbound jobs retain only their deduplication receipt.
+model SlackDelivery {
+  key         String    @id
+  kind        String
+  scope       String
+  body        String?
+  revision    Int       @default(0)
+  attempts    Int       @default(0)
+  availableAt DateTime @default(now())
+  createdAt   DateTime  @default(now())
+  leaseUntil  DateTime?
+  leaseId     String?
+  finishedAt  DateTime?
+  result      String?
+
+  @@index([finishedAt, availableAt])
+  @@index([scope, finishedAt, createdAt])
+}
+
+/// A verified GitHub PR associated with one Slack thread, with a single Slack card.
+model SlackPullRequest {
+  id              String           @id @default(cuid())
+  bindingId       String
+  binding         SlackTaskBinding @relation(fields: [bindingId], references: [id], onDelete: Cascade)
+  repository      String
+  number          Int
+  headRepository  String
+  headBranch      String
+  cardTs          String?
+  postStartedAt   DateTime?
+  lastCheckedAt   DateTime?
+  cardFingerprint String?
+  terminal        Boolean          @default(false)
+  createdAt       DateTime         @default(now())
+
+  @@unique([bindingId, repository, number])
 }

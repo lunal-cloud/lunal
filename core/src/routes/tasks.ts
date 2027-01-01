@@ -1,5 +1,6 @@
 import { Router, type Request } from 'express'
 import { z } from 'zod'
+import { taskAttachments as attachments } from '../lib/task-attachments.js'
 import { requireAuth } from '../middleware/auth.js'
 import { SEARCH_QUERY_MAX, searchTasks } from '../services/task-search.js'
 import {
@@ -7,6 +8,7 @@ import {
   desktopAction,
   desktopScreenshot,
   readyScreen,
+  prepareDesktop,
   startDesktop,
   stopDesktop,
   type DesktopSession,
@@ -19,6 +21,7 @@ import { openPreview } from '../services/preview-service.js'
 import { listTaskTerminals } from '../services/terminal-service.js'
 import { BRANCH_PATTERN, REPO_PATTERN } from '../services/github-service.js'
 import { MACHINE_SIZES, SANDBOX_OSES } from '../sandbox/types.js'
+import { HttpError } from '../lib/http-error.js'
 import { contentTypeFor, isMediaType, MEDIA_TYPE_MAX } from '../lib/media-type.js'
 import { watchChat } from '../services/agent-run-service.js'
 import {
@@ -31,6 +34,8 @@ import {
   deleteTask,
   getTask,
   listTasks,
+  prepareMessage,
+  prepareTask,
   sendMessage,
   stopChat,
   toTaskDto,
@@ -48,28 +53,6 @@ const model = z.string().trim().max(128)
 const effort = z.string().trim().max(16)
 /** How much the agent may do without asking. */
 const access = z.enum(['full', 'confirm', 'plan'])
-/** Files sent with a prompt: up to 10, 5 MB each, 10 MB together (base64 is a third bigger). */
-const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
-const MAX_ATTACHMENTS_BYTES = 10 * 1024 * 1024
-const attachments = z
-  .array(
-    z.object({
-      name: z.string().trim().min(1).max(255),
-      // Empty means unknown (stored as application/octet-stream). Only spaces and tabs are trimmed: other
-      // characters around it (a line break, say) make it not a media type.
-      mime: z
-        .string()
-        .overwrite((mime) => mime.replace(/^[ \t]+|[ \t]+$/g, ''))
-        .max(MEDIA_TYPE_MAX)
-        .refine((mime) => mime === '' || isMediaType(mime), 'Invalid file type.'),
-      base64: z.string().max(Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4, 'Each file can be up to 5 MB.'),
-    }),
-  )
-  .max(10, 'Up to 10 files at a time.')
-  .refine(
-    (files) => files.reduce((sum, file) => sum + Math.floor((file.base64.length * 3) / 4), 0) <= MAX_ATTACHMENTS_BYTES,
-    'Files can be up to 10 MB together.',
-  )
 const chatParams = idParam.extend({ chatId: z.string().min(1).max(64) })
 
 tasksRouter.get('/', async (req, res) => {
@@ -123,6 +106,52 @@ tasksRouter.post('/', async (req, res) => {
   res.status(201).json({ data: toTaskDto(await createTask(req.user!.id, body, req.user)) })
 })
 
+/**
+ * A new task is being typed: starts getting its sandbox ready, for POST / with
+ * the same picks to take. Send it again now and then while they type. Only
+ * makes things quicker, so what's in the way of it isn't an error here.
+ */
+tasksRouter.post('/prepare', async (req, res) => {
+  const body = z
+    .object({
+      environmentId: z.string().min(1).max(64),
+      branch: z.string().regex(BRANCH_PATTERN, 'Invalid branch name.').optional(),
+      size: z.enum(MACHINE_SIZES).optional(),
+      os: z.enum(SANDBOX_OSES).optional(),
+      sandboxCredentialId: z.string().min(1).max(64).optional(),
+      agentCredentialId: z.string().min(1).max(64).optional(),
+    })
+    .parse(req.body)
+  const preparing = await prepareTask(req.user!.id, body, req.user!).catch((error: unknown) => {
+    if (error instanceof HttpError) return false
+    throw error
+  })
+  res.status(202).json({ data: { preparing } })
+})
+
+/**
+ * A message is being typed in a chat: wakes the task's sandbox and starts the
+ * chat's agent, with the picks the message would go with. Like /prepare, for
+ * a task that's there: send it again now and then while they type.
+ */
+tasksRouter.post('/:id/prepare', async (req, res) => {
+  const { id } = idParam.parse(req.params)
+  const body = z
+    .object({
+      chatId: z.string().min(1).max(64).optional(),
+      model: model.optional(),
+      effort: effort.optional(),
+      access: access.optional(),
+      agentCredentialId: z.string().min(1).max(64).optional(),
+    })
+    .parse(req.body ?? {})
+  const preparing = await prepareMessage(req.user!.id, id, body, req.user!).catch((error: unknown) => {
+    if (error instanceof HttpError) return false
+    throw error
+  })
+  res.status(202).json({ data: { preparing } })
+})
+
 tasksRouter.get('/:id', async (req, res) => {
   const { id } = idParam.parse(req.params)
   res.json({ data: toTaskDto(await getTask(req.user!.id, id)) })
@@ -164,9 +193,11 @@ tasksRouter.post('/:id/messages', async (req, res) => {
         .string()
         .regex(/^[A-Za-z0-9-]{8,64}$/)
         .optional(),
+      /** While that chat runs: its agent drops what it's doing for this, instead of getting to it at its next step. */
+      now: z.boolean().optional(),
     })
     .parse(req.body)
-  const { task, steered } = await sendMessage(req.user!.id, id, body)
+  const { task, steered } = await sendMessage(req.user!.id, id, body, req.user)
   // steered: it went to the chat's running agent (it shows in that run), not as a new prompt.
   res.status(201).json({ data: toTaskDto(task), steered })
 })
@@ -187,8 +218,10 @@ const requestReply = z.discriminatedUnion('kind', [
 /** Answers a permission or a question the agent is waiting on. */
 tasksRouter.post('/:id/chats/:chatId/reply', async (req, res) => {
   const { id, chatId } = chatParams.parse(req.params)
-  const body = z.object({ requestId: z.string().min(1).max(500), reply: requestReply }).parse(req.body)
-  await answerAgent(req.user!.id, id, chatId, body.requestId, body.reply)
+  const body = z
+    .object({ requestId: z.string().min(1).max(500), runId: z.string().min(1).max(100).optional(), reply: requestReply })
+    .parse(req.body)
+  await answerAgent(req.user!.id, id, chatId, body.requestId, body.reply, { runId: body.runId })
   res.status(204).end()
 })
 
@@ -327,11 +360,30 @@ const reachableDesktop = async (req: Request, session: DesktopSession) => {
   return { ...session, url, ...(directUrl && { directUrl }) }
 }
 
+/** Even, as its video needs. */
+const screenEdge = z
+  .number()
+  .int()
+  .min(200)
+  .max(7680)
+  .transform((edge) => edge - (edge % 2))
+const desktopSchema = z.object({
+  video: z.boolean().default(false),
+  size: z.object({ width: screenEdge, height: screenEdge }).optional(),
+})
+
 /** Starts the task's desktop and returns the link to its viewer. */
 tasksRouter.post('/:id/desktop', async (req, res) => {
   const { id } = idParam.parse(req.params)
-  const { video } = z.object({ video: z.boolean().default(false) }).parse(req.body ?? {})
-  res.json({ data: await reachableDesktop(req, await startDesktop(req.user!.id, id, { video })) })
+  res.json({ data: await reachableDesktop(req, await startDesktop(req.user!.id, id, desktopSchema.parse(req.body ?? {}))) })
+})
+
+/** Someone is looking at the desktop's page with it off: the same, to be there at once when it's turned on. Null when it isn't to be. */
+tasksRouter.post('/:id/desktop/prepare', async (req, res) => {
+  const { id } = idParam.parse(req.params)
+  const options = desktopSchema.extend({ wake: z.boolean().default(false) }).parse(req.body ?? {})
+  const session = await prepareDesktop(req.user!.id, id, req.user!, options)
+  res.json({ data: session && (await reachableDesktop(req, session)) })
 })
 
 /** A Windows sandbox's screen in Lunal's viewer, or null while it isn't ready. */

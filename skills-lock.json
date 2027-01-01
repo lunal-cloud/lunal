@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "tiun-sdk": {
+      "computedHash": "c7719d8f1494d6ee8cc6066f7dd9673c73d439fe5728a9b7f0fa7fbfecc4d7a2",
+      "source": "mcp.tiun.business",
+      "sourceType": "well-known",
+      "sourceUrl": "https://mcp.tiun.business",
+      "wellKnownDigest": "sha256:47bc7a868aeddcb3e48ec5c52e104306ecaa056d1fa51cf1ce2f907ccb943ea4"
+    }
+  },
+  "version": 2
+}

@@ -28,17 +28,25 @@ const Kbd = ({ children }: { children: string }) => (
 export default function RequestCard({
   request,
   more,
+  focusRequest = false,
   onReply,
 }: {
   request: UserRequest
   /** How many more wait after this one. */
   more: number
+  focusRequest?: boolean
   onReply: (reply: RequestReply) => Promise<unknown>
 }) {
   const [sending, setSending] = useState<string | null>(null)
   const [chosen, setChosen] = useState<string[]>([])
   const [text, setText] = useState('')
   const input = useRef<HTMLInputElement>(null)
+  const card = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!focusRequest || request.kind === 'text') return
+    card.current?.focus()
+  }, [focusRequest, request.kind])
 
   const send = (key: string, reply: RequestReply) => {
     if (sending) return
@@ -71,6 +79,8 @@ export default function RequestCard({
 
   return (
     <div
+      ref={card}
+      tabIndex={focusRequest ? -1 : undefined}
       className="mb-2 animate-fade-up rounded-2xl bg-surface p-3 shadow-card"
       role="alertdialog"
       aria-label="The agent is waiting for you"

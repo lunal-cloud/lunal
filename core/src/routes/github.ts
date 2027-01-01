@@ -1,7 +1,16 @@
 import { Router } from 'express'
+import rateLimit from 'express-rate-limit'
 import { z } from 'zod'
 import { requireAuth } from '../middleware/auth.js'
-import { completeGitHubConnection, disconnectGitHub, getGitHubStatus, listBranches, listRepos } from '../services/github-service.js'
+import {
+  completeGitHubConnection,
+  createRepo,
+  disconnectGitHub,
+  getGitHubStatus,
+  listBranches,
+  listRepos,
+  REPO_NAME_PATTERN,
+} from '../services/github-service.js'
 
 export const githubRouter = Router()
 githubRouter.use(requireAuth)
@@ -29,6 +38,22 @@ githubRouter.delete('/', async (req, res) => {
 githubRouter.get('/repos', async (req, res) => {
   res.json({ data: await listRepos(req.user!.id) })
 })
+
+/** Makes a repo on GitHub: in the user's account, or an organization the app is installed on. */
+githubRouter.post(
+  '/repos',
+  rateLimit({ windowMs: 60 * 60_000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false }),
+  async (req, res) => {
+    const body = z
+      .object({
+        owner: z.string().regex(/^[A-Za-z0-9-]{1,39}$/, 'Invalid owner.'),
+        name: z.string().regex(REPO_NAME_PATTERN, 'Use letters, numbers, dashes, dots and underscores.'),
+        private: z.boolean(),
+      })
+      .parse(req.body)
+    res.status(201).json({ data: await createRepo(req.user!.id, body) })
+  },
+)
 
 /** A repo's branches, its default first: ?repo=owner/name. */
 githubRouter.get('/branches', async (req, res) => {

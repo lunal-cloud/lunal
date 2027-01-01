@@ -9,6 +9,7 @@ import { requireAuth } from '../middleware/auth.js'
 import { getCredential } from '../services/credential-service.js'
 import { MACHINE_SIZES } from '../sandbox/types.js'
 import { BRANCH_PATTERN } from '../services/github-service.js'
+import { registerPushDevice } from '../services/push-service.js'
 import { DEFAULT_BRANCH_PREFIX } from '../services/repo-service.js'
 import { SETTING_LIMITS, updateSandboxSettings } from '../services/sandbox-service.js'
 
@@ -20,6 +21,7 @@ const toSettingsDto = (
     User,
     | 'sandboxIdleMinutes'
     | 'sandboxDeleteDays'
+    | 'prepareAhead'
     | 'defaultAgentCredentialId'
     | 'defaultModel'
     | 'defaultEffort'
@@ -32,6 +34,8 @@ const toSettingsDto = (
 ) => ({
   sandboxIdleMinutes: user.sandboxIdleMinutes,
   sandboxDeleteDays: user.sandboxDeleteDays,
+  /** Sandboxes may be started, and environments saved, before a task asks for them. */
+  prepareAhead: user.prepareAhead,
   /** What new tasks start with: the agent key (harness), model and effort. */
   defaults: {
     agentCredentialId: user.defaultAgentCredentialId,
@@ -107,6 +111,7 @@ settingsRouter.patch('/', async (req, res) => {
     .object({
       sandboxIdleMinutes: z.number().int().min(idle.min).max(idle.max).optional(),
       sandboxDeleteDays: z.number().int().min(days.min).max(days.max).optional(),
+      prepareAhead: z.boolean().optional(),
       defaults: z
         .object({
           agentCredentialId: z.string().min(1).max(64).nullable().optional(),
@@ -145,6 +150,20 @@ settingsRouter.patch('/', async (req, res) => {
     ...(defaults?.size !== undefined && { defaultSize: defaults.size }),
   })
   res.json({ data: toSettingsDto(user) })
+})
+
+/** The phone they're signed in on, to tell it when an agent finishes. */
+settingsRouter.put('/push-device', async (req, res) => {
+  const { token } = z
+    .object({
+      token: z
+        .string()
+        .max(200)
+        .regex(/^Expo(nent)?PushToken\[[^\]]+\]$/),
+    })
+    .parse(req.body)
+  await registerPushDevice(req.user!.id, token)
+  res.json({ data: { registered: true } })
 })
 
 settingsRouter.put('/background-image', express.raw({ type: () => true, limit: MAX_IMAGE_BYTES }), async (req, res) => {

@@ -1,12 +1,16 @@
-import { randomUUID } from 'node:crypto'
 import express, { Router, type Request } from 'express'
 import { slackEnabled } from '../config/env.js'
 import { verifySlackRequestSignature } from '../lib/slack-signature.js'
 import { logSlackTaskFailure } from '../lib/slack-task-log.js'
 import { normalizeSlackTaskEvent, parseSlackTaskInteraction } from '../lib/slack-task-input.js'
-import { dispatchSlackTaskEvent, dispatchSlackTaskInteraction, slackTaskSubmissionError } from '../services/slack-task-service.js'
+import { dispatchSlackTaskInteraction, slackTaskSubmissionError } from '../services/slack-task-service.js'
 import { createSlackLinkChallenge } from '../services/slack-link-service.js'
 import { processSlackLifecycleEvent, type SlackEventCallbackPayload } from '../services/slack-revocation-service.js'
+
+import { enqueueSlackDelivery } from '../services/slack-delivery.js'
+import { hashSlackChallengeToken } from '../lib/slack.js'
+import { prisma } from '../lib/prisma.js'
+import { findSlackTaskRequest } from '../services/slack-task-modal.js'
 
 export const slackWebhooksRouter = Router()
 
@@ -18,9 +22,20 @@ const verified = (req: Request) =>
     signature: req.header('x-slack-signature'),
   })
 
+import { slackClarificationAcknowledgement } from '../services/slack-clarifications.js'
+
 const dispatch = (requestId: string, work: Promise<unknown>) => {
   void work.catch((error: unknown) => logSlackTaskFailure('webhook dispatch', requestId, error))
 }
+
+slackWebhooksRouter.use((req, res, next) => {
+  const acceptedAt = performance.now()
+  res.once('finish', () => {
+    const latencyMs = Math.round(performance.now() - acceptedAt)
+    if (latencyMs >= 2500) console.warn('[slack acknowledgement]', { route: req.route?.path, latencyMs, status: res.statusCode })
+  })
+  next()
+})
 
 const ephemeral = (text: string) => ({
   response_type: 'ephemeral' as const,
@@ -123,8 +138,11 @@ slackWebhooksRouter.post('/events', express.raw({ type: 'application/json', limi
 
   const taskInput = normalizeSlackTaskEvent(payload)
   if (taskInput) {
+    const { teamId, channelId, rootTs, sourceTs } = taskInput
+    const scope = `${teamId}:${channelId}:${rootTs}`
+    // Mention and message deliveries for the same Slack message share a receipt.
+    await enqueueSlackDelivery('event', `event:${teamId}:${channelId}:${sourceTs}`, scope, taskInput)
     res.status(200).end()
-    dispatch(`${taskInput.channelId}:${taskInput.sourceTs}`, dispatchSlackTaskEvent(taskInput))
     return
   }
 
@@ -159,20 +177,62 @@ slackWebhooksRouter.post('/interactions', express.raw({ type: 'application/x-www
     res.status(200).end()
     return
   }
+  const scope = { teamId: interaction.team.id, userId: interaction.user.id, appId: interaction.api_app_id }
+  if (interaction.type === 'view_submission' && interaction.view.callback_id === 'lunal_answer_question') {
+    const acknowledgement = slackClarificationAcknowledgement(interaction.view)
+    if (acknowledgement.response_action === 'update') {
+      const key = `answer:${scope.teamId}:${scope.userId}:${interaction.view.id}`
+      await enqueueSlackDelivery('interaction', key, key, interaction)
+    }
+    res.json(acknowledgement)
+    return
+  }
   if (interaction.type === 'view_submission') {
     const error = await slackTaskSubmissionError(interaction)
     if (error) {
       res.json({ response_action: 'errors', errors: { prompt: error } })
       return
     }
+    const reference = interaction.view.private_metadata
+    const found = await findSlackTaskRequest(reference.split(':')[0], scope)
+    if (found) {
+      const key = `submit:${scope.teamId}:${scope.userId}:${reference}`
+      await enqueueSlackDelivery('interaction', key, `${scope.teamId}:${found.input.channelId}:${found.input.rootTs}`, interaction)
+    }
+    res.status(200).end()
+    return
   }
 
+  if (interaction.type === 'block_actions') {
+    const action = interaction.actions[0]
+    const controls = ['lunal_stop', 'lunal_mute', 'lunal_unmute', 'lunal_disconnect']
+    if (
+      controls.includes(action.action_id) ||
+      action.action_id === 'lunal_retry_files' ||
+      action.action_id === 'lunal_continue_with_files'
+    ) {
+      const reference = action.value.split(':')[0]
+      const channelId = interaction.container?.channel_id ?? interaction.channel?.id
+      const binding = controls.includes(action.action_id)
+        ? await prisma.slackTaskBinding.findFirst({
+            where: { id: reference, channelId, installation: { slackTeamId: scope.teamId } },
+            select: { channelId: true, threadTs: true, disconnectedThreadTs: true },
+          })
+        : null
+      const found = binding ? null : await findSlackTaskRequest(reference, scope)
+      const thread = binding
+        ? `${binding.channelId}:${binding.disconnectedThreadTs ?? binding.threadTs}`
+        : found && `${found.input.channelId}:${found.input.rootTs}`
+      const key = `action:${scope.teamId}:${scope.userId}:${hashSlackChallengeToken(interaction.trigger_id)}`
+      if (thread) {
+        await enqueueSlackDelivery('interaction', key, `${scope.teamId}:${thread}`, { ...interaction, trigger_id: 'processed_by_worker' })
+      }
+      res.sendStatus(200)
+      return
+    }
+  }
+
+  // Trigger IDs expire before a queued operation is guaranteed to run.
   res.status(200).end()
-  const requestId =
-    interaction.type === 'view_submission'
-      ? interaction.view.private_metadata
-      : interaction.type === 'block_actions'
-        ? interaction.actions[0].value
-        : randomUUID()
-  dispatch(requestId, dispatchSlackTaskInteraction(interaction))
+  dispatch(scope.teamId, dispatchSlackTaskInteraction(interaction))
 })

@@ -12,7 +12,7 @@ changed() {
 }
 
 workspace=(.npmrc .node-version package.json pnpm-lock.yaml pnpm-workspace.yaml patches .github/workflows/ci.yml .github/scripts/ci-changes.sh)
-migrations=$(changed "${workspace[@]}" core/package.json core/prisma.config.ts core/prisma)
+migrations=$(changed "${workspace[@]}" core/package.json core/prisma.config.ts core/prisma core/src/services/slack-* core/src/routes/slack* core/src/lib/slack* core/test/slack-*)
 sandbox=$(changed "${workspace[@]}" daemon shared core/sandbox-image .github/scripts/smoke-sandbox.mts .github/scripts/smoke-desktop.mts .github/workflows/sandbox-image.yml)
 {
   echo "migrations=$migrations"

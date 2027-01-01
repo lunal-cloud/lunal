@@ -1,10 +1,11 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { AgentCommand } from '@lunal/shared'
 import { IconAdd, IconChevronUp, IconStop, IconUpload } from '@/icons'
-import { IconButton } from '@/components/ui/Button'
+import Button, { IconButton } from '@/components/ui/Button'
 import Menu, { MenuItem } from '@/components/ui/Menu'
 import { cx } from '@/components/ui/cx'
 import { useCommands } from '@/lib/shortcuts/dispatcher'
+import { formatShortcut } from '@/lib/shortcuts/keys'
 import { useShortcutHint } from '@/lib/shortcuts/store'
 import { matches, PHONE, TOUCH, useMediaQuery } from '@/lib/media'
 import { AttachmentTray, type AttachmentsState } from '@/components/tasks/Attachments'
@@ -22,12 +23,15 @@ const MODEL_COMMANDS = [
  * Prompt box. Enter sends, Shift+Enter adds a line. "/" at the start lists the
  * agent's commands, "@" anywhere the task's files. `footer` holds chips
  * inside the box, beside Send; `tray` holds them on the darker band under it.
+ * With `onSendNow` (the agent is at work), ⌘Enter and a button beside Send
+ * have it drop what it's doing for the message.
  * With `attachments`, "+" adds pictures and files, and so do paste and drop.
  */
 export default function Composer({
   value,
   onChange,
   onSubmit,
+  onSendNow,
   placeholder,
   phonePlaceholder = placeholder,
   disabled,
@@ -47,6 +51,8 @@ export default function Composer({
   value: string
   onChange: (value: string) => void
   onSubmit: () => void
+  /** Given while the agent works: sends without waiting for its next step, cutting short what it's doing. */
+  onSendNow?: () => void
   placeholder: string
   /** On a phone: short enough for one line. */
   phonePlaceholder?: string
@@ -190,10 +196,10 @@ export default function Composer({
     setPickerMode(mode)
   }
   const typedPicker = pickerFor(value.trim().toLowerCase())
-  const submit = () => {
+  const submit = (now = false) => {
     if (disabled || modelPickerOpen) return
     if (typedPicker) openPicker(typedPicker, '')
-    else if (canSend) onSubmit()
+    else if (canSend) (now && onSendNow ? onSendNow : onSubmit)()
   }
   const pick = (item: Suggestion) => {
     if (!trigger) return
@@ -305,7 +311,13 @@ export default function Composer({
                   } else setActive((current + (down ? 1 : -1) + items.length) % items.length)
                   return
                 }
-                if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && items[current]) {
+                if (
+                  (event.key === 'Enter' || event.key === 'Tab') &&
+                  !event.shiftKey &&
+                  !event.metaKey &&
+                  !event.ctrlKey &&
+                  items[current]
+                ) {
                   event.preventDefault()
                   pick(items[current]!)
                   return
@@ -319,7 +331,7 @@ export default function Composer({
               // On a touch screen Enter adds a line (its keyboard has no Shift+Enter): the send button sends.
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !matches(TOUCH)) {
                 event.preventDefault()
-                submit()
+                submit(event.metaKey || event.ctrlKey)
               }
               // Escape leaves the box, so single-key shortcuts ("c", "g c") work; while the agent works it stops it (lib/shortcuts).
               if (event.key === 'Escape' && !event.shiftKey && !onStop && !event.nativeEvent.isComposing) event.currentTarget.blur()
@@ -354,6 +366,18 @@ export default function Composer({
               </>
             )}
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">{footer}</div>
+            {onSendNow && value.trim() && !typedPicker && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!canSend}
+                title={`Stop what it’s doing and read this now (${formatShortcut('mod+enter')})`}
+                onClick={() => submit(true)}
+                className="mr-1 shrink-0 [--h:28px] touch:[--h:32px]"
+              >
+                Send now
+              </Button>
+            )}
             {onStop && !value.trim() ? (
               <IconButton
                 type="button"

@@ -63,6 +63,8 @@ export type SlackAuthorizationDecision =
       slackUserId: string
       lunalUserId: string
       capabilities: SlackCapabilityFlags
+      canSteer: boolean
+      canPostSummary: boolean
       versions: SlackAuthorizationVersions
     }
   | {
@@ -136,4 +138,13 @@ export interface SlackChannelRuleView {
   defaultModel: string | null
   defaultEffort: string | null
   policyVersion: number
+}
+
+/** Slack quotes saved alongside a task's initiating prompt. */
+export interface SlackMessageContext {
+  channelId: string
+  threadTs: string
+  threadUrl?: string
+  conversationUrl?: string
+  messages: Array<{ ts: string; text: string; speaker?: string }>
 }

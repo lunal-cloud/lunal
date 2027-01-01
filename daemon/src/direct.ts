@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { DAEMON_DESKTOP_PATH, DAEMON_TERMINAL_PATH, DAEMON_TERMINAL_PORT, TerminalPacer } from '@lunal/shared'
+import { DAEMON_DESKTOP_PATH, DAEMON_ECHO_PATH, DAEMON_TERMINAL_PATH, DAEMON_TERMINAL_PORT, TerminalPacer } from '@lunal/shared'
 import type { ServerWebSocket } from 'bun'
 import { desktopStreamClosed, desktopStreamInput, desktopStreamOpened, openDesktopStream, type DesktopStream } from './desktop-direct.ts'
 import { log } from './log.ts'
@@ -12,7 +12,8 @@ import { WINDOWS } from './windows.ts'
  * core (see DAEMON_TERMINAL_PORT in @lunal/shared for the protocol). The port
  * is open to anyone who finds the URL, so nothing is served without a ticket
  * core signed for one shell, and a ticket works once. The desktop's stream
- * goes out on the same port, under its own path (desktop-direct.ts).
+ * goes out on the same port, under its own path (desktop-direct.ts), and so
+ * does an echo, to time the way here. That one is open: it says only what it's told.
  */
 
 const AUTH_TIMEOUT_MS = 10_000
@@ -23,6 +24,11 @@ const MAX_DESKTOP_MESSAGE_BYTES = 16 * 1024 * 1024
 const MAX_WAITING_BYTES = 32 * 1024 * 1024
 /** Sockets yet to show a ticket, at most: past that, new ones are turned away. */
 const MAX_UNAUTHED = 32
+/** An echo's messages, how many it answers, and how long it's there. */
+const MAX_ECHO_BYTES = 64
+const MAX_ECHOES = 20
+const ECHO_MS = 15_000
+const MAX_ECHO_SOCKETS = 20
 /** A ping this often keeps proxies from dropping an idle terminal. */
 const KEEPALIVE_MS = 25_000
 
@@ -35,6 +41,12 @@ interface Socket {
   timer: ReturnType<typeof setTimeout> | null
   keepalive: ReturnType<typeof setInterval> | null
   shell: Shown | null
+}
+
+interface Echo {
+  kind: 'echo'
+  left: number
+  timer: ReturnType<typeof setTimeout> | null
 }
 
 /** Tickets already used, until they expire. */
@@ -68,13 +80,15 @@ const checkTicket = (ticket: string, token: string): string | null => {
   return claims.t
 }
 
-type AnySocket = ServerWebSocket<Socket | DesktopStream>
+type AnySocket = ServerWebSocket<Socket | DesktopStream | Echo>
 const isDesktop = (ws: AnySocket): ws is ServerWebSocket<DesktopStream> => ws.data.kind === 'desktop'
 const isTerminal = (ws: AnySocket): ws is ServerWebSocket<Socket> => ws.data.kind === 'terminal'
+const isEcho = (ws: AnySocket): ws is ServerWebSocket<Echo> => ws.data.kind === 'echo'
 
 /** Serves shells (and the desktop) straight to browsers. The port it listens on, or null if it couldn't. */
 export const serveTerminals = (token: string): number | null => {
   let unauthed = 0
+  let echoes = 0
   const send = (ws: ServerWebSocket<Socket>, message: object) => ws.send(JSON.stringify(message))
 
   const authenticate = (ws: ServerWebSocket<Socket>, ticket: unknown, flow: boolean) => {
@@ -112,13 +126,18 @@ export const serveTerminals = (token: string): number | null => {
   }
 
   try {
-    Bun.serve<Socket | DesktopStream>({
+    Bun.serve<Socket | DesktopStream | Echo>({
       port: DAEMON_TERMINAL_PORT,
       hostname: '0.0.0.0',
       // A daemon taking over from an older one starts while it still listens. (Windows can't, and stops the old one first.)
       reusePort: !WINDOWS,
       fetch(req, server) {
         const { pathname } = new URL(req.url)
+        if (pathname === DAEMON_ECHO_PATH) {
+          if (echoes >= MAX_ECHO_SOCKETS) return new Response('Busy', { status: 503 })
+          if (server.upgrade(req, { data: { kind: 'echo', left: MAX_ECHOES, timer: null } })) return
+          return new Response('Expected a WebSocket', { status: 426 })
+        }
         if (pathname.startsWith(`${DAEMON_DESKTOP_PATH}/`))
           return openDesktopStream(req, pathname, (options) => server.upgrade(req, options))
         if (pathname !== DAEMON_TERMINAL_PATH) return new Response('Not found', { status: 404 })
@@ -131,12 +150,22 @@ export const serveTerminals = (token: string): number | null => {
         backpressureLimit: MAX_WAITING_BYTES,
         open(ws) {
           if (isDesktop(ws)) return desktopStreamOpened(ws)
+          if (isEcho(ws)) {
+            echoes++
+            ws.data.timer = setTimeout(() => ws.close(1000), ECHO_MS)
+            return
+          }
           if (!isTerminal(ws)) return
           unauthed++
           ws.data.timer = setTimeout(() => ws.close(4003, 'no ticket'), AUTH_TIMEOUT_MS)
         },
         message(ws, raw) {
           if (isDesktop(ws)) return desktopStreamInput(ws, raw)
+          if (isEcho(ws)) {
+            if (ws.data.left-- > 0 && raw.length <= MAX_ECHO_BYTES) ws.send(raw)
+            else ws.close(1008)
+            return
+          }
           if (!isTerminal(ws)) return
           if (typeof raw !== 'string') return
           if (raw.length > MAX_MESSAGE_BYTES) return ws.close(1009, 'too big')
@@ -159,6 +188,11 @@ export const serveTerminals = (token: string): number | null => {
         },
         close(ws) {
           if (isDesktop(ws)) return desktopStreamClosed(ws)
+          if (isEcho(ws)) {
+            echoes--
+            clearTimeout(ws.data.timer!)
+            return
+          }
           if (!isTerminal(ws)) return
           if (ws.data.timer) {
             clearTimeout(ws.data.timer)

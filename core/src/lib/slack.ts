@@ -27,7 +27,7 @@ export const SLACK_REQUIRED_BOT_SCOPES = [
 ] as const
 
 /** Optional bot scopes unlocked only when admins opt in and reinstall the app. */
-export const SLACK_OPTIONAL_BOT_SCOPES = ['channels:history', 'groups:history', 'files:read'] as const
+export const SLACK_OPTIONAL_BOT_SCOPES = ['channels:history', 'groups:history', 'files:read', 'users:read'] as const
 
 export const getSlackConfig = () => {
   if (!slackEnabled || !env.SLACK_CLIENT_ID || !env.SLACK_CLIENT_SECRET || !env.SLACK_SIGNING_SECRET) {

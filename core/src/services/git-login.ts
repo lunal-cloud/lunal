@@ -63,7 +63,16 @@ export const helperScript = (url: string, token: string) =>
     'if command -v curl >/dev/null 2>&1; then',
     '  printf "%s\\n" "$auth" | curl -fsS --max-time 20 -G -H @- --data-urlencode "path=$path" "$url" 2>/dev/null',
     'else',
-    '  enc=$(printf "%s" "$path" | sed "s/[^A-Za-z0-9._~/-]/%&/g")',
+    // sed's %& is the matched character, not hex; od/printf use %02X on decimal bytes (POSIX /bin/sh safe).
+    '  enc=$(printf "%s" "$path" | od -An -v -tu1 | tr " " "\\n" | sed "/^$/d" | while read d; do',
+    // The opening parens matter: without them bash 3.2, macOS's /bin/sh, ends the $( at the first pattern's ).
+    '    case "$d" in',
+    '      (45|46|47|95|126|4[89]|5[0-7]|6[5-9]|7[0-9]|8[0-9]|90|9[7-9]|10[0-9]|11[0-9]|12[0-2])',
+    '        oct=$(printf "%03o" "$d"); printf "%b" "\\\\0$oct"',
+    '      ;;',
+    '      (*) printf "%%%02X" "$d";;',
+    '    esac',
+    '  done)',
     '  wget -qO- --timeout=20 --header="$auth" "$url?path=$enc" 2>/dev/null',
     'fi',
     'exit 0',

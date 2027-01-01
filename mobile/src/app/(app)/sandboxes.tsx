@@ -18,6 +18,7 @@ import {
   type ListedSandbox,
   type ProviderInfo,
   type SandboxStatus,
+  tasklessLabel,
   useActiveSandboxes,
   useCredentials,
   useDestroySandbox,
@@ -75,6 +76,21 @@ export default function Sandboxes() {
           <>
             <Running sandboxes={list} credentials={credentials.data} providers={providers.data} checking={sync.isFetching} />
             {settings.data && draft.settings && <Idle settings={draft.settings} saved={settings.data} onChange={draft.change} />}
+            {draft.settings && (
+              <Section title="Faster starts" footer="It uses your own provider account, for a few minutes at a time.">
+                <PickRow
+                  first
+                  label="Get ready ahead"
+                  line="Starts a sandbox while you type a new task, and lets it go if you don’t send it. Wakes a task’s sandbox while you type in it, and gets its desktop ready when you open that page. Saves each environment once it’s set up."
+                  value={draft.settings.prepareAhead ? 'on' : 'off'}
+                  options={[
+                    { id: 'on', label: 'On' },
+                    { id: 'off', label: 'Off' },
+                  ]}
+                  onChange={(id) => draft.change({ prepareAhead: id === 'on' })}
+                />
+              </Section>
+            )}
           </>
         )}
       </Page>
@@ -173,7 +189,7 @@ function Running({
           <Row
             key={sandbox.id}
             first={i === 0}
-            title={sandbox.task?.title ?? 'No task'}
+            title={sandbox.task?.title ?? tasklessLabel(sandbox)}
             line={[
               STATES[sandbox.status].label,
               keyOf(sandbox) ?? nameOf(sandbox.provider),

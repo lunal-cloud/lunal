@@ -1,0 +1,45 @@
+---
+import LegalPage from '../components/LegalPage.astro'
+import { appUrl, discord, privacy } from '../data/site'
+---
+
+<LegalPage title="Delete your account" description="How to delete your Lunal account and everything in it." updated="December 30, 2026">
+  <p>
+    You can delete your Lunal account, and the data in it, at any time. You don't need the mobile app for it.
+  </p>
+
+  <h2>On the web</h2>
+  <ul>
+    <li>Open <a href={`${appUrl}/settings`}>Settings</a> and sign in, if you aren't already.</li>
+    <li>Under Account, find Delete account and press Delete.</li>
+    <li>Confirm. Your account is deleted right away.</li>
+  </ul>
+
+  <h2>In the mobile app</h2>
+  <ul>
+    <li>Open the menu, then Settings.</li>
+    <li>At the bottom, tap Delete account and confirm.</li>
+  </ul>
+
+  <h2>If you can't sign in</h2>
+  <p>
+    Message us on <a href={discord} target="_blank" rel="noopener">Discord</a> with the email address of your account, and we will help you delete it.
+  </p>
+
+  <h2>What is deleted</h2>
+  <ul>
+    <li>Your account: your name, email address, picture and sign-in.</li>
+    <li>Your tasks, messages, files, environments and saved work.</li>
+    <li>The keys and logins of the agents and sandbox providers you connected, and your GitHub connection.</li>
+    <li>Your running sandboxes, on your own provider's account. If a key you gave us no longer works, delete them there.</li>
+    <li>Your plan, if you bought it on the web. One bought in the mobile app can be restored in a new Lunal account, with the same Apple or Google Account.</li>
+  </ul>
+
+  <h2>What is kept</h2>
+  <p>
+    Only what we must keep to follow the law, and payment records. Tiun, Polar, Apple or Google also keep their own record of a payment you made through them. Code you pushed to GitHub stays there.
+  </p>
+  <p>
+    More in our <a href={privacy}>Privacy Policy</a>.
+  </p>
+</LegalPage>

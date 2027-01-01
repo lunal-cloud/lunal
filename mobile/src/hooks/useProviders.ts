@@ -146,6 +146,8 @@ export interface Sandbox {
   createdAt: string
   /** Last used through Lunal, to about a minute. */
   lastActiveAt: string
+  /** What Lunal made it for, when that's no task: to save an environment's setup from, or to wait for the task being typed. */
+  purpose: 'snapshot' | 'warm' | null
   terminatedAt: string | null
 }
 
@@ -153,6 +155,10 @@ export interface Sandbox {
 export interface ListedSandbox extends Sandbox {
   task: { id: string; title: string } | null
 }
+
+/** What a sandbox without a task is there for. */
+export const tasklessLabel = ({ purpose }: Pick<Sandbox, 'purpose'>) =>
+  purpose === 'snapshot' ? "Saving an environment's setup" : purpose === 'warm' ? 'For your next task' : 'No task'
 
 const PROVIDERS_KEY = ['providers'] as const
 const AGENTS_KEY = ['agents'] as const

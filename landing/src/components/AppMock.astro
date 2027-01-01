@@ -4,6 +4,7 @@
 // views, and the files, search, changes and terminal panel. It mirrors the
 // real app (web/): its colors, sizes and layout. All demo data, no server
 // (preview/data.ts); the script at the bottom runs it.
+import { entryIcon } from '../lib/file-icons'
 import { agents, type Mark } from '../lib/marks'
 import AgentMark from './AgentMark.astro'
 import ProviderMark from './ProviderMark.astro'
@@ -16,9 +17,9 @@ const agentNames: AgentName[] = ['Claude Code', 'Codex', 'Gemini', 'OpenCode']
 
 const nav: { id: string; label: string; icon: JiggName }[] = [
   { id: 'new', label: 'New task', icon: 'compose' },
-  { id: 'environments', label: 'Environments', icon: 'cube' },
+  { id: 'environments', label: 'Environments', icon: 'layer' },
   { id: 'agents', label: 'Agents', icon: 'bot' },
-  { id: 'sandboxes', label: 'Sandboxes', icon: 'box' },
+  { id: 'sandboxes', label: 'Sandboxes', icon: 'cube' },
 ]
 
 const views: { id: string; label: string; icon: JiggName }[] = [
@@ -51,48 +52,21 @@ const environments = [
 const agentRows = [
   { name: 'Claude Code', description: 'Anthropic’s coding agent. Use an Anthropic API key or a Claude subscription token.', keys: [{ label: 'Claude Max', hint: 'a91f' }] },
   { name: 'Codex', description: 'OpenAI’s coding agent. Use your ChatGPT plan or an OpenAI API key.', keys: [{ label: 'ChatGPT Pro', hint: '7c2e' }] },
-  { name: 'Gemini', description: 'Google’s coding agent. Use your Google account or a Gemini API key.', keys: [] },
-  { name: 'OpenCode', description: 'The open-source coding agent, on OpenCode Go or Zen, your ChatGPT or Copilot plan, or the model provider you pick.', keys: [] },
+  { name: 'Gemini', description: 'Google’s coding agent. Use your Google account or a Gemini API key.', keys: [{ label: 'Google account', hint: '51fe' }] },
+  { name: 'OpenCode', description: 'The open-source coding agent, on OpenCode Go or Zen, your ChatGPT or Copilot plan, or the model provider you pick.', keys: [{ label: 'OpenCode Go', hint: 'c3d0' }] },
   { name: 'Cursor', description: 'Cursor’s agent from the terminal, on your Cursor plan. Use a Cursor API key.', keys: [] },
   { name: 'Copilot', description: 'GitHub’s coding agent, on your Copilot plan. Sign in with GitHub, or use a fine-grained token with the Copilot Requests permission.', keys: [] },
 ]
 const sandboxRows = [
   { name: 'Daytona', description: 'Stateful dev sandboxes with snapshots, auto-stop and resume, and preview links.', keys: [{ label: 'Personal', hint: '3d8b', running: 3 }] },
-  { name: 'Modal', description: 'gVisor-isolated containers from any OCI image, with GPUs and long timeouts.', keys: [] },
-  { name: 'Vercel', description: 'Firecracker microVMs on Vercel, with Node and Python runtimes and persistent sandboxes.', keys: [] },
+  { name: 'Modal', description: 'gVisor-isolated containers from any OCI image, with GPUs and long timeouts.', keys: [{ label: 'Work', hint: 'b07c' }] },
+  { name: 'Vercel', description: 'Firecracker microVMs on Vercel, with Node and Python runtimes and persistent sandboxes.', keys: [{ label: 'Personal', hint: 'e54a' }] },
   { name: 'Blaxel', description: 'microVMs that go to standby when idle, keeping their memory, and resume in milliseconds.', keys: [] },
   { name: 'Sprites', description: 'Fly.io’s persistent Linux machines for agents: a 100 GB disk, asleep and free when idle.', keys: [] },
   { name: 'Upstash', description: 'Durable containers billed by active CPU time that pause when idle and resume weeks later.', keys: [] },
 ]
 const githubMark = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>'
 const arrowUpRight = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11l6-6M6 5h5v5"/></svg>'
-
-// File and folder icons: the app's own (Material Icon Theme, from web/public/file-icons),
-// picked by name the way the app does and inlined, with light variants where they exist.
-import iconMap from '../../../web/public/file-icons/map.json'
-const iconSvgs = import.meta.glob<string>('../../../web/public/file-icons/*.svg', { query: '?raw', import: 'default', eager: true })
-type IconKeys = 'fileNames' | 'fileExtensions' | 'folderNames' | 'folderNamesExpanded'
-const findIcon = (key: IconKeys, name: string, light: boolean) =>
-  (light && (iconMap.light as Record<string, Record<string, string>>)[key]?.[name]) || (iconMap as unknown as Record<string, Record<string, string>>)[key][name]
-function iconFor(name: string, folder: boolean, open: boolean, light: boolean) {
-  const lower = name.toLowerCase()
-  if (folder) return findIcon(open ? 'folderNamesExpanded' : 'folderNames', lower, light) || (open ? iconMap.folderExpanded : iconMap.folder)
-  const byName = findIcon('fileNames', lower, light)
-  if (byName) return byName
-  const parts = lower.split('.')
-  for (let i = 1; i < parts.length; i++) {
-    const byExtension = findIcon('fileExtensions', parts.slice(i).join('.'), light)
-    if (byExtension) return byExtension
-  }
-  return iconMap.file
-}
-const dataUri = (icon: string) => `data:image/svg+xml,${encodeURIComponent(iconSvgs[`../../../web/public/file-icons/${icon}.svg`] ?? '')}`
-function entryIcon(name: string, folder = false, open = false, extra = '') {
-  const dark = iconFor(name, folder, open, false)
-  const light = iconFor(name, folder, open, true)
-  if (dark === light) return `<img class="fi ${extra}" src="${dataUri(dark)}" alt="" aria-hidden="true" draggable="false" />`
-  return `<img class="fi fi-dark ${extra}" src="${dataUri(dark)}" alt="" aria-hidden="true" draggable="false" /><img class="fi fi-light ${extra}" src="${dataUri(light)}" alt="" aria-hidden="true" draggable="false" />`
-}
 
 // The explorer, built as one string so folders can nest to any depth.
 const svg = (name: JiggName, className = 'ico') => `<svg class="${className}" viewBox="0 0 24 24" aria-hidden="true">${jigg(name)}</svg>`
@@ -123,13 +97,34 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
   <template data-icon="close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" set:html={jigg('dismiss')} /></template>
   <template data-icon="check"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" set:html={jigg('checkmark')} /></template>
   {agentNames.map((name) => <template data-agent={name}><AgentMark mark={mark(name)} size={14} /></template>)}
+  <template data-thread-row>
+    <li>
+      <button type="button" class="row thread">
+        <span class="lineup"><span class="title" /><span class="when">now</span></span>
+        <span class="lineup runs"><JiggIcon name="layer" class="ico" /><span class="place">checkout-app</span><ProviderMark name="Daytona" size={14} uid="th-new" /><span class="used"><span /></span></span>
+      </button>
+    </li>
+  </template>
   <script type="application/json" data-search set:html={json(searchIndex)} />
   <script type="application/json" data-terminal set:html={json(terminalScript)} />
+
+  <!-- Thread search, over the whole app -->
+  <div class="palette" data-palette hidden>
+    <div class="palette-box" role="dialog" aria-label="Search threads">
+      <div class="palette-field">
+        <JiggIcon name="search" class="ico" />
+        <span class="scope">Threads</span>
+        <input type="text" data-find placeholder="Search threads…" aria-label="Search threads" autocomplete="off" spellcheck="false" />
+      </div>
+      <ul class="threads" data-found></ul>
+      <p class="none" data-none hidden>No results</p>
+    </div>
+  </div>
 
   <!-- The app's own sidebar -->
   <aside class="sidebar">
     <div class="brand">
-      <button type="button" class="brand-link" data-nav="new"><img src="/logo-128.png" alt="" width="24" height="24" />Lunal<span class="beta">Beta</span></button>
+      <button type="button" class="brand-link" data-nav="new"><img src="/logo-mark.webp" alt="" width="24" height="24" />Lunal<span class="beta">Beta</span></button>
       <button type="button" class="icon-btn" data-collapse aria-label="Hide sidebar"><JiggIcon name="panelLeftContract" class="ico" /></button>
     </div>
     <nav class="nav" aria-label="App">
@@ -142,22 +137,34 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
         ))
       }
     </nav>
+    <div class="threads-head">
+      <h3>Threads</h3>
+      <button type="button" class="mini" data-search-threads aria-label="Search threads"><JiggIcon name="search" class="ico" /></button>
+      <button type="button" class="mini" data-nav="new" aria-label="New task"><JiggIcon name="add" class="ico" /></button>
+    </div>
     <div class="groups">
-      <section>
-        <h3 class="group">Threads</h3>
-        <ul class="threads" data-running>
-          {
-            threads.map((thread, index) => (
+      <ul class="threads" data-threads>
+        {
+          threads.map((thread, index) => {
+            const used = [...new Set(thread.chats.map((chat) => chat.agent))]
+            return (
               <li>
                 <button type="button" class:list={['row', 'thread', { on: index === 0 }]} data-thread={thread.id}>
-                  <span class="title">{thread.title}</span>
-                  <span class="when">{thread.when ?? ['12m', '34m', '1h'][index] ?? '1h'}</span>
+                  <span class="lineup"><span class="title">{thread.title}</span><span class="when">{thread.when}</span></span>
+                  <span class="lineup runs">
+                    {thread.env ? <JiggIcon name="layer" class="ico" /> : <Fragment set:html={githubMark} />}
+                    <span class="place">{thread.env ?? thread.repo}</span>
+                    <ProviderMark name={thread.sandbox} size={14} uid={`th-${thread.id}`} />
+                    <span class:list={['used', { several: used.length > 1 }]}>
+                      {used.map((name) => <span><AgentMark mark={mark(name)} size={used.length > 1 ? 12 : 14} /></span>)}
+                    </span>
+                  </span>
                 </button>
               </li>
-            ))
-          }
-        </ul>
-      </section>
+            )
+          })
+        }
+      </ul>
     </div>
     <div class="account">
       <button type="button" class="user">
@@ -322,7 +329,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
             </div>
           </div>
           <div class="tray-row">
-            <button type="button" class="chip"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" set:html={jigg('cube')} />checkout-app<svg class="ico caret" viewBox="0 0 24 24" aria-hidden="true" set:html={jigg('chevronDown')} /></button>
+            <button type="button" class="chip"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" set:html={jigg('layer')} />checkout-app<svg class="ico caret" viewBox="0 0 24 24" aria-hidden="true" set:html={jigg('chevronDown')} /></button>
             <button type="button" class="chip push"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" set:html={jigg('lock')} />Full access<svg class="ico caret" viewBox="0 0 24 24" aria-hidden="true" set:html={jigg('chevronDown')} /></button>
           </div>
         </form>
@@ -342,7 +349,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
             {
               environments.map((env) => (
                 <button type="button" class="env-row">
-                  <span class="tile"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" set:html={jigg('cube')} /></span>
+                  <span class="tile"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" set:html={jigg('layer')} /></span>
                   <span class="who">
                     <span class="name">{env.name}</span>
                     <span class="hint repo">
@@ -664,10 +671,11 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     function newThread(text: string) {
       const id = `t${Date.now()}`
       const title = text.length > 42 ? `${text.slice(0, 40).trimEnd()}…` : text
-      const li = document.createElement('li')
-      li.innerHTML = `<button type="button" class="row thread" data-thread="${id}"><span class="title"></span><span class="when">now</span></button>`
+      const li = clone('[data-thread-row]')
+      li.querySelector<HTMLElement>('.thread')!.dataset.thread = id
       li.querySelector('.title')!.textContent = title
-      $('[data-running]').prepend(li)
+      li.querySelector('.used > span')!.append(agentMark(state.agent))
+      $('[data-threads]').prepend(li)
       const chat = addChat(id, title, text)
       state.chatOf[id] = chat
       showThread(id)
@@ -719,6 +727,50 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
       for (const list of $$('[data-menu-list]')) list.hidden = true
       for (const button of $$('[data-menu]')) button.setAttribute('aria-expanded', 'false')
     }
+    // Thread search: the sidebar's rows, narrowed as you type
+    const palette = $('[data-palette]')
+    const find = $<HTMLInputElement>('[data-find]')
+    const found = () => $$('[data-found] li:not([hidden]) .thread')
+    function narrow() {
+      const words = find.value.toLowerCase().split(/\s+/).filter(Boolean)
+      for (const li of $$('[data-found] li')) {
+        const text = `${li.querySelector('.title')!.textContent} ${li.querySelector('.place')!.textContent}`.toLowerCase()
+        li.hidden = !words.every((word) => text.includes(word))
+        li.querySelector('.thread')!.classList.remove('on')
+      }
+      found()[0]?.classList.add('on')
+      $('[data-none]').hidden = found().length > 0
+    }
+    function openSearch() {
+      $('[data-found]').replaceChildren(...$$('[data-threads] li').map((li) => li.cloneNode(true)))
+      find.value = ''
+      narrow()
+      palette.hidden = false
+      find.focus({ preventScroll: true })
+    }
+    function closeSearch() {
+      if (palette.hidden) return
+      palette.hidden = true
+      $('[data-found]').replaceChildren()
+      $('[data-search-threads]').focus({ preventScroll: true })
+    }
+    find.addEventListener('input', narrow)
+    find.addEventListener('keydown', (event) => {
+      const rows = found()
+      const at = rows.findIndex((row) => row.classList.contains('on'))
+      if (event.key === 'Enter') rows[at]?.click()
+      else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && rows.length) {
+        const next = rows[(at + (event.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length]!
+        rows[at]?.classList.remove('on')
+        next.classList.add('on')
+        const list = $('[data-found]')
+        const row = next.parentElement!
+        if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop - 6
+        else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight + 6
+      } else return
+      event.preventDefault()
+    })
+
     function syncMenus() {
       for (const item of $$('[data-pick-agent]')) item.classList.toggle('on', item.dataset.pickAgent === state.agent)
       for (const item of $$('[data-pick-effort]')) item.classList.toggle('on', item.dataset.pickEffort === state.effort)
@@ -875,7 +927,16 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
       if (!hit('.menu-wrap')) closeMenus()
 
       const thread = hit('[data-thread]')
-      if (thread) return showThread(thread.dataset.thread!)
+      if (thread) {
+        const id = thread.dataset.thread!
+        closeSearch()
+        return showThread(id)
+      }
+      if (hit('[data-search-threads]')) return openSearch()
+      if (hit('[data-palette]')) {
+        if (!hit('.palette-box')) closeSearch()
+        return
+      }
       const navRow = hit('[data-nav]')
       if (navRow) {
         setPage(navRow.dataset.nav!)
@@ -971,7 +1032,9 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     })
 
     app.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') closeMenus()
+      if (event.key !== 'Escape') return
+      closeMenus()
+      closeSearch()
     })
 
     // Open on the end of the answer, like a chat you come back to.
@@ -1196,23 +1259,49 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     background: var(--a-wash-strong);
     color: var(--a-fg);
   }
-  [data-preview] .group {
-    padding: 0.5rem 0.625rem 0.375rem;
+  /* Threads: the title and age, then where it runs, its sandbox and its agents */
+  [data-preview] .threads-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+    height: 32px;
+    margin-top: 0.75rem;
+    padding: 0 0.75rem 0 1.125rem;
+  }
+  [data-preview] .threads-head h3 {
+    flex: 1;
     color: var(--a-muted);
     font-size: 12.5px;
     font-weight: 600;
   }
+  [data-preview] .mini {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    color: var(--a-subtle);
+    transition:
+      background-color 150ms,
+      color 150ms;
+  }
+  [data-preview] .mini .ico {
+    width: 14px;
+    height: 14px;
+  }
+  [data-preview] .mini:hover {
+    background: var(--a-wash);
+    color: var(--a-fg);
+  }
   [data-preview] .groups {
     flex: 1;
     min-height: 0;
-    margin-top: 1.25rem;
     padding: 0 0.5rem 1rem;
     overflow: hidden;
     -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
     mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
-  }
-  [data-preview] .groups section {
-    margin-bottom: 1rem;
   }
   [data-preview] .threads {
     display: flex;
@@ -1220,12 +1309,128 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     gap: 2px;
   }
   [data-preview] .thread {
-    gap: 0.5rem;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    height: 52px;
+    padding: 6px 0.625rem;
+    font-weight: 400;
   }
-  [data-preview] .thread .spin {
+  [data-preview] .thread.on {
+    background: var(--a-wash-strong);
+    color: var(--a-fg);
+  }
+  [data-preview] .thread .lineup {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    height: 18px;
+    line-height: 18px;
+    text-align: left;
+  }
+  [data-preview] .thread .runs {
+    gap: 10px;
+    height: 16px;
+    color: var(--a-subtle);
+    font-size: 12.5px;
+    line-height: 16px;
+  }
+  [data-preview] .runs > svg:first-child {
+    flex: none;
     width: 14px;
     height: 14px;
-    margin: 0 1px;
+    margin-right: -4px;
+    color: var(--a-subtle);
+  }
+  [data-preview] .place {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  [data-preview] .used,
+  [data-preview] .used > span {
+    display: flex;
+    flex: none;
+  }
+  /* Several agents: overlapping round tiles, the first on top. */
+  [data-preview] .used.several > span {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--a-surface);
+    box-shadow: 0 0 0 1.5px var(--a-window);
+  }
+  [data-preview] .used.several > span:first-child {
+    z-index: 1;
+  }
+  [data-preview] .used.several > span + span {
+    margin-left: -6px;
+  }
+  [data-preview] .palette {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    padding: 6.5rem 1rem 0;
+    background: rgb(0 0 0 / 0.3);
+  }
+  [data-preview] .palette-box {
+    max-width: 34rem;
+    margin: 0 auto;
+    overflow: hidden;
+    border-radius: 14px;
+    background: var(--a-surface);
+    box-shadow: var(--a-pop);
+  }
+  [data-preview] .palette-field {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    height: 48px;
+    padding: 0 1rem;
+    border-bottom: 1px solid var(--a-border);
+  }
+  [data-preview] .palette-field .ico {
+    color: var(--a-subtle);
+  }
+  [data-preview] .palette-field input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: none;
+    background: none;
+    color: var(--a-fg);
+    font-size: 15px;
+  }
+  [data-preview] .palette-field input::placeholder {
+    color: var(--a-subtle);
+  }
+  [data-preview] .scope {
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--a-wash-strong);
+    color: var(--a-muted);
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+  [data-preview] .palette .threads {
+    position: relative;
+    max-height: 21rem;
+    padding: 6px;
+    overflow-y: auto;
+  }
+  [data-preview] .palette .thread {
+    flex: none;
+    border-radius: 8px;
+  }
+  [data-preview] .none {
+    padding: 0.5rem 1rem 1.25rem;
+    color: var(--a-subtle);
+    font-size: 13px;
+    text-align: center;
   }
   [data-preview] .title {
     flex: 1;
@@ -1238,9 +1443,6 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     color: var(--a-faint);
     font-size: 12px;
     font-variant-numeric: tabular-nums;
-  }
-  [data-preview] .thread {
-    font-weight: 400;
   }
   [data-preview] .live {
     position: relative;

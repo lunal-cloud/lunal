@@ -1,3 +1,5 @@
+import type { SlackMessageContext } from '@lunal/shared'
+import SlackQuotes from '@/components/tasks/SlackQuotes'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { finalReply, type RunState, type Step, type TodoItem, type Usage } from '@lunal/shared'
 import { IconCheck, IconChevronRight, IconError } from '@/icons'
@@ -184,11 +186,13 @@ export const SteerBubble = memo(function SteerBubble({
   taskId,
   text,
   files,
+  slackContext,
   note,
 }: {
   taskId: string
   text: string
   files?: AttachmentInfo[]
+  slackContext?: SlackMessageContext
   note?: string
 }) {
   return (
@@ -200,6 +204,7 @@ export const SteerBubble = memo(function SteerBubble({
             {text}
           </p>
         )}
+        {slackContext && <SlackQuotes context={slackContext} />}
         {note && <span className="px-1 text-[12px] text-fg-faint">{note}</span>}
       </div>
     </div>
@@ -239,7 +244,14 @@ function Timeline({ taskId, steps, waitingSteps }: { taskId: string; steps: Step
         block.type === 'reply' ? (
           <StreamText key={block.step.id} text={block.step.text} />
         ) : block.type === 'steer' ? (
-          <SteerBubble key={block.step.id} taskId={taskId} text={block.step.text} files={block.step.files} note={steerNote(block.step)} />
+          <SteerBubble
+            key={block.step.id}
+            taskId={taskId}
+            text={block.step.text}
+            files={block.step.files}
+            slackContext={block.step.slackContext}
+            note={steerNote(block.step)}
+          />
         ) : block.type === 'thought' ? (
           <Thought key={block.step.id} step={block.step} />
         ) : block.type === 'todo' ? (
@@ -328,7 +340,14 @@ export default function RunView({ taskId, run, error, since }: { taskId: string;
       {!live && !showWork && steers.length > 0 && (
         <div className="mb-4 flex flex-col gap-3">
           {steers.map((step) => (
-            <SteerBubble key={step.id} taskId={taskId} text={step.text} files={step.files} note={steerNote(step)} />
+            <SteerBubble
+              key={step.id}
+              taskId={taskId}
+              text={step.text}
+              files={step.files}
+              slackContext={step.slackContext}
+              note={steerNote(step)}
+            />
           ))}
         </div>
       )}

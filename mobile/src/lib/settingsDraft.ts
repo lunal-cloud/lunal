@@ -4,7 +4,7 @@ import { apiErrorMessage } from '@/lib/api'
 import { haptics, notify } from '@/lib/feedback'
 
 /** The settings edited on a screen and saved together. */
-export type SettingsDraft = Partial<Pick<Settings, 'sandboxIdleMinutes' | 'sandboxDeleteDays' | 'branchPrefix'>> & {
+export type SettingsDraft = Partial<Pick<Settings, 'sandboxIdleMinutes' | 'sandboxDeleteDays' | 'prepareAhead' | 'branchPrefix'>> & {
   defaults?: Partial<Settings['defaults']>
 }
 
@@ -13,6 +13,7 @@ const changesIn = (saved: Settings, draft: SettingsDraft): SettingsDraft | null 
   const changes: SettingsDraft = {}
   for (const key of ['sandboxIdleMinutes', 'sandboxDeleteDays'] as const)
     if (draft[key] !== undefined && draft[key] !== saved[key]) changes[key] = draft[key]
+  if (draft.prepareAhead !== undefined && draft.prepareAhead !== saved.prepareAhead) changes.prepareAhead = draft.prepareAhead
   const prefix = draft.branchPrefix?.trim()
   if (prefix !== undefined && prefix !== saved.branchPrefix) changes.branchPrefix = prefix
   const defaults = Object.entries(draft.defaults ?? {}).filter(

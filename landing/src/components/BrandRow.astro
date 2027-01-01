@@ -1,0 +1,37 @@
+---
+// The row of company logos under the hero's preview, on the clouds. It's a joke:
+// the heading says how close we really are to them, so never show one without it.
+import { brands } from '../lib/brands'
+
+const { class: className, ...rest } = Astro.props
+---
+
+<div {...rest} class:list={['brands', className]}>
+  <p id="brands-title">Trusted by people who breathe the same air as engineers at</p>
+  <ul aria-labelledby="brands-title">
+    {
+      brands.map((brand) => (
+        <li>
+          <svg viewBox={brand.viewBox} style={`--h: ${brand.height}px`} role="img" aria-label={brand.name}>
+            {brand.paths.map((path) => <path d={path.d} transform={path.transform} />)}
+          </svg>
+        </li>
+      ))
+    }
+  </ul>
+</div>
+
+<style>
+  .brands { --card: rgb(255 255 255 / 0.5); --mark: #1b1217; }
+  :global(:root[data-theme='dark']) .brands { --card: rgb(20 14 18 / 0.56); --mark: #fff; --glow: 0 1px 10px rgb(50 8 26 / 0.55); }
+  p { margin-bottom: 1.25rem; color: var(--mark); font-size: 15px; font-weight: 550; line-height: 1.45; letter-spacing: -0.01em; text-align: center; text-shadow: var(--glow, none); text-wrap: balance; }
+  ul { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px; }
+  li { display: grid; place-items: center; height: 88px; border-radius: 14px; background: var(--card); }
+  svg { width: auto; height: calc(var(--h) * var(--scale, 1)); fill: var(--mark); }
+
+  @media (max-width: 1100px) { ul { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @media (max-width: 760px) {
+    ul { gap: 8px; }
+    li { --scale: 0.72; height: 60px; border-radius: 12px; }
+  }
+</style>

@@ -35,6 +35,24 @@ export const errorHandler = (err: unknown, _req: Request, res: Response, _next: 
     return
   }
 
+  // A body over the route's size limit.
+  if (typeof err === 'object' && err !== null && 'type' in err && err.type === 'entity.too.large') {
+    res.status(413).json({ error: { code: 'payload_too_large', message: 'Request body is too large.' } })
+    return
+  }
+
+  // Other client body errors from express.json() (aborted, unsupported encoding/charset, corrupt gzip…).
+  if (typeof err === 'object' && err !== null) {
+    const { expose, status, statusCode, message } = err as { expose?: boolean; status?: number; statusCode?: number; message?: unknown }
+    const code = status ?? statusCode
+    if (expose && typeof code === 'number' && code >= 400 && code < 500) {
+      res.status(code).json({
+        error: { code: 'bad_request', message: typeof message === 'string' && message ? message : 'Invalid request.' },
+      })
+      return
+    }
+  }
+
   console.error(err)
   const message = isProduction ? 'Something went wrong.' : `Something went wrong: ${errorReason(err)}`
   res.status(500).json({ error: { code: 'internal_error', message } })

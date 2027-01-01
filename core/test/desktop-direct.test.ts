@@ -35,7 +35,7 @@ beforeEach(() => {
 
 test('streams straight from the sandbox where its provider has a URL for it, with the way through core kept', async () => {
   mocks.browserUrl.mockResolvedValue('https://47680-box.provider.example/base/?key=1')
-  const { url, directUrl } = await startDesktop('u', 't')
+  const { url, directUrl, echo } = await startDesktop('u', 't')
   expect(paramsOf(directUrl)).toMatchObject({
     host: '47680-box.provider.example',
     port: '443',
@@ -46,6 +46,9 @@ test('streams straight from the sandbox where its provider has a URL for it, wit
   expect(new URL(directUrl!).origin).toBe(new URL(url).origin)
   expect(paramsOf(url)).not.toHaveProperty('host')
   expect(paramsOf(url).path).toMatch(/^_desktop\/.+\/websockify$/)
+  // Where the two ways are timed: at the same place as the stream goes, each its own way.
+  expect(echo!.direct).toBe('wss://47680-box.provider.example/base/desktop/echo?key=1')
+  expect(echo!.lunal).toBe(`${new URL(url).origin.replace('http', 'ws')}/${paramsOf(url).path!.replace(/websockify$/, 'echo')}`)
 })
 
 test('goes through core when there’s no URL, no port, or a daemon that can’t', async () => {

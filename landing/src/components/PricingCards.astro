@@ -2,8 +2,10 @@
 // The Self-host plan card (its price read live from the API, as the app's
 // plan dialog shows it). Used on the home page's pricing section and on the
 // pricing page.
+import Sources from './Sources.astro'
 import Button from './Button.astro'
 import JiggIcon from './JiggIcon.astro'
+import ceiling from '../assets/ceiling-pink.webp'
 import { api, appUrl, clerkKey, clerkProxyUrl, selfHostPerks, selfHostPrice, students } from '../data/site'
 
 const { class: className } = Astro.props
@@ -12,41 +14,48 @@ const money = (cents: number) =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency: selfHostPrice.currency.toUpperCase(), maximumFractionDigits: cents % 100 ? 2 : 0 }).format(cents / 100)
 ---
 
-<div class:list={["grid grid-cols-[minmax(0,21.25rem)] justify-center ", className]} data-reveal style="--rise: 24px; --blur: 6px; --dur: 1000ms; --delay: 200ms">
+<div class:list={["grid grid-cols-[minmax(0,23.75rem)] justify-center", className]} data-reveal style="--rise: 24px; --blur: 6px; --dur: 1000ms; --delay: 200ms">
   <!-- The Self-host plan, as the app's plan dialog shows it. Its price is read live from the API. -->
-  <article class="plan plan-featured flex flex-col rounded-xl p-6 max-mobile:p-5">
-    <div class="flex items-center justify-between gap-2">
-      <h3 class="text-[17px] font-semibold tracking-[-0.01em]">Self-host</h3>
-      <span class="rounded-full bg-brand/15 px-2.5 py-0.5 text-[12px] font-medium text-brand">One-time</span>
+  <article class="plan">
+    <div class="picture" aria-hidden="true">
+      <picture class="contents"><Sources name="ceiling-pink" /><img src={ceiling.src} width={ceiling.width} height={ceiling.height} alt="" loading="lazy" decoding="async" /></picture>
     </div>
-    <div class="mt-3 flex min-h-10 flex-wrap items-baseline gap-x-2" data-price>
-      {off > 0 && <span class="price-was">{money(selfHostPrice.original)}</span>}<span class="price-now">{money(selfHostPrice.amount)}</span><span class="price-unit">once</span>{off > 0 && <span class="price-off">{off}% off</span>}
-    </div>
-    <p class="mt-2 text-[14px] leading-6 text-muted">
-      Get it at the <span class="font-medium text-brand">launch price</span>, before it goes up. Pay once, yours for good.
-    </p>
-    <ul class="mt-6 mb-8 grid gap-y-3">
-      {
-        selfHostPerks.map((perk) => (
-          <li class="flex items-start gap-2.5 text-[14px] leading-5 text-body">
-            <JiggIcon name="checkmark" class="mt-px size-4 shrink-0 text-brand" />
-            {perk}
-          </li>
-        ))
-      }
-    </ul>
-    <div class="mt-auto">
-      <Button variant="primary" class="w-full" data-buy aria-live="polite"><span class="buy-spinner" aria-hidden="true"></span><JiggIcon name="cart" class="buy-cart" />Buy lifetime</Button>
+    <div class="px-3.5 pt-6 pb-4">
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="text-[17px] font-semibold tracking-[-0.01em]">Self-host</h3>
+        <span class="rounded-full bg-brand/15 px-2.5 py-0.5 text-[12px] font-medium text-brand">One-time</span>
+      </div>
+      <p class="mt-1.5 text-[14px] leading-6 text-muted">
+        Get it at the <span class="font-medium text-brand">launch price</span>, before it goes up. Pay once, yours for good.
+      </p>
+      <div class="mt-3 flex min-h-10 flex-wrap items-baseline gap-x-2" data-price>
+        {off > 0 && <span class="price-was">{money(selfHostPrice.original)}</span>}<span class="price-now">{money(selfHostPrice.amount)}</span><span class="price-unit">once</span>{off > 0 && <span class="price-off">{off}% off</span>}
+      </div>
+      <Button variant="primary" class="mt-4 w-full" data-buy aria-live="polite"><span class="buy-spinner" aria-hidden="true"></span><JiggIcon name="cart" class="buy-cart" />Buy lifetime</Button>
       <p class="mt-2.5 text-center text-[13px] text-[#c4320a]" data-buy-error role="alert" hidden></p>
+      <ul class="mt-6 grid gap-y-3">
+        {
+          selfHostPerks.map((perk) => (
+            <li class="flex items-start gap-2.5 text-[14px] leading-5 text-body">
+              <JiggIcon name="checkmark" class="mt-px size-4 shrink-0 text-brand" />
+              {perk}
+            </li>
+          ))
+        }
+      </ul>
     </div>
   </article>
   <!-- Students have the same plan free, a year at a time. -->
-  <a href={students} class="group mt-3 flex items-center justify-between gap-4 rounded-xl px-6 py-4 shadow-[inset_0_0_0_1px_var(--border)] transition-shadow duration-150 hover:shadow-[inset_0_0_0_1px_var(--border-strong)] max-mobile:px-5">
-    <span>
+  <a href={students} class="student group mt-3 flex items-center gap-3.5 rounded-[1.5rem] py-3.5 pr-6 pl-3.5 transition-colors duration-150">
+    <span class="grid size-11 shrink-0 place-items-center rounded-[0.875rem] bg-brand/15 text-brand">
+      <JiggIcon name="hatGraduation" class="size-6" />
+    </span>
+    <span class="min-w-0 flex-1">
       <span class="block text-[15px] font-semibold tracking-[-0.01em] text-ink">Student?</span>
       <span class="mt-0.5 block text-[14px] leading-5 text-muted">Get it free for a year.</span>
     </span>
-    <JiggIcon name="arrowRight" class="size-4 shrink-0 text-muted transition-[color,transform] duration-200 group-hover:translate-x-0.5 group-hover:text-ink" />
+    <!-- FiArrowRight from react-icons, inlined: this site has no React. -->
+    <svg class="size-4 shrink-0 text-muted transition-[color,transform] duration-200 ease-smooth group-hover:translate-x-1 group-hover:text-ink" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></svg>
   </a>
 </div>
 
@@ -74,7 +83,8 @@ const money = (cents: number) =>
     .catch(() => {}) // Keeps the price the page was built with.
 
   // Buy lifetime. Clerk loads on first hover or click, not for every visitor.
-  // Signed out: the app's login, then back here. Signed in: straight to Polar.
+  // Signed out: the app's login, then back here. Signed in: the checkout for
+  // their country, as the API picks it (Polar's page, or the app with Tiun's over it).
   const buy = document.querySelector('[data-buy]')
   const buyError = document.querySelector('[data-buy-error]')
   let clerkLoading
@@ -158,10 +168,23 @@ const money = (cents: number) =>
   :global([data-busy]) { cursor: progress; opacity: 0.9; }
   @keyframes buy-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .buy-spinner { animation-duration: 1.6s; } }
-  .plan-featured {
-    background: color-mix(in srgb, var(--brand) 5%, var(--surface));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 40%, transparent);
+  /* A borderless card with a picture inset at its top. */
+  .plan {
+    --pad: 0.625rem;
+    border-radius: 1.75rem;
+    padding: var(--pad);
+    background: color-mix(in srgb, var(--ink) 5%, var(--paper));
   }
+  .student { background: color-mix(in srgb, var(--ink) 5%, var(--paper)); }
+  .student:hover { background: color-mix(in srgb, var(--ink) 8%, var(--paper)); }
+  /* The ceiling painting, already colored: plum, brand pink, then peach. */
+  .picture {
+    overflow: hidden;
+    aspect-ratio: 2.7;
+    border-radius: calc(1.75rem - var(--pad));
+    background: var(--brand);
+  }
+  .picture img { width: 100%; height: 100%; object-fit: cover; }
   [data-price] :global(.price-now) { font-size: 34px; font-weight: 600; letter-spacing: -0.03em; color: var(--ink); }
   [data-price] :global(.price-was) { font-size: 21px; font-weight: 500; color: var(--muted); text-decoration: line-through; }
   [data-price] :global(.price-unit) { font-size: 14px; color: var(--muted); }
@@ -173,6 +196,12 @@ const money = (cents: number) =>
     font-weight: 600;
     color: #1e8a4f;
     background: #e6f6ed;
+  }
+  /* On small phones, so the price stays on one line. */
+  @media (max-width: 385px) {
+    [data-price] { column-gap: 0.375rem; }
+    [data-price] :global(.price-now) { font-size: 30px; }
+    [data-price] :global(.price-was) { font-size: 18px; }
   }
   :global(:root[data-theme='dark']) [data-price] :global(.price-off) { color: #7dcf9f; background: color-mix(in srgb, #5fc88a 14%, transparent); }
 </style>

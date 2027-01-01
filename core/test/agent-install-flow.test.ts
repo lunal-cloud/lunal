@@ -11,20 +11,20 @@ vi.mock('../src/services/daemon-gateway.js', () => ({
   notifyDaemon: vi.fn(),
   waitForDaemon: vi.fn(),
 }))
-vi.mock('../src/services/sandbox-service.js', () => ({ sandboxToucher: vi.fn() }))
+vi.mock('../src/services/sandbox-service.js', () => ({ holdSandbox: vi.fn() }))
 vi.mock('../src/services/sandbox-vars.js', () => ({ liveSharedVars: vi.fn() }))
-vi.mock('../src/services/sandbox-setup.js', () => ({ markSetup, setupKey: (value: string) => value }))
+vi.mock('../src/services/sandbox-setup.js', () => ({ markSetup, setupKey: (value: string) => value, setupOf: () => ({}) }))
 vi.mock('../src/services/credential-service.js', async () => {
   const { codex } = await import('../src/agents/more.js')
   return {
     agentSetup: vi.fn(),
-    getCredential: vi.fn(),
+    getCredential: vi.fn(async () => ({ id: 'c', provider: 'codex' })),
     keepRefreshedLogin: vi.fn(),
     requireAgent: () => codex,
     revealCredentials: () => ({ apiKey: 'sk-x' }),
   }
 })
-const { ensureAgentInstalled } = await import('../src/services/agent-run-service.js')
+const { ensureAgentInstalled, installAgentAhead } = await import('../src/services/agent-run-service.js')
 
 let sandboxes = 0
 let sandboxId = ''
@@ -55,7 +55,8 @@ it('updates an old agent once, and keeps telling the daemon which update it’s 
   answers(OUTDATED, 0)
   const env = { LUNAL_AGENT_UPDATED: weekOf() }
   expect(await Promise.all([ensure(), ensure()])).toEqual([env, env])
-  expect(phases).toEqual(['Updating Codex'])
+  // One update, and both that wait for it are told.
+  expect(phases).toEqual(['Updating Codex', 'Updating Codex'])
   expect(await ensure()).toEqual(env)
   expect(callSandbox).toHaveBeenCalledTimes(2)
   // And notes it on the sandbox's row, for after a core restart.
@@ -84,6 +85,28 @@ it('installs a missing one, and says when that fails', async () => {
   sandboxId += 'b'
   answers(4, 1)
   await expect(ensure()).rejects.toThrow('Couldn’t install Codex')
+})
+
+it('joins an install started ahead, and says what it’s doing', async () => {
+  let finish = (_result: { exitCode: number; stdout: string; stderr: string }) => {}
+  answers(4)
+  callSandbox.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+  const ahead = installAgentAhead('u', { id: sandboxId, setup: null }, 'c')
+  await vi.waitFor(() => expect(callSandbox).toHaveBeenCalledTimes(2))
+  const run = ensure()
+  await vi.waitFor(() => expect(phases).toEqual(['Installing Codex']))
+  finish({ exitCode: 0, stdout: '', stderr: '' })
+  expect(await run).toEqual({})
+  await ahead
+  expect(callSandbox).toHaveBeenCalledTimes(2)
+})
+
+it('leaves it to the run when installing ahead fails', async () => {
+  answers(4, 1)
+  await installAgentAhead('u', { id: sandboxId, setup: null }, 'c')
+  answers(4, 0)
+  expect(await ensure()).toEqual({})
+  expect(phases).toEqual(['Installing Codex'])
 })
 
 it('picks up the update the sandbox says it’s on', async () => {

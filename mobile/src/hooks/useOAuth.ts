@@ -1,15 +1,11 @@
 import { useSSO } from '@clerk/expo'
 import { useSignInWithApple } from '@clerk/expo/apple'
 import * as AuthSession from 'expo-auth-session'
-import Constants, { ExecutionEnvironment } from 'expo-constants'
 import { useState } from 'react'
-import { Platform } from 'react-native'
+import { NATIVE_IOS } from '@/lib/appleAccount'
 import { getClerkError } from '@/lib/clerkErrors'
 
 export type OAuthProvider = 'oauth_apple' | 'oauth_google' | 'oauth_github'
-
-/** Apple's own sheet, on iOS. Not in Expo Go: its token would be for Expo Go's bundle ID, which Clerk refuses. */
-const NATIVE_APPLE = Platform.OS === 'ios' && Constants.executionEnvironment !== ExecutionEnvironment.StoreClient
 
 /**
  * Apple, Google and GitHub through Clerk in the system browser (a popup on web), back to
@@ -26,7 +22,8 @@ export function useOAuth() {
     setPending(strategy)
     try {
       const { createdSessionId, setActive } =
-        strategy === 'oauth_apple' && NATIVE_APPLE
+        // Not in Expo Go: its token would be for Expo Go's bundle ID, which Clerk refuses.
+        strategy === 'oauth_apple' && NATIVE_IOS
           ? await startAppleAuthenticationFlow()
           : await startSSOFlow({ strategy, redirectUrl: AuthSession.makeRedirectUri({ path: 'sso-callback' }) })
       if (createdSessionId && setActive) await setActive({ session: createdSessionId })

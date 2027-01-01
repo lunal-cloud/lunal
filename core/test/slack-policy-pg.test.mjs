@@ -183,11 +183,20 @@ try {
   // Valid policy update bumps policyVersion.
   const policyUpdated = await updateSlackWorkspacePolicy(instA.id, admin.id, {
     dmEnabled: true,
+    threadContextEnabled: true,
     restrictToAllowedUsers: true,
     allowedSlackUserIds: [adminLink.slackUserId, memberLink.slackUserId, adminLink.slackUserId],
     defaultAgentCredentialId: adminCred.id,
   })
   assert.equal(policyUpdated.installation.policyVersion, 2)
+  const dmContext = await authorizeSlackAction({
+    slackTeamId: teamIdA,
+    slackUserId: memberLink.slackUserId,
+    isDm: true,
+    requireContext: true,
+  })
+  assert.equal(dmContext.allowed, true)
+  assert.equal(dmContext.capabilities.publicChannelHistory, false)
   assert.equal(policyUpdated.installation.allowedSlackUserIds.length, 2, 'allowlist deduped')
 
   // 2. Non-admin member vs outsider isolation.

@@ -1,4 +1,4 @@
-import { DAEMON_TERMINAL_PORT, type AccessMode, type PromptPart, type RequestReply } from '@lunal/shared'
+import { type AccessMode, type PromptPart, type RequestReply, type SlackMessageContext } from '@lunal/shared'
 import {
   Prisma,
   type Sandbox,
@@ -12,7 +12,9 @@ import {
 import { isProduction } from '../config/env.js'
 import { errorReason } from '../lib/error-reason.js'
 import { badRequest, conflict, HttpError, notFoundError } from '../lib/http-error.js'
+import { newId } from '../lib/id.js'
 import { prisma } from '../lib/prisma.js'
+import { promptWithSlackContext } from '../lib/slack-context-prompt.js'
 import { timeEnd, timeMark, timeStart } from '../lib/timing.js'
 import { requireLicense, type LicenseFields } from './billing-service.js'
 import type { MachineSize, SandboxOs } from '../sandbox/types.js'
@@ -20,25 +22,39 @@ import {
   chatHistory,
   closeAwaiting,
   dropHeldSteers,
+  installAgentAhead,
+  liveRunForChat,
   replyToAgent,
   resumeAgentRun,
   startAgentRun,
   steerChat,
   stopAgentRun,
   titleFromAgent,
+  warmAgent,
 } from './agent-run-service.js'
 import { agentSetup, getCredential } from './credential-service.js'
 import { callDaemon, daemonStatus } from './daemon-gateway.js'
 import { callSandbox, ensureDaemon } from './daemon-service.js'
-import { environmentRepos, environmentVars, getEnvironment, repoEnvironmentVars } from './environment-service.js'
+import { environmentRepos, getEnvironment } from './environment-service.js'
+import { refreshSavedMachine } from './environment-snapshots.js'
 import type { RepoRef } from './github-service.js'
-import { prepareRepos, sandboxRepos, writeRepoEnvFiles } from './repo-service.js'
-import { environmentScriptsDone, runEnvironmentScripts } from './script-service.js'
+import { notifyRunEnded } from './push-service.js'
+import { sandboxRepos } from './repo-service.js'
+import {
+  environmentScriptsDone,
+  runEnvironmentScripts,
+  scriptsSettled,
+  scriptsUnderWay,
+  SETUP_NOTE,
+  startEnvironmentScripts,
+} from './script-service.js'
 import { ensureGitLogin, freshenGitLogin } from './git-login.js'
-import { checkSandboxKey, createSandbox, destroySandbox, refreshSandbox, toSandboxDto } from './sandbox-service.js'
+import { checkSandboxKey, destroySandbox, refreshSandbox, toSandboxDto } from './sandbox-service.js'
 import { deleteTaskSnapshots, restoreSnapshot, snapshotsEnabled } from './snapshot-service.js'
-import { setupOf } from './sandbox-setup.js'
-import { envFilesCurrent, noteFileVars, noteSharedVars, updateEnvFiles } from './sandbox-vars.js'
+import { refreshSlackThreadCard } from './slack-thread-card.js'
+import { envFilesCurrent, updateEnvFiles } from './sandbox-vars.js'
+import { cloneWork, startSandbox, writeEnvFiles } from './start-sandbox.js'
+import { takeWarm, warmUp } from './warm-sandboxes.js'
 import { toLayoutDto } from './task-layout.js'
 import { reopenTerminals, runStartScripts } from './terminal-resume.js'
 import { contentTypeFor } from '../lib/media-type.js'
@@ -54,12 +70,6 @@ import { contentTypeFor } from '../lib/media-type.js'
  * with what it does. A task is RUNNING while any of its chats is. A message
  * sent while its chat runs steers that run instead of starting another.
  */
-
-/**
- * Task sandboxes pause after the user's idle timeout and resume when used.
- * Providers that can't pause keep them this long instead.
- */
-const TASK_SANDBOX_TIMEOUT_MS = 60 * 60_000
 
 const TITLE_LENGTH = 80
 
@@ -116,6 +126,7 @@ const toMessageDto = (message: TaskMessage & { attachments?: AttachmentInfo[] })
   role: message.role,
   status: message.status,
   content: message.content,
+  ...(message.slackContext && { slackContext: message.slackContext as unknown as SlackMessageContext }),
   phase: message.phase,
   output: message.output,
   steps: message.steps ?? null,
@@ -137,14 +148,24 @@ const toChatDto = (chat: TaskChat) => ({
   createdAt: chat.createdAt,
 })
 
-/** The repos a task works in, in order. Older tasks have just the one. */
-export const taskRepos = (task: Pick<Task, 'repos' | 'repoFullName' | 'baseBranch'>): RepoRef[] =>
-  Array.isArray(task.repos) && task.repos.length
-    ? (task.repos as unknown as RepoRef[])
-    : [{ fullName: task.repoFullName, baseBranch: task.baseBranch }]
+/** The repos a task works in, in order: none for an empty project. Older tasks have just the one, by its name. */
+export const taskRepos = (task: Pick<Task, 'repos' | 'repoFullName' | 'baseBranch'>): RepoRef[] => {
+  if (Array.isArray(task.repos) && task.repos.length) return task.repos as unknown as RepoRef[]
+  return task.repoFullName ? [{ fullName: task.repoFullName, baseBranch: task.baseBranch }] : []
+}
 
 export const toTaskDto = (
-  task: TaskWithSandbox & { layout?: TaskLayout | null; chats: TaskChat[]; messages: (TaskMessage & { attachments?: AttachmentInfo[] })[] },
+  task: TaskWithSandbox & {
+    layout?: TaskLayout | null
+    chats: TaskChat[]
+    messages: (TaskMessage & { attachments?: AttachmentInfo[] })[]
+    slackBinding?: {
+      channelId: string
+      activeThreadTs: string | null
+      sourceUrl: string | null
+      installation: { slackTeamId: string }
+    } | null
+  },
 ) => ({
   ...toTaskSummary(task),
   baseBranch: task.baseBranch,
@@ -159,6 +180,14 @@ export const toTaskDto = (
   sandbox: task.sandbox ? toSandboxDto(task.sandbox) : null,
   /** What its page had open. */
   layout: toLayoutDto(task.layout),
+  slackOrigin: task.slackBinding
+    ? {
+        url:
+          task.slackBinding.sourceUrl ??
+          `https://slack.com/app_redirect?team=${task.slackBinding.installation.slackTeamId}&channel=${task.slackBinding.channelId}`,
+        connected: task.slackBinding.activeThreadTs !== null,
+      }
+    : null,
   chats: task.chats.map(toChatDto),
   messages: task.messages.map(toMessageDto),
 })
@@ -207,6 +236,9 @@ export const getAttachment = async (userId: string, taskId: string, attachmentId
 const TASK_INCLUDE = {
   sandbox: true,
   layout: true,
+  slackBinding: {
+    select: { channelId: true, activeThreadTs: true, sourceUrl: true, installation: { select: { slackTeamId: true } } },
+  },
   chats: { orderBy: { number: 'asc' } },
   messages: { orderBy: { createdAt: 'asc' }, include: { attachments: { select: ATTACHMENT_INFO, orderBy: { createdAt: 'asc' } } } },
 } satisfies Prisma.TaskInclude
@@ -285,19 +317,13 @@ export interface CreateTaskRequest {
   model?: string
   access?: AccessMode
   attachments?: PromptAttachment[]
+  slackContext?: SlackMessageContext
   /** Picked by the client, so it can open the task's page before this returns. */
   id?: string
 }
 
-export const createTask = async (
-  userId: string,
-  input: CreateTaskRequest,
-  user?: LicenseFields,
-  options?: {
-    preflight?: (repos: RepoRef[]) => Promise<void>
-    bind?: (tx: Prisma.TransactionClient, taskId: string, chatId: string) => Promise<void>
-  },
-) => {
+/** What a new task runs on and in: the picks, checked, with the defaults where there's none. */
+const resolvePicks = async (userId: string, input: Omit<CreateTaskRequest, 'prompt'>, user?: LicenseFields) => {
   // The checks don't depend on each other: one wait, not five.
   const [, sandboxCredentialId, agentCredentialId, environment] = await Promise.all([
     requireLicense(userId, user),
@@ -316,7 +342,38 @@ export const createTask = async (
       : []
   // A branch given with an environment applies to its first repo.
   if (environment && input.branch && repos[0]) repos[0] = { ...repos[0], baseBranch: input.branch }
-  if (!repos.length) throw badRequest('no_environment', 'Pick an environment.')
+  return { sandboxCredentialId, agentCredentialId, environment, repos }
+}
+
+/**
+ * Someone is typing a new task with these picks: its sandbox is got ready
+ * meanwhile (warm-sandboxes.ts), unless they've turned that off. Whether it is.
+ */
+export const prepareTask = async (
+  userId: string,
+  input: Omit<CreateTaskRequest, 'prompt'>,
+  user: LicenseFields & { prepareAhead: boolean },
+) => {
+  if (!user.prepareAhead) return false
+  const { sandboxCredentialId, agentCredentialId, environment, repos } = await resolvePicks(userId, input, user)
+  if (!environment) return false
+  const picks = { credentialId: sandboxCredentialId, size: input.size ?? null, os: input.os ?? null, environment, repos }
+  return warmUp(userId, picks, agentCredentialId)
+}
+
+export const createTask = async (
+  userId: string,
+  input: CreateTaskRequest,
+  user?: LicenseFields,
+  options?: {
+    preflight?: (repos: RepoRef[]) => Promise<void>
+    bind?: (tx: Prisma.TransactionClient, taskId: string, chatId: string) => Promise<void>
+  },
+) => {
+  const arrived = Date.now()
+  const { sandboxCredentialId, agentCredentialId, environment, repos } = await resolvePicks(userId, input, user)
+  // An environment without repos: the task starts in an empty project.
+  if (!repos.length && !environment) throw badRequest('no_environment', 'Pick an environment.')
   // Now, not when its sandbox starts: an OS the provider doesn't run, or an account that can't run Lunal's
   // sandboxes (Daytona's lower tiers), would only fail later, in the background, after a VM was made.
   await checkSandboxKey(userId, sandboxCredentialId, input.os)
@@ -335,8 +392,8 @@ export const createTask = async (
         userId,
         title: titleFrom(input.prompt),
         status: 'RUNNING',
-        repoFullName: repos[0]!.fullName,
-        baseBranch: repos[0]!.baseBranch,
+        repoFullName: repos[0]?.fullName ?? '',
+        baseBranch: repos[0]?.baseBranch ?? null,
         repos: repos as unknown as Prisma.InputJsonValue,
         environmentId: environment?.id ?? null,
         size: input.size ?? null,
@@ -358,6 +415,7 @@ export const createTask = async (
                   taskId,
                   role: 'USER',
                   content: input.prompt,
+                  ...(input.slackContext && { slackContext: { ...input.slackContext } }),
                   createdAt: new Date(now),
                   ...attachmentRows(input.attachments),
                 },
@@ -382,12 +440,18 @@ export const createTask = async (
     if ((error as { code?: string })?.code === 'P2002') throw conflict('task_exists', 'That task already exists.')
     throw error
   })
-  void runSetup(userId, taskId, chatId, replyId, { id: promptId, content: input.prompt }, input.access ?? 'full')
+  timeStart(replyId, arrived)
+  timeMark(replyId, 'saved')
+  void runSetup(
+    userId,
+    taskId,
+    chatId,
+    replyId,
+    { id: promptId, content: input.prompt, slackContext: input.slackContext },
+    input.access ?? 'full',
+  )
   return task
 }
-
-/** A fresh row id, like Prisma's cuid(): a letter, then lowercase letters and digits. */
-const newId = () => `c${crypto.randomUUID().replaceAll('-', '').slice(0, 24)}`
 
 /** The chat's status, if it's the user's: RUNNING while its agent works or is being readied. */
 export const chatStatus = async (userId: string, taskId: string, chatId: string) => {
@@ -416,17 +480,21 @@ export const sendMessage = async (
     access?: AccessMode
     agentCredentialId?: string
     attachments?: PromptAttachment[]
+    slackContext?: SlackMessageContext
     /** Files already sent in this task to send again (an edited message keeps its pictures). */
     reuseAttachments?: string[]
     /** Picked by the client for a message that steers a running chat, so it can find it in the run. */
     steerId?: string
+    /** Sent to a running chat: cuts short what its agent is doing, instead of waiting for its next step. */
+    now?: boolean
   },
+  user?: LicenseFields,
+  options?: { commitSlackFollowUp: (db: Prisma.TransactionClient) => Promise<void> },
 ) => {
-  await requireLicense(userId)
-  const task = await findTask(userId, taskId)
+  const arrived = Date.now()
+  // Together, one wait. Without a chat, the task's first one.
+  const [, task, chat] = await Promise.all([requireLicense(userId, user), findTask(userId, taskId), findChat(taskId, input.chatId)])
   if (task.archivedAt) throw conflict('task_archived', 'Unarchive this task to continue it.')
-  // Without a chat, the task's first one.
-  const chat = await findChat(taskId, input.chatId)
   // A chat picks its harness with its first message. After that only its key (account) can change, for the same agent.
   let agentCredentialId = chat.agentCredentialId
   let keepSession = true
@@ -449,43 +517,52 @@ export const sendMessage = async (
   }
   // The model and effort are the chat's; the task's follow its own harness, as the default for new chats.
   const ownHarness = !agentCredentialId || agentCredentialId === task.agentCredentialId
-  await prisma.taskChat.update({
-    where: { id: chat.id },
-    data: {
-      agentCredentialId: ownHarness ? null : agentCredentialId,
-      ...(!keepSession && { agentSessionId: null }),
-      ...(input.model !== undefined && { model: input.model || null }),
-      ...(input.effort !== undefined && { effort: input.effort || null }),
-    },
+  // Only what's different is written: mostly nothing, and then nothing's waited for.
+  const picked = (now: { model: string | null; effort: string | null }) => ({
+    ...(input.model !== undefined && (input.model || null) !== now.model && { model: input.model || null }),
+    ...(input.effort !== undefined && (input.effort || null) !== now.effort && { effort: input.effort || null }),
   })
-  if (ownHarness && (input.model !== undefined || input.effort !== undefined)) {
-    await prisma.task.update({
-      where: { id: taskId },
-      data: {
-        ...(input.model !== undefined && { model: input.model || null }),
-        ...(input.effort !== undefined && { effort: input.effort || null }),
-      },
-    })
+  const chatKey = ownHarness ? null : agentCredentialId
+  const chatChanges = {
+    ...(chatKey !== chat.agentCredentialId && { agentCredentialId: chatKey }),
+    ...(!keepSession && { agentSessionId: null }),
+    ...picked(chat),
   }
-  const reused = input.reuseAttachments?.length
-    ? await prisma.taskAttachment.findMany({
-        where: { id: { in: input.reuseAttachments }, message: { taskId, task: { userId } } },
-        orderBy: { createdAt: 'asc' },
-        select: { name: true, mime: true, data: true },
-      })
-    : []
+  const taskChanges = ownHarness ? picked(task) : {}
+  const [reused] = await Promise.all([
+    input.reuseAttachments?.length
+      ? prisma.taskAttachment.findMany({
+          where: { id: { in: input.reuseAttachments }, message: { taskId, task: { userId } } },
+          orderBy: { createdAt: 'asc' },
+          select: { name: true, mime: true, data: true },
+        })
+      : [],
+    Object.keys(chatChanges).length ? prisma.taskChat.update({ where: { id: chat.id }, data: chatChanges }) : null,
+    Object.keys(taskChanges).length ? prisma.task.update({ where: { id: taskId }, data: taskChanges }) : null,
+  ])
   const files = [...reused.map(reusedAttachment), ...(input.attachments ?? [])]
   if (files.length > 10) throw badRequest('too_many_files', 'Up to 10 files at a time.')
   const steered = await startRun(
     userId,
     taskId,
     chat.id,
-    input.prompt,
-    input.access ?? 'full',
-    files.length ? files : undefined,
-    input.steerId,
+    {
+      prompt: input.prompt,
+      slackContext: input.slackContext,
+      access: input.access ?? 'full',
+      attachments: files.length ? files : undefined,
+      steerId: input.steerId,
+      now: input.now,
+      known: keepSession && !!chat.agentSessionId,
+      arrived,
+    },
+    options?.commitSlackFollowUp,
   )
-  return { task: await getTask(userId, taskId), steered }
+  // A new run just moved its task to the top of the list; a steer does too.
+  const current = steered
+    ? await prisma.task.update({ where: { id: taskId }, data: { updatedAt: new Date() }, include: TASK_INCLUDE })
+    : await getTask(userId, taskId)
+  return { task: current, steered }
 }
 
 /**
@@ -500,8 +577,22 @@ const settleTask = (taskId: string, ended: TaskStatus) =>
       ELSE ${ended}::"TaskStatus" END
     WHERE "id" = ${taskId}`
 
+/** A message on its way to a chat's agent. */
+interface Sending {
+  prompt: string
+  slackContext?: SlackMessageContext
+  access: AccessMode
+  attachments?: PromptAttachment[]
+  steerId?: string
+  now?: boolean
+  /** The agent has the chat already: it just thinks, where a first message starts things. */
+  known: boolean
+  /** When it reached this server. */
+  arrived: number
+}
+
 /**
- * Claims the chat, records the prompt and a placeholder reply, then gets the
+ * Claims the chat, records the prompt and a placeholder reply, and gets the
  * sandbox ready in the background. While the chat is still running, the
  * prompt steers that run instead: the agent takes it in as it works. A run
  * that ended as it came takes it as a new run, as if it had been idle.
@@ -511,34 +602,80 @@ const startRun = async (
   userId: string,
   taskId: string,
   chatId: string,
-  prompt: string,
-  access: AccessMode,
-  attachments?: PromptAttachment[],
-  steerId: string = crypto.randomUUID(),
+  sending: Sending,
+  commitSlackFollowUp?: (db: Prisma.TransactionClient) => Promise<void>,
 ): Promise<boolean> => {
-  for (let attempt = 0; ; attempt++) {
-    const arrived = Date.now()
-    const { count } = await prisma.taskChat.updateMany({
-      where: { id: chatId, taskId, task: { userId }, status: { not: 'RUNNING' } },
-      data: { status: 'RUNNING' },
-    })
-    if (count) {
-      // Saved while the run begins; the reply is only written after it, so it comes after it.
-      const sent = prisma.taskMessage
-        .create({ data: { taskId, chatId, role: 'USER', content: prompt, ...attachmentRows(attachments) }, select: { id: true } })
-        .then(({ id }) => ({ id, content: prompt }))
-      await beginRun(userId, taskId, chatId, sent, access, arrived)
-      return false
+  const { steerId = crypto.randomUUID(), prompt, access, attachments, slackContext } = sending
+  let slackSteerClaimed = false
+  const steer = async (replyId: string) => {
+    if (commitSlackFollowUp && !slackSteerClaimed) {
+      // An uncertain daemon response must not start a new turn on delivery retry.
+      await prisma.$transaction(commitSlackFollowUp)
+      slackSteerClaimed = true
     }
-    // The chat is running: its reply takes the prompt in. (Not there yet for a moment, while it's written.)
+    return steerRun(userId, chatId, replyId, steerId, sending)
+  }
+  const live = liveRunForChat(chatId)
+  if (live?.started && !live.ended && (await steer(live.messageId)) !== 'ended') return true
+  for (let attempt = 0; ; attempt++) {
+    const arrived = sending.arrived ?? Date.now()
+    if (commitSlackFollowUp) {
+      // An idle Slack turn is visible with its receipt or neither survives a crash.
+      const started = await prisma.$transaction(async (tx) => {
+        const claimedChat = await tx.taskChat.updateManyAndReturn({
+          where: { id: chatId, taskId, task: { userId }, status: { not: 'RUNNING' } },
+          data: { status: 'RUNNING' },
+          select: { agentSessionId: true },
+        })
+        if (!claimedChat.length) return null
+        if (!slackSteerClaimed) await commitSlackFollowUp(tx)
+        const sent = await tx.taskMessage.create({
+          data: {
+            taskId,
+            chatId,
+            role: 'USER',
+            content: prompt,
+            ...(slackContext && { slackContext: { ...slackContext } }),
+            ...attachmentRows(attachments),
+          },
+          select: { id: true },
+        })
+        const reply = await tx.taskMessage.create({
+          data: {
+            taskId,
+            chatId,
+            role: 'AGENT',
+            status: 'RUNNING',
+            phase: claimedChat[0]?.agentSessionId ? 'Thinking' : 'Starting',
+            createdAt: new Date(Date.now() + 1),
+          },
+          select: { id: true },
+        })
+        await tx.task.update({ where: { id: taskId }, data: { status: 'RUNNING' } })
+        return { sent, reply }
+      })
+      if (started) {
+        launchSavedRun(userId, taskId, chatId, started.reply.id, { ...started.sent, content: prompt, slackContext }, access, arrived)
+        return false
+      }
+    } else {
+      const { count } = await prisma.taskChat.updateMany({
+        where: { id: chatId, taskId, task: { userId }, status: { not: 'RUNNING' } },
+        data: { status: 'RUNNING' },
+      })
+      if (count) {
+        await beginRun(userId, taskId, chatId, sending)
+        return false
+      }
+    }
     const reply = await prisma.taskMessage.findFirst({
       where: { chatId, role: 'AGENT', status: 'RUNNING' },
       orderBy: { createdAt: 'desc' },
       select: { id: true },
     })
-    if (reply && (await steerRun(userId, chatId, reply.id, steerId, prompt, attachments)) !== 'ended') return true
-    if (attempt >= 40) throw conflict('chat_running', 'The agent is finishing up. Send it again in a moment.')
-    await new Promise((resolve) => setTimeout(resolve, 250))
+    if (reply && (await steer(reply.id)) !== 'ended') return true
+    if (attempt >= 100) throw conflict('chat_running', 'The agent is finishing up. Send it again in a moment.')
+    await new Promise((resolve) => setTimeout(resolve, 100))
   }
 }
 
@@ -548,8 +685,7 @@ const steerRun = async (
   chatId: string,
   replyId: string,
   steerId: string,
-  prompt: string,
-  attachments?: PromptAttachment[],
+  { prompt, attachments, now, slackContext }: Sending,
 ) => {
   const saved = attachments?.length
     ? await prisma.$transaction(
@@ -565,12 +701,14 @@ const steerRun = async (
   const forget = () => (saved.length ? prisma.taskAttachment.deleteMany({ where: { id: { in: saved.map((file) => file.id) } } }) : null)
   const outcome = await steerChat(chatId, replyId, {
     steerId,
-    shown: { text: prompt, ...(saved.length && { files: saved }) },
+    now,
+    shown: { text: prompt, ...(saved.length && { files: saved }), ...(slackContext && { slackContext }) },
     parts: async (sandboxId): Promise<PromptPart[]> => {
       const { images, paths } = saved.length
         ? await promptFiles(userId, sandboxId, { id: { in: saved.map((file) => file.id) } }, steerId)
         : { images: [], paths: [] }
-      const text = paths.length ? `${prompt}\n\nAttached files:\n${paths.map((path) => `- ${path}`).join('\n')}` : prompt
+      const framed = promptWithSlackContext(prompt, slackContext)
+      const text = paths.length ? `${framed}\n\nAttached files:\n${paths.map((path) => `- ${path}`).join('\n')}` : framed
       return [{ kind: 'text', text }, ...images.map((image) => ({ kind: 'image' as const, ...image }))]
     },
   }).catch(async (error: unknown) => {
@@ -582,28 +720,71 @@ const steerRun = async (
   return outcome
 }
 
-/** For a chat already claimed (RUNNING): the placeholder reply, and the run set up in the background. */
+/**
+ * For a chat already claimed (RUNNING): saves the prompt and the placeholder
+ * reply, with the run set up meanwhile instead of afterwards. The agent only
+ * gets the prompt once it's saved.
+ */
 const beginRun = async (
   userId: string,
   taskId: string,
   chatId: string,
-  sending: { id: string; content: string } | Promise<{ id: string; content: string }>,
-  access: AccessMode,
-  arrived = Date.now(),
+  { prompt, access, attachments, known, arrived, slackContext }: Sending,
 ) => {
-  // The prompt (maybe still being saved), the task marked running, and whether the agent has the
-  // chat already, together. A follow-up in a chat the agent has just thinks; a first message starts things.
-  const [prompt, , chat] = await Promise.all([
-    sending,
-    prisma.task.update({ where: { id: taskId }, data: { status: 'RUNNING' } }),
-    prisma.taskChat.findUnique({ where: { id: chatId }, select: { agentSessionId: true } }),
-  ])
-  const reply = await prisma.taskMessage.create({
-    data: { taskId, chatId, role: 'AGENT', status: 'RUNNING', phase: chat?.agentSessionId ? 'Thinking' : 'Starting' },
+  const promptId = newId()
+  const replyId = newId()
+  const phase = known ? 'Thinking' : 'Starting'
+  timeStart(replyId, arrived)
+  const now = Date.now()
+  const saved = Promise.all([
+    prisma.taskMessage.create({
+      data: {
+        id: promptId,
+        taskId,
+        chatId,
+        role: 'USER',
+        content: prompt,
+        ...(slackContext && { slackContext: { ...slackContext } }),
+        createdAt: new Date(now),
+        ...attachmentRows(attachments),
+      },
+      select: { id: true },
+    }),
+    // A millisecond later, so the two always list in order.
+    prisma.taskMessage.create({
+      data: { id: replyId, taskId, chatId, role: 'AGENT', status: 'RUNNING', phase, createdAt: new Date(now + 1) },
+      select: { id: true },
+    }),
+    prisma.task.update({ where: { id: taskId }, data: { status: 'RUNNING' }, select: { id: true } }),
+  ]).then(() => timeMark(replyId, 'saved'))
+  const setup = runSetup(userId, taskId, chatId, replyId, { id: promptId, content: prompt, slackContext }, access, {
+    saved,
+    phase,
+    files: !!attachments?.length,
   })
-  timeStart(reply.id, arrived)
-  timeMark(reply.id, 'saved')
-  void runSetup(userId, taskId, chatId, reply.id, prompt, access)
+  await saved.catch(async (error: unknown) => {
+    // Without its messages there's no run: the chat is let go, for the next try.
+    await setup
+    await prisma.taskChat.updateMany({ where: { id: chatId, status: 'RUNNING' }, data: { status: 'FAILED' } }).catch(() => {})
+    await settleTask(taskId, 'FAILED').catch(() => {})
+    throw error
+  })
+  refreshSlackThreadCard(taskId, chatId)
+}
+
+const launchSavedRun = (
+  userId: string,
+  taskId: string,
+  chatId: string,
+  replyId: string,
+  prompt: { id: string; content: string; slackContext?: SlackMessageContext },
+  access: AccessMode,
+  arrived: number,
+) => {
+  timeStart(replyId, arrived)
+  timeMark(replyId, 'saved')
+  refreshSlackThreadCard(taskId, chatId)
+  void runSetup(userId, taskId, chatId, replyId, prompt, access)
 }
 
 /** Replies stopped before their agent started: their setup carries on, but nothing more is written or run. */
@@ -634,6 +815,12 @@ const setPhase = async (messageId: string, phase: string) => {
 /** The task's live sandbox, made if it has none or the provider discarded the old one. */
 /** Says what setup is doing: on the message being answered, or nowhere when nobody's waiting on one. */
 type Phase = (phase: string) => Promise<unknown>
+interface ReadyOptions {
+  /** Notes a setup step as done, for the message's timing line. */
+  mark?: (step: string) => void
+  /** The agent about to run there: installed beside the rest, not after it. */
+  agentCredentialId?: string
+}
 
 const ensureSandbox = async (userId: string, task: Task & { sandbox?: Sandbox | null }, phase: Phase): Promise<Sandbox> => {
   if (task.sandboxId) {
@@ -650,19 +837,24 @@ const ensureSandbox = async (userId: string, task: Task & { sandbox?: Sandbox | 
     if (current && (current.status === 'RUNNING' || current.status === 'STOPPED')) return current
   }
 
-  await phase('Starting sandbox')
   const environment = task.environmentId ? await prisma.environment.findUnique({ where: { id: task.environmentId } }) : null
-  const sandbox = await createSandbox(userId, {
+  // A new task: the one got ready while it was typed, if there is one.
+  if (environment && !task.sandboxId && !task.snapshotId) {
+    const picks = { credentialId: task.sandboxCredentialId, size: task.size, os: task.os, environment, repos: taskRepos(task) }
+    const branchFor = environment.newBranchPerTask ? ((await firstMessage(task.id)) ?? '') : undefined
+    const taken = await takeWarm(userId, task.id, picks, phase, branchFor)
+    if (taken) return taken
+  }
+
+  await phase('Starting sandbox')
+  const sandbox = await startSandbox(userId, {
     credentialId: task.sandboxCredentialId,
-    timeoutMs: TASK_SANDBOX_TIMEOUT_MS,
-    pauseWhenIdle: true,
-    size: (task.size as MachineSize | null) ?? undefined,
-    os: (task.os as SandboxOs | null) ?? undefined,
-    env: environment ? environmentVars(environment) : undefined,
-    // Where a provider opens ports only when a sandbox is made: for terminals straight from the daemon.
-    ports: [DAEMON_TERMINAL_PORT],
+    size: task.size,
+    os: task.os,
+    environment,
+    repos: taskRepos(task),
+    plain: !!task.snapshotId,
   })
-  if (environment) await noteSharedVars(sandbox.id, environmentVars(environment))
   // The saved work (snapshotId) stays until it's restored into this one.
   await prisma.task.update({ where: { id: task.id }, data: { sandboxId: sandbox.id } })
   return sandbox
@@ -671,19 +863,17 @@ const ensureSandbox = async (userId: string, task: Task & { sandbox?: Sandbox | 
 /**
  * Gets the task's repos into a fresh sandbox: its saved work when the last
  * sandbox was deleted unused, so the agent picks up where it left off; else
- * new clones, and the agent starts its sessions over.
+ * new clones (or an empty project), and the agent starts its sessions over.
  */
 const prepareWork = async (userId: string, task: Task, sandbox: Sandbox, phase: Phase) => {
   const ready = await getWorkReady(userId, task, sandbox, phase)
-  // Each repo's own variables, as a .env in its folder (the shared ones are set on the sandbox).
   const environment = task.environmentId ? await prisma.environment.findUnique({ where: { id: task.environmentId } }) : null
-  const varsByRepo = environment ? repoEnvironmentVars(environment) : {}
-  if (Object.keys(varsByRepo).length) await writeRepoEnvFiles(userId, ready.id, sandboxRepos(ready), varsByRepo)
-  if (environment) await noteFileVars(ready.id, varsByRepo)
+  await writeEnvFiles(userId, ready, environment)
   return ready
 }
 
 const getWorkReady = async (userId: string, task: Task, sandbox: Sandbox, phase: Phase) => {
+  const repos = taskRepos(task)
   if (task.snapshotId && snapshotsEnabled) {
     await phase('Restoring your work')
     try {
@@ -696,25 +886,38 @@ const getWorkReady = async (userId: string, task: Task, sandbox: Sandbox, phase:
       ])
       return restored.sandbox
     } catch (error) {
+      // An empty project is only in its save: starting over would look like it was lost, and the next save would replace it.
+      if (!repos.length) {
+        console.error('[task] project restore failed', task.id, error instanceof HttpError ? error.message : error)
+        throw new HttpError(502, 'restore_failed', 'Couldn’t bring your project back. It’s still saved: send a message to try again.')
+      }
       // The save is kept: nothing is lost, and the task carries on from fresh clones.
       console.error('[task] restore failed, cloning instead', task.id, error instanceof HttpError ? error.message : error)
     }
   }
   // A fresh sandbox has none of the agent's sessions.
   await prisma.taskChat.updateMany({ where: { taskId: task.id }, data: { agentSessionId: null } })
-  const repos = taskRepos(task)
-  await phase(repos.length === 1 ? `Cloning ${repos[0]!.fullName}` : `Cloning ${repos.length} repositories`)
   // On the base branch itself, unless its environment gives each task a branch (named from what it was first asked).
   const environment = task.environmentId
     ? await prisma.environment.findUnique({ where: { id: task.environmentId }, select: { newBranchPerTask: true } })
     : null
-  if (!environment?.newBranchPerTask) return prepareRepos(userId, sandbox.id, repos, { onBase: true })
+  return cloneWork(
+    userId,
+    sandbox,
+    repos,
+    phase,
+    environment?.newBranchPerTask ? { firstMessage: await firstMessage(task.id) } : { onBase: true },
+  )
+}
+
+/** What the task was first asked, for its branch's name. */
+const firstMessage = async (taskId: string) => {
   const first = await prisma.taskMessage.findFirst({
-    where: { taskId: task.id, role: 'USER' },
+    where: { taskId, role: 'USER' },
     orderBy: { createdAt: 'asc' },
     select: { content: true },
   })
-  return prepareRepos(userId, sandbox.id, repos, { firstMessage: first?.content })
+  return first?.content
 }
 
 /**
@@ -756,7 +959,7 @@ const missedPrompts = async (chatId: string, before: string) => {
   const messages = await prisma.taskMessage.findMany({
     where: { chatId, ...(reached && { createdAt: { gt: reached.createdAt } }) },
     orderBy: { createdAt: 'asc' },
-    select: { id: true, role: true, status: true, content: true },
+    select: { id: true, role: true, status: true, content: true, slackContext: true },
   })
   const missed: { id: string; content: string }[] = []
   for (let i = 0; i < messages.length; i++) {
@@ -765,7 +968,11 @@ const missedPrompts = async (chatId: string, before: string) => {
     if (message.role === 'AGENT') continue
     // Its reply has no run (every reply since the last run hasn't): it failed before the agent started.
     const reply = messages[i + 1]
-    if (reply?.role === 'AGENT' && reply.status === 'FAILED') missed.push({ id: message.id, content: message.content })
+    if (reply?.role === 'AGENT' && reply.status === 'FAILED')
+      missed.push({
+        id: message.id,
+        content: promptWithSlackContext(message.content, message.slackContext as unknown as SlackMessageContext | null),
+      })
   }
   return missed
 }
@@ -783,46 +990,170 @@ const readySandbox = async (userId: string, taskId: string) => {
   return envFilesCurrent(sandbox, task.environment) && environmentScriptsDone(sandbox, task.environment) ? sandbox : null
 }
 
+/** Who hears what a task's setup is doing: everyone waiting on it, not only the one it began for. */
+const hearing = new Map<string, { phase: string | null; tell: Set<Phase> }>()
+
+/** Joins the task's setup: hears where it is, and what it does next. `phase` tells everyone who joined. */
+const hearPhases = (taskId: string, waiting: Phase) => {
+  let joined = hearing.get(taskId)
+  if (!joined) hearing.set(taskId, (joined = { phase: null, tell: new Set() }))
+  const group = joined
+  group.tell.add(waiting)
+  // Only the one it's for can fail it.
+  const tell = (one: Phase, phase: string) => (one === waiting ? one(phase) : one(phase).catch(() => {}))
+  if (group.phase) void waiting(group.phase).catch(() => {})
+  return {
+    phase: async (phase: string) => {
+      group.phase = phase
+      await Promise.all([...group.tell].map((one) => tell(one, phase)))
+    },
+    leave: () => {
+      group.phase = null
+      group.tell.delete(waiting)
+      if (!group.tell.size) hearing.delete(taskId)
+    },
+  }
+}
+
 /**
  * Gets the task's sandbox ready to work in: made (or woken) if needed, its
  * work restored or cloned, git signed in, the environment's scripts run, and
- * what was running brought back. One at a time per task.
+ * what was running brought back. What doesn't need something before it goes
+ * side by side. One at a time per task.
  */
-const readyTaskSandbox = (userId: string, taskId: string, phase: Phase) =>
-  oneAtATime(taskId, async () => {
+const readyTaskSandbox = (userId: string, taskId: string, waiting: Phase, { mark = () => {}, agentCredentialId }: ReadyOptions = {}) => {
+  const { phase, leave } = hearPhases(taskId, waiting)
+  return oneAtATime(taskId, async () => {
     // Read inside the queue: a chat set up just before may have made the sandbox. One query for all three.
     const task = await prisma.task.findFirst({ where: { id: taskId, userId }, include: { sandbox: true, environment: true } })
     if (!task) throw notFoundError('Task not found.')
     const sandbox = await ensureSandbox(userId, task, phase)
+    mark('created')
     // Only said when it isn't connected already (a follow-up's sandbox usually is).
     if (!daemonStatus(sandbox.id).connected) await phase('Connecting to the sandbox')
     await ensureDaemon(userId, sandbox.id)
+    mark('daemon')
+    // Not waited for here: the run waits for what's left of it once the rest is ready.
+    if (agentCredentialId) void installAgentAhead(userId, sandbox, agentCredentialId)
     // A sandbox new to the task: its work comes back (or is cloned), and then its terminals.
     const fresh = !sandboxRepos(sandbox).length
-    const ready = fresh ? await prepareWork(userId, task, sandbox, phase) : sandbox
-    // git logs in to GitHub by itself here (for a push from the terminal or by the agent).
-    await ensureGitLogin(userId, ready)
+    const [ready] = await Promise.all([
+      fresh ? prepareWork(userId, task, sandbox, phase) : sandbox,
+      // git logs in to GitHub by itself here (for a push from the terminal or by the agent).
+      ensureGitLogin(userId, sandbox),
+    ])
+    mark('repos')
     const environment = task.environment
     // Variables changed since its .env files were written.
     if (!fresh) await updateEnvFiles(userId, ready, environment)
-    // The environment's setup and update scripts, unless they've already run here as they are now.
-    await runEnvironmentScripts(userId, ready, environment, phase)
+    // The environment's setup and update scripts, unless they've already run here as they are now. Not
+    // waited for where the environment has its agent start meanwhile.
+    if (environment?.startDuringSetup && agentCredentialId) await startEnvironmentScripts(userId, ready, environment)
+    else await runEnvironmentScripts(userId, ready, environment, phase)
+    mark('scripts')
     // What was running before: the saved terminals, then the start scripts (dev servers). In the
     // background: the agent doesn't wait for them, and they never fail the run.
     void (async () => {
+      await scriptsSettled(ready.id)
       if (fresh) await reopenTerminals(userId, taskId, ready).catch((error: unknown) => console.warn('[task] terminals', taskId, error))
+      if (!environmentScriptsDone(ready, environment)) return
+      // The setup works: saved for the next task, unless it is already.
+      if (sandbox.id !== task.sandboxId && environment) {
+        void refreshSavedMachine(
+          environment,
+          { credentialId: task.sandboxCredentialId, size: task.size, os: task.os },
+          agentCredentialId ?? task.agentCredentialId,
+        )
+      }
       await runStartScripts(userId, taskId, ready, environment).catch((error: unknown) =>
         console.warn('[task] start scripts', taskId, error),
       )
     })()
     return ready
-  })
+  }).finally(leave)
+}
 
-/** Sandboxes being brought back for the panels, by task: one at a time, shared by whoever asks. */
+/** Sandboxes being brought back for the panels or a message being typed, by task: one at a time, shared by whoever asks. */
 const waking = new Map<string, Promise<Sandbox>>()
 /** A wake that failed, kept a minute so the panels asking again get its reason instead of starting another. */
 const wakeFailed = new Map<string, { error: unknown; at: number }>()
 const WAKE_FAILED_MS = 60_000
+
+/** Brings the task's sandbox back, or joins whoever is. Throws at once if that failed within the last minute. */
+const wakeSandbox = (userId: string, taskId: string, agentCredentialId?: string) => {
+  const current = waking.get(taskId)
+  if (current) return current
+  const failed = wakeFailed.get(taskId)
+  if (failed && Date.now() - failed.at < WAKE_FAILED_MS) {
+    throw failed.error instanceof HttpError
+      ? failed.error
+      : conflict('sandbox_wake_failed', 'Couldn’t start your sandbox. Send a message to try again.')
+  }
+  // Queued behind a message's setup that may be bringing it back already: then it's just there.
+  const wake = readyTaskSandbox(userId, taskId, async () => {}, { agentCredentialId }).finally(() => waking.delete(taskId))
+  waking.set(taskId, wake)
+  wake.then(
+    () => wakeFailed.delete(taskId),
+    (error: unknown) => {
+      wakeFailed.set(taskId, { error, at: Date.now() })
+      console.warn('[task] wake failed', taskId, error instanceof HttpError ? error.message : error)
+    },
+  )
+  return wake
+}
+
+/**
+ * Someone is typing a message in one of the task's chats: its sandbox is
+ * brought back if it's asleep or gone, and the chat's agent started, for the
+ * message to find both up. Unless they've turned getting ready ahead off, or
+ * there's nothing to get ready. Whether it is.
+ */
+export const prepareMessage = async (
+  userId: string,
+  taskId: string,
+  input: { chatId?: string; model?: string; effort?: string; access?: AccessMode; agentCredentialId?: string },
+  user: LicenseFields & { prepareAhead: boolean },
+) => {
+  if (!user.prepareAhead) return false
+  const [, task, chat, up] = await Promise.all([
+    requireLicense(userId, user),
+    findTask(userId, taskId),
+    findChat(taskId, input.chatId),
+    readySandbox(userId, taskId),
+  ])
+  if (task.archivedAt || chat.status === 'RUNNING') return false
+  // Never had one (its first message failed): the next message makes it.
+  if (!task.sandboxId && !task.snapshotId) return false
+  // A Mac is billed by the day: only a message starts one.
+  if (!up && task.os && task.os !== 'linux') return false
+
+  const agentCredentialId = input.agentCredentialId ?? chat.agentCredentialId ?? task.agentCredentialId
+  // Another key for a chat that has begun may mean a new session (sendMessage): left to the message.
+  const sameKey = agentCredentialId === (chat.agentCredentialId ?? task.agentCredentialId)
+  const ownHarness = agentCredentialId === task.agentCredentialId
+  const pick = (typed: string | undefined, own: string | null, tasks: string | null) =>
+    typed !== undefined && typed !== '' ? typed : typed === '' ? null : ownHarness ? (own ?? tasks) : own
+  const ready = up ? Promise.resolve(up) : wakeSandbox(userId, taskId, agentCredentialId)
+  void ready
+    .then(async (sandbox) => {
+      if (!sameKey && chat.agentSessionId) return
+      // Read again after a wake: a replaced sandbox has the session it was saved with, or none.
+      const { agentSessionId } = up ? chat : await findChat(taskId, chat.id)
+      await warmAgent({
+        userId,
+        chatId: chat.id,
+        sandbox,
+        cwd: sandbox.repoPath ?? '/home/user',
+        agentCredentialId,
+        sessionId: agentSessionId,
+        model: pick(input.model, chat.model, task.model),
+        effort: pick(input.effort, chat.effort, task.effort),
+        access: input.access ?? 'full',
+      })
+    })
+    .catch(() => {})
+  return true
+}
 
 /**
  * For the file tree, git, the terminal, the desktop and previews: the task's
@@ -841,27 +1172,45 @@ export const taskSandbox = async (userId: string, taskId: string, options: { wai
   const sandbox = task.sandbox
   if (sandbox && sandbox.status !== 'TERMINATED' && sandbox.status !== 'ERROR') return sandbox
   if (!task.sandboxId && !task.snapshotId) throw conflict('no_sandbox', 'This task has no sandbox yet. Send a message to start one.')
-  let wake = waking.get(taskId)
-  if (!wake) {
-    const failed = wakeFailed.get(taskId)
-    if (failed && Date.now() - failed.at < WAKE_FAILED_MS) {
-      throw failed.error instanceof HttpError
-        ? failed.error
-        : conflict('sandbox_wake_failed', 'Couldn’t start your sandbox. Send a message to try again.')
-    }
-    // Queued behind a message's setup that may be bringing it back already: then it's just there.
-    wake = readyTaskSandbox(userId, taskId, async () => {}).finally(() => waking.delete(taskId))
-    waking.set(taskId, wake)
-    wake.then(
-      () => wakeFailed.delete(taskId),
-      (error: unknown) => {
-        wakeFailed.set(taskId, { error, at: Date.now() })
-        console.warn('[task] wake failed', taskId, error instanceof HttpError ? error.message : error)
-      },
-    )
-  }
+  const wake = wakeSandbox(userId, taskId)
   if (options.wait) return wake
+  wake.catch(() => {})
   throw conflict('sandbox_waking', 'Waking your sandbox…')
+}
+
+/**
+ * Session and prompt for the sandbox actually used. When setUp() replaced the
+ * sandbox, re-read the chat so a restored session or the history fallback is
+ * decided from the replacement, not from what the chat had before setUp().
+ */
+export const prepareSend = async (input: {
+  used: Sandbox
+  quick: Sandbox | null
+  chat: TaskChat
+  taskId: string
+  chatId: string
+  messageId: string
+  promptMessage: { id: string; content: string; slackContext?: SlackMessageContext }
+  missed: { id: string; content: string }[]
+}) => {
+  const { used, quick, chat, taskId, chatId, messageId, promptMessage, missed } = input
+  const sessionId = used === quick ? chat.agentSessionId : (await findChat(taskId, chatId)).agentSessionId
+  // No session for a chat that has talked before (its account changed, or its work
+  // was cloned afresh): the agent starts a new one, with the conversation so far as text.
+  const earlier = sessionId ? undefined : await chatHistory(chatId, [messageId, promptMessage.id, ...missed.map((message) => message.id)])
+  const conversation = earlier
+    ? `This chat continues a conversation whose earlier session couldn't come along (the account changed, or the sandbox was replaced). Here it is, for context; carry on from it.\n\n<conversation>\n${earlier}\n</conversation>\n\n`
+    : ''
+  // Earlier messages that never reached the agent (missed) go with this one, so "try again" knows what to try.
+  const prompt = promptWithSlackContext(promptMessage.content, promptMessage.slackContext)
+  const asked = missed.length
+    ? `${conversation}Earlier messages in this chat didn't reach you (the sandbox failed to start), oldest first:\n\n${missed
+        .map((message) => `<earlier-message>\n${message.content}\n</earlier-message>`)
+        .join('\n\n')}\n\nThe new message:\n\n${prompt}`
+    : conversation
+      ? `${conversation}The new message:\n\n${prompt}`
+      : prompt
+  return { sessionId, asked }
 }
 
 const runSetup = async (
@@ -869,11 +1218,28 @@ const runSetup = async (
   taskId: string,
   chatId: string,
   messageId: string,
-  promptMessage: { id: string; content: string },
+  promptMessage: { id: string; content: string; slackContext?: SlackMessageContext },
   access: AccessMode,
+  start: {
+    /** The prompt and the reply, still being saved. */
+    saved?: Promise<unknown>
+    /** What the reply says it's doing now. */
+    phase?: string
+    /** Whether files came with the prompt. */
+    files?: boolean
+  } = {},
 ) => {
   const prompt = promptMessage.content
   const startedAt = Date.now()
+  let unsaved = false
+  start.saved?.catch(() => (unsaved = true))
+  let shown = start.phase
+  const say = async (phase: string) => {
+    if (phase === shown) return
+    shown = phase
+    await start.saved
+    await setPhase(messageId, phase)
+  }
   try {
     // Read together: the model and effort may have changed with this message.
     const [task, chat, missed, ready] = await Promise.all([
@@ -883,16 +1249,15 @@ const runSetup = async (
       readySandbox(userId, taskId),
     ])
     timeMark(messageId, ready ? 'reads(ready)' : 'reads')
-    // No session for a chat that has talked before (its account changed, or its work was cloned afresh):
-    // the agent starts a new one, with the conversation so far as text.
-    const earlier = chat.agentSessionId
-      ? undefined
-      : await chatHistory(chatId, [messageId, promptMessage.id, ...missed.map((message) => message.id)])
     // A follow-up in a sandbox that's up and set up goes straight to the agent; anything else
     // (or that send failing) gets the sandbox ready first, as a first message does.
     const quick = ready && chat.agentSessionId ? ready : null
-    const setUp = () => readyTaskSandbox(userId, taskId, (phase) => setPhase(messageId, phase))
     const agentCredentialId = chat.agentCredentialId ?? task.agentCredentialId
+    const setUp = () =>
+      readyTaskSandbox(userId, taskId, say, {
+        mark: (step) => timeMark(messageId, step),
+        agentCredentialId,
+      })
     const model = chat.agentCredentialId ? chat.model : (chat.model ?? task.model)
     // The task's first message: its title is still the prompt's first line, so let the agent name it.
     const autoTitle = titleFrom(prompt)
@@ -901,42 +1266,38 @@ const runSetup = async (
     const nameChat = !chat.title || (!chat.agentSessionId && chat.title === autoTitle)
     if (!chat.title) void prisma.taskChat.update({ where: { id: chatId }, data: { title: autoTitle } }).catch(() => {})
     const nameIt = nameTask || nameChat
-    // Earlier messages that never reached the agent (missed) go with this one, so "try again" knows what to try.
-    const conversation = earlier
-      ? `This chat continues a conversation whose earlier session couldn't come along (the account changed, or the sandbox was replaced). Here it is, for context; carry on from it.\n\n<conversation>\n${earlier}\n</conversation>\n\n`
-      : ''
-    const asked = missed.length
-      ? `${conversation}Earlier messages in this chat didn't reach you (the sandbox failed to start), oldest first:\n\n${missed
-          .map((message) => `<earlier-message>\n${message.content}\n</earlier-message>`)
-          .join('\n\n')}\n\nThe new message:\n\n${prompt}`
-      : conversation
-        ? `${conversation}The new message:\n\n${prompt}`
-        : prompt
-    const send = (sandbox: Sandbox) =>
-      startAgentRun({
+    const send = async (sandbox: Sandbox) => {
+      // Git sign-in: noted done (a database read), or done now, before the agent could push. (Setup sees to it itself.)
+      const signedIn = sandbox === quick ? freshenGitLogin(userId, sandbox.id) : null
+      const { sessionId, asked } = await prepareSend({ used: sandbox, quick, chat, taskId, chatId, messageId, promptMessage, missed })
+      const withFiles = [...missed, ...(start.files === false ? [] : [promptMessage])]
+      return startAgentRun({
         userId,
         taskId,
         chatId,
         messageId,
-        sandboxId: sandbox.id,
-        setup: setupOf(sandbox),
+        sandbox,
         cwd: sandbox.repoPath ?? '/home/user',
         agentCredentialId,
-        sessionId: chat.agentSessionId,
-        // Their files are written into the sandbox while the agent is readied.
-        message: Promise.all(
-          [...missed, promptMessage].map((sent) => promptFiles(userId, sandbox.id, { messageId: sent.id }, sent.id)),
-        ).then((parts) => {
+        sessionId,
+        // Saved, and their files written into the sandbox, while the agent is readied.
+        message: (async () => {
+          await Promise.all([start.saved, signedIn])
+          const parts = await Promise.all(withFiles.map((sent) => promptFiles(userId, sandbox.id, { messageId: sent.id }, sent.id)))
           const paths = parts.flatMap((part) => part.paths)
           return {
-            prompt: paths.length ? `${asked}\n\nAttached files:\n${paths.map((path) => `- ${path}`).join('\n')}` : asked,
+            prompt: [
+              asked,
+              ...(paths.length ? [`Attached files:\n${paths.map((path) => `- ${path}`).join('\n')}`] : []),
+              ...(scriptsUnderWay(sandbox.id) ? [SETUP_NOTE] : []),
+            ].join('\n\n'),
             images: parts.flatMap((part) => part.images),
           }
-        }),
+        })(),
         model,
         effort: chat.agentCredentialId ? chat.effort : (chat.effort ?? task.effort),
         access,
-        setPhase: (phase) => setPhase(messageId, phase),
+        setPhase: say,
         cancelled: () => stoppedSetups.has(messageId),
         onEnd: (outcome) =>
           endRun(
@@ -949,13 +1310,12 @@ const runSetup = async (
               : { status: 'FAILED', error: outcome.error ?? 'The agent couldn’t finish.', content: outcome.content },
           ),
       })
+    }
     let sandbox: Sandbox
     if (quick) {
       sandbox = quick
-      // Git sign-in: noted done (a database read), or done now, before the agent could push.
-      await freshenGitLogin(userId, quick.id)
       await send(quick).catch(async (error: unknown) => {
-        if (stoppedSetups.has(messageId) || (error instanceof HttpError && error.code === 'agent_install_failed')) throw error
+        if (unsaved || stoppedSetups.has(messageId) || (error instanceof HttpError && error.code === 'agent_install_failed')) throw error
         console.warn('[task] quick send failed, setting up', taskId, error instanceof Error ? error.message : error)
         sandbox = await setUp()
         await send(sandbox)
@@ -1011,22 +1371,32 @@ const endRun = (
   outcome: { status: 'DONE'; content: string } | { status: 'FAILED'; error: string; content?: string },
 ) =>
   prisma
-    .$transaction([
-      prisma.taskMessage.update({
-        where: { id: messageId },
+    .$transaction(async (tx) => {
+      const changed = await tx.taskMessage.updateMany({
+        where: { id: messageId, status: 'RUNNING' },
         data: { ...outcome, phase: null, durationMs: Date.now() - startedAt },
-      }),
-      prisma.taskChat.update({ where: { id: chatId }, data: { status: outcome.status === 'DONE' ? 'IDLE' : 'FAILED' } }),
-    ])
-    // Anyone still waiting for the reply's run to start: it won't now. Nor do messages held for that run.
-    .finally(() => {
+      })
+      if (!changed.count) return null
+      await tx.taskChat.update({ where: { id: chatId }, data: { status: outcome.status === 'DONE' ? 'IDLE' : 'FAILED' } })
+      return tx.taskMessage.findUniqueOrThrow({ where: { id: messageId } })
+    })
+    .then(async (message) => {
+      dropHeldSteers(messageId)
+      if (!message) {
+        const chat = await prisma.taskChat.findUnique({ where: { id: chatId }, select: { status: true } })
+        if (chat?.status !== 'RUNNING') closeAwaiting(chatId)
+        return
+      }
+      closeAwaiting(chatId)
+      void notifyRunEnded(message).catch((error: unknown) => console.warn('[push]', error instanceof Error ? error.message : error))
+      await settleTask(taskId, outcome.status === 'DONE' ? 'IDLE' : 'FAILED')
+      refreshSlackThreadCard(taskId, chatId)
+    })
+    .catch(() => {
+      // The task or chat may have been deleted meanwhile.
       closeAwaiting(chatId)
       dropHeldSteers(messageId)
     })
-    .then(() => settleTask(taskId, outcome.status === 'DONE' ? 'IDLE' : 'FAILED'))
-    // The task or chat may have been deleted meanwhile.
-    .catch(() => {})
-
 /**
  * Called once on boot. Agent runs carry on in their sandboxes: they're picked
  * up again from the daemon. Setups a restart cut short are marked failed.
@@ -1069,16 +1439,18 @@ export const recoverInterruptedRuns = async () => {
 }
 
 /** Stops the chat's agent. A chat still getting its sandbox ready finishes that first. */
-export const stopChat = async (userId: string, taskId: string, chatId: string) => {
+export const stopChat = async (userId: string, taskId: string, chatId: string, expectedMessageId?: string) => {
   await findTask(userId, taskId)
   const chat = await findChat(taskId, chatId)
-  if (chat.status === 'RUNNING' && !(await stopAgentRun(chat.id))) {
+  if (chat.status !== 'RUNNING' && expectedMessageId) throw conflict('slack_run_changed', 'That run has already ended.')
+  if (chat.status === 'RUNNING' && !(await stopAgentRun(chat.id, expectedMessageId))) {
     // Still being set up: the reply ends now, and its agent never starts.
     const reply = await prisma.taskMessage.findFirst({
       where: { chatId, role: 'AGENT', status: 'RUNNING' },
       orderBy: { createdAt: 'desc' },
     })
-    if (reply) {
+    if (expectedMessageId && reply?.id !== expectedMessageId) throw conflict('slack_run_changed', 'That run has already ended.')
+    if (reply && !(expectedMessageId && (await stopAgentRun(chat.id, expectedMessageId)))) {
       stoppedSetups.add(reply.id)
       await endRun(taskId, chatId, reply.id, reply.createdAt.getTime(), { status: 'DONE', content: 'Stopped.' })
     }
@@ -1087,10 +1459,17 @@ export const stopChat = async (userId: string, taskId: string, chatId: string) =
 }
 
 /** Answers what the agent asked in the chat. */
-export const answerAgent = async (userId: string, taskId: string, chatId: string, requestId: string, reply: RequestReply) => {
+export const answerAgent = async (
+  userId: string,
+  taskId: string,
+  chatId: string,
+  requestId: string,
+  reply: RequestReply,
+  options: { runId?: string; clarificationOnly?: boolean } = {},
+) => {
   await findTask(userId, taskId)
   const chat = await findChat(taskId, chatId)
-  if (!replyToAgent(chat.id, requestId, reply)) throw conflict('request_gone', 'The agent isn’t waiting for that anymore.')
+  if (!(await replyToAgent(chat.id, requestId, reply, options))) throw conflict('request_gone', 'The agent isn’t waiting for that anymore.')
 }
 
 /** Opens a new chat (tab) in the task: a fresh agent session in the same sandbox. */

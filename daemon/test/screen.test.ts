@@ -1,7 +1,9 @@
 import { isDesktopInput } from '@lunal/shared'
 import { expect, test } from 'vitest'
+import { encoding, WINDOWS_SOURCE } from '../src/screen/encoding.ts'
 import { flvReader } from '../src/screen/flv.ts'
 import { pressFor } from '../src/screen/keys.ts'
+import { commandLine, guidBytes, packRows } from '../src/screen/windows-capture.ts'
 import { CLIPBOARD, DRAWN, frameMessage, KEY, message, MOUSE, parseInput } from '../src/screen/protocol.ts'
 
 const tag = (type: number, body: number[]) => {
@@ -37,6 +39,26 @@ test('a frame goes on once it’s whole, without waiting for the next', () => {
   const read = flvReader()
   read(Buffer.alloc(13))
   expect(read(tag(9, [0x27, 1, 0, 0, 0, 5]))).toHaveLength(1)
+})
+
+test('the encoder’s options go with the right side, and none has it hold a picture', () => {
+  for (const options of [encoding(WINDOWS_SOURCE), encoding({ width: 1280, height: 800 })]) {
+    const input = options.indexOf('-i')
+    // ffmpeg refuses to start over an input's option among the output's, or the other way round.
+    for (const option of ['-probesize', '-framerate', '-f']) expect(options.indexOf(option)).toBeLessThan(input)
+    expect(options.join(' ')).not.toMatch(/nobuffer|thread_queue_size/)
+  }
+  expect(encoding({ width: 1280, height: 800 })).toContain('1280x800')
+})
+
+test('reads Windows’ pictures as they lie in memory', () => {
+  expect(guidBytes('770aae78-f26f-4dba-a829-253c83d1b387').toString('hex')).toBe('78ae0a776ff2ba4da829253c83d1b387')
+  const target = new Uint8Array(8)
+  packRows(Uint8Array.from([1, 2, 3, 4, 0, 0, 5, 6, 7, 8, 0, 0]), target, 6, 4, 2)
+  expect([...target]).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+  expect(commandLine(['C:\\Users\\A b\\ffmpeg.exe', '-i', 'pipe:0', 'say "hi"', 'end \\'])).toBe(
+    '"C:\\Users\\A b\\ffmpeg.exe" -i pipe:0 "say \\"hi\\"" "end \\\\"',
+  )
 })
 
 test('reads what the page sends, and nothing else', () => {

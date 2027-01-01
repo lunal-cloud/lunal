@@ -3,6 +3,7 @@ import AppLoader from '@/components/shared/AppLoader'
 import Button from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/Card'
 import { useGetMe } from '@/hooks/useMe'
+import { isBuying } from '@/lib/buyLink'
 import { isOnboardingDismissed } from '@/hooks/useOnboarding'
 import { toast } from '@/lib/toast'
 import { confirmSignIn } from '@/lib/lastSignIn'
@@ -87,6 +88,8 @@ export default function ProtectedRoute({
     !skipOnboarding &&
     !fromOnboarding &&
     !forStudents &&
+    // Nor someone who came from the website to buy the plan.
+    !isBuying(location) &&
     location.pathname !== '/onboarding' &&
     !isOnboardingDismissed(user.id)
   ) {

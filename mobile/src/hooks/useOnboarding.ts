@@ -1,4 +1,4 @@
-import { useEnvironments } from '@/hooks/useEnvironments'
+import { isEmptyProject, useEnvironments } from '@/hooks/useEnvironments'
 import { useGithubStatus, type GithubStatus } from '@/hooks/useGithub'
 import type { MeUser } from '@/hooks/useMe'
 import { useCredentials } from '@/hooks/useProviders'
@@ -13,7 +13,7 @@ export const githubReady = (github: GithubStatus | undefined) =>
 
 /**
  * Which onboarding steps are done. The star step is only ever done by finishing.
- * `missing`: those known not to be: one whose answer couldn't be loaded isn't in it.
+ * `missing`: what a task can't start without, of those known not to be done: one whose answer couldn't be loaded isn't in it.
  */
 export function useOnboardingSteps(me: MeUser | null | undefined) {
   const credentials = useCredentials()
@@ -23,10 +23,14 @@ export function useOnboardingSteps(me: MeUser | null | undefined) {
   // waits for this and asks again when it opens would go back and forth for good.
   const loading = [credentials, github, environments].some((query) => query.isLoading && !query.errorUpdateCount)
   const has = (kind: 'AGENT' | 'SANDBOX') => !!credentials.data?.some((c) => c.kind === kind && c.status === 'VALID')
+  // Starting without GitHub: an empty project is there, and GitHub isn't connected. No repos to pick from, so no environment step.
+  const nothingToConnect = github.data?.configured === false
+  const withoutGithub = !!github.data && !githubReady(github.data) && !nothingToConnect && !!environments.data?.some(isEmptyProject)
+  const steps = withoutGithub || nothingToConnect ? ONBOARDING_STEPS.filter((id) => id !== 'environment') : ONBOARDING_STEPS
   const done: Record<OnboardingStep, boolean> = {
     heard: !!me?.heardFrom,
     // A server without the GitHub App has nothing to connect.
-    github: githubReady(github.data) || github.data?.configured === false,
+    github: githubReady(github.data) || nothingToConnect || withoutGithub,
     agent: has('AGENT'),
     sandbox: has('SANDBOX'),
     environment: (environments.data?.length ?? 0) > 0,
@@ -36,13 +40,16 @@ export function useOnboardingSteps(me: MeUser | null | undefined) {
     github: !!github.data,
     agent: !!credentials.data,
     sandbox: !!credentials.data,
-    environment: !!environments.data,
   }
+  // Without any environment New task starts in an empty project, which needs no GitHub either.
+  if (environments.data?.length === 0) known.github = false
   return {
     loading,
+    steps,
     done,
-    missing: ONBOARDING_STEPS.filter((id) => known[id] && !done[id]),
-    next: ONBOARDING_STEPS.find((id) => !done[id]) ?? 'star',
+    withoutGithub,
+    missing: steps.filter((id) => known[id] && !done[id]),
+    next: steps.find((id) => !done[id]) ?? 'star',
   }
 }
 

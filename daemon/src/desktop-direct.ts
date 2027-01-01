@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { DAEMON_DESKTOP_PATH, DESKTOP_ACTIVE_EVERY_MS, isDesktopInput } from '@lunal/shared'
 import type { ServerWebSocket } from 'bun'
+import { headStart } from './head-start.ts'
 import { holdBack } from './hold-back.ts'
 import * as p from './params.ts'
 import type { Rpc } from './rpc.ts'
@@ -51,6 +52,8 @@ export interface DesktopStream {
   browser: ServerWebSocket<DesktopStream> | null
   /** To be called after each message to the browser (hold-back.ts). */
   sent(): void
+  /** Whether a message from the browser goes on to the desktop (head-start.ts). */
+  passes(data: string | Buffer): boolean
 }
 
 const relay = (stream: DesktopStream, data: string | ArrayBuffer) => {
@@ -82,14 +85,19 @@ export const openDesktopStream = async (
     protocols,
   } as unknown as string[])
   upstream.binaryType = 'arraybuffer'
+  const start = headStart((data) => upstream.send(data))
   const stream: DesktopStream = {
     kind: 'desktop',
     upstream,
     early: [],
     browser: null,
     sent: holdBack(upstream, () => stream.browser?.getBufferedAmount() ?? 0),
+    passes: start.passes,
   }
-  upstream.onmessage = (event) => relay(stream, event.data as string | ArrayBuffer)
+  upstream.onmessage = (event) => {
+    start.heard(event.data as string | ArrayBuffer)
+    relay(stream, event.data as string | ArrayBuffer)
+  }
   const opened = await new Promise<boolean>((resolve) => {
     const timer = setTimeout(() => resolve(false), OPEN_TIMEOUT_MS)
     const done = (open: boolean) => {
@@ -121,6 +129,7 @@ export const desktopStreamOpened = (ws: ServerWebSocket<DesktopStream>) => {
 }
 
 export const desktopStreamInput = (ws: ServerWebSocket<DesktopStream>, data: string | Buffer) => {
+  if (!ws.data.passes(data)) return
   if (ws.data.upstream.readyState === WebSocket.OPEN) ws.data.upstream.send(data as string)
   if (typeof data === 'string' || !isDesktopInput(data) || Date.now() - activeAt < DESKTOP_ACTIVE_EVERY_MS) return
   activeAt = Date.now()

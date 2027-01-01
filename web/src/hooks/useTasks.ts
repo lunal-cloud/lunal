@@ -8,7 +8,7 @@ import {
   type QueryKey,
 } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
-import type { AccessMode, RequestReply, RunState } from '@lunal/shared'
+import type { AccessMode, RequestReply, RunState, SlackMessageContext } from '@lunal/shared'
 import { retryWhileWaking, wakingRetryDelay } from '@/lib/waking'
 import api from '@/lib/api'
 import { showInThreadFilter } from '@/lib/threadFilter'
@@ -52,6 +52,7 @@ export interface TaskMessage {
   role: 'USER' | 'AGENT'
   status: 'RUNNING' | 'DONE' | 'FAILED'
   content: string
+  slackContext?: SlackMessageContext
   /** What a running reply is doing right now. */
   phase: string | null
   output: string | null
@@ -83,6 +84,7 @@ export interface TaskChat {
 }
 
 export interface Task extends TaskSummary {
+  slackOrigin?: { url: string; connected: boolean } | null
   baseBranch: string | null
   sandboxCredentialId: string
   agentCredentialId: string
@@ -213,8 +215,8 @@ export const useRefreshTask = (taskId: string) => {
 /** Answers what the agent is waiting on in a chat. */
 export const useReplyToAgent = (taskId: string) =>
   useMutation({
-    mutationFn: async (input: { chatId: string; requestId: string; reply: RequestReply }) =>
-      api.post(`/tasks/${taskId}/chats/${input.chatId}/reply`, { requestId: input.requestId, reply: input.reply }),
+    mutationFn: async (input: { chatId: string; runId?: string; requestId: string; reply: RequestReply }) =>
+      api.post(`/tasks/${taskId}/chats/${input.chatId}/reply`, { requestId: input.requestId, runId: input.runId, reply: input.reply }),
   })
 
 /*
@@ -444,6 +446,8 @@ export const useSendMessage = (taskId: string) => {
       attachmentInfo?: AttachmentInfo[]
       /** For a message to a running chat: picked here, so its step in the run can be found. */
       steerId?: string
+      /** With steerId: the agent drops what it's doing for it, instead of getting to it at its next step. */
+      now?: boolean
     }) => {
       const { attachmentInfo: _shown, ...body } = input
       // Sent in a tab the server is still making: it goes once the tab is there.
@@ -885,6 +889,14 @@ export interface SearchResults {
   truncated: boolean
 }
 
+export interface ReplaceResult {
+  files: number
+  replaced: number
+  /** Only sent when one or more files failed. */
+  changed?: string[]
+  failed?: string[]
+}
+
 export const useFileSearch = (taskId: string, params: SearchParams | null) =>
   useQuery({
     queryKey: [...taskFilesKey(taskId), 'search', params],
@@ -899,8 +911,9 @@ export const useFileSearch = (taskId: string, params: SearchParams | null) =>
 export const useReplaceInFiles = (taskId: string) => {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async (input: SearchParams & { replace: string; paths?: string[] }) =>
-      (await api.post(`/tasks/${taskId}/files/replace`, input, SLOW)).data.data as { files: number; replaced: number },
+    mutationKey: [...taskFilesKey(taskId), 'replace'],
+    mutationFn: async (input: SearchParams & { replace: string; paths: string[] }) =>
+      (await api.post(`/tasks/${taskId}/files/replace`, input, SLOW)).data.data as ReplaceResult,
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: taskFilesKey(taskId) })
       void queryClient.invalidateQueries({ queryKey: taskGitKey(taskId) })

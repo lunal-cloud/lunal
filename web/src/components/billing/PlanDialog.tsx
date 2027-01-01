@@ -92,11 +92,12 @@ export function SelfHostPlan({ wide, className }: { wide?: boolean; className?: 
   const original = current && (billing.data?.originalPrice ?? 0) > current.amount ? billing.data!.originalPrice : 0
   const off = original ? Math.round((1 - current!.amount / original) * 100) : 0
   const licensed = billing.data?.licensed === true
-  const buy = () =>
-    checkout.mutate(undefined, {
+  const buy = (provider?: 'polar') =>
+    checkout.mutate(provider, {
       onError: (error) => toast.error("Couldn't open checkout", { description: apiErrorMessage(error) }),
     })
-  const busy = checkout.isPending || checkout.isSuccess
+  // Polar's page is on its way in this tab; Tiun's checkout is over this one, and may be closed again.
+  const busy = checkout.isPending || !!checkout.data
 
   return (
     <PlanCard
@@ -137,15 +138,30 @@ export function SelfHostPlan({ wide, className }: { wide?: boolean; className?: 
         )
       }
       action={
-        <button
-          type="button"
-          onClick={buy}
-          disabled={busy || licensed}
-          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-brand px-4 text-[13.5px] font-semibold text-on-brand transition-[filter,opacity] hover:brightness-105 disabled:opacity-60"
-        >
-          {busy ? <Spinner className="size-4" /> : <IconCrown className="size-4" />}
-          {licensed ? 'You have Self-host' : busy ? 'Opening checkout…' : 'Get Self-host'}
-        </button>
+        <>
+          <button
+            type="button"
+            onClick={() => buy()}
+            disabled={busy || licensed}
+            className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-brand px-4 text-[13.5px] font-semibold text-on-brand transition-[filter,opacity] hover:brightness-105 disabled:opacity-60"
+          >
+            {busy ? <Spinner className="size-4" /> : <IconCrown className="size-4" />}
+            {licensed ? 'You have Self-host' : busy ? 'Opening checkout…' : 'Get Self-host'}
+          </button>
+          {billing.data?.otherCheckout && !licensed && (
+            <p className="mt-2.5 text-center text-[12px] text-fg-subtle">
+              Trouble paying?{' '}
+              <button
+                type="button"
+                onClick={() => buy('polar')}
+                disabled={busy}
+                className="underline decoration-fg-faint underline-offset-2 transition-colors hover:text-foreground hover:decoration-current disabled:opacity-60"
+              >
+                Use another checkout
+              </button>
+            </p>
+          )}
+        </>
       }
     >
       {SELF_HOST_PERKS.map((perk) => (

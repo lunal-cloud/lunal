@@ -1,9 +1,9 @@
 ---
 import LegalPage from '../components/LegalPage.astro'
-import { discord, github, refund, terms } from '../data/site'
+import { deleteAccount, discord, github, refund, terms } from '../data/site'
 ---
 
-<LegalPage title="Privacy Policy" description="What Lunal collects, why, who it is shared with, and the choices you have." updated="December 24, 2026">
+<LegalPage title="Privacy Policy" description="What Lunal collects, why, who it is shared with, and the choices you have." updated="December 31, 2026">
   <p>
     This policy explains what information Lunal collects when you use the website at lunal.cloud, the web app at app.lunal.cloud and the Lunal mobile app, how we use it, and the choices you have. We don't sell your information, and we don't show ads.
   </p>
@@ -12,13 +12,18 @@ import { discord, github, refund, terms } from '../data/site'
   <p><strong>Account details.</strong> When you sign up we receive your email address, name and profile picture, and whether your email is verified. If you sign in with Apple, Google or GitHub, we receive these from them. During onboarding we also ask where you heard about Lunal.</p>
   <p><strong>What you create in Lunal.</strong> Tasks, chat messages and the agents' replies, images and files you attach (in the mobile app, only the photos you pick or take), your environments (repositories, branches, environment variables and setup scripts), and snapshots of your sandbox work so it can be restored. Any feedback you send us.</p>
   <p><strong>Accounts you connect.</strong> The keys or logins for your coding agents and sandbox providers, and your GitHub connection. Provider API keys are encrypted when stored. We use them only to run your tasks.</p>
-  <p><strong>Payment details.</strong> Payments are handled by Polar. We receive your order status and the email and customer ID on the order. We never see or store your card number.</p>
+  <p><strong>Payment details.</strong> Payments are handled by Tiun or Polar when you buy on the web, by Apple when you buy in the iOS app, or by Google when you buy in the Android app. On the web, the country your connection comes from decides between Tiun and Polar. From Polar we receive your order status and the email and customer ID on the order; from Tiun, whether you bought the plan and the email and account ID you bought with; from Apple or Google, the purchase's ID and whether it was refunded. We never see or store your card number.</p>
   <p><strong>Student verification.</strong> If you ask for the free student plan, we receive your school's name and your school email address, or the student ID or enrollment document you upload. We use them only to check that you are a student, and keep them with your account as a record of it.</p>
-  <p><strong>Technical data.</strong> Basic request and error logs, including IP addresses, used to run the Service, keep it secure and limit abuse.</p>
+  <p><strong>Technical data.</strong> Basic request and error logs, including IP addresses, used to run the Service, keep it secure and limit abuse. We also keep the country and city you last signed in from, worked out from your IP address. If you allow notifications in the mobile app, we keep your phone's notification token to send them.</p>
+
+  <h2>Counting visits</h2>
+  <p>
+    We use PostHog to count visits to the website and the web app: which page was opened and for how long, the site or campaign link you came from, and your browser, device type, screen size, language and time zone. It doesn't use cookies or store anything in your browser, and it isn't linked to your account. PostHog uses your IP address to tell visitors apart for the day, and we don't receive it. In the app we remove task and environment IDs from the address first, and we never send what is on the page: your code, chats, keys and files are not part of it.
+  </p>
 
   <h2>The website</h2>
   <p>
-    The Lunal website doesn't use advertising or analytics trackers. It remembers your light or dark theme choice in your browser's local storage. If you press "Buy lifetime", the page loads our sign-in provider, Clerk, to check whether you are signed in, and Clerk may use cookies for that. The star count on the page comes from GitHub when the site is built.
+    The Lunal website doesn't use advertising trackers, and counts visits as described above. It remembers your light or dark theme choice in your browser's local storage. If you press "Buy lifetime", the page loads our sign-in provider, Clerk, to check whether you are signed in, and Clerk may use cookies for that. The star count on the page comes from GitHub when the site is built.
   </p>
 
   <h2>How we use it</h2>
@@ -33,7 +38,10 @@ import { discord, github, refund, terms } from '../data/site'
   <p>We share information only with the services needed to run Lunal, or the ones you choose to connect:</p>
   <ul>
     <li><strong>Clerk</strong>, for sign-in and account management.</li>
-    <li><strong>Polar</strong>, for payments.</li>
+    <li><strong>Tiun</strong> and <strong>Polar</strong>, for payments.</li>
+    <li><strong>PostHog</strong>, to count visits. It keeps that data in the United States.</li>
+    <li><strong>Apple</strong>, for purchases in the iOS app, and <strong>Google</strong>, for purchases in the Android app.</li>
+    <li><strong>Expo, Apple and Google</strong>, to deliver the mobile app's notifications, if you allow them. A notification has the agent's name and the title of your task.</li>
     <li><strong>The sandbox providers you connect.</strong> Your code and tasks run in your account with them, so they process that data under their own terms.</li>
     <li><strong>The coding agent providers you connect.</strong> Your prompts and code are sent to them to do the work, under their own terms.</li>
     <li><strong>GitHub</strong>, if you connect it, to read and push the repositories you allow.</li>
@@ -43,7 +51,7 @@ import { discord, github, refund, terms } from '../data/site'
 
   <h2>How long we keep it</h2>
   <p>
-    We keep your data while your account exists. Paused sandboxes are deleted after the number of days you set in your settings. You can delete your account in the app's settings at any time. When you do, we delete your data, except for what we must keep to follow the law or for payment records.
+    We keep your data while your account exists. Paused sandboxes are deleted after the number of days you set in your settings. You can <a href={deleteAccount}>delete your account</a> in the app's settings at any time. When you do, we delete your data, except for what we must keep to follow the law or for payment records.
   </p>
 
   <h2>Security</h2>

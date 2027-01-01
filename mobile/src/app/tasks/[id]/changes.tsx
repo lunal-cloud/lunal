@@ -62,18 +62,13 @@ function Changes({ task }: { task: Task }) {
   const reload = () => void Promise.all([root.refetch(), git.refetch()])
   const failed = (!root.data && root.error) || (!git.data && git.error)
 
-  // Nothing is read until the repo is in the sandbox.
+  // Nothing is read until the work is in the sandbox.
   if (!task.sandbox?.workPath)
     return (
-      <EmptyState
-        ios="arrow.triangle.branch"
-        md="account_tree"
-        title="No repo yet"
-        line="The changes are here once the sandbox is up and has the repository."
-      />
+      <EmptyState ios="arrow.triangle.branch" md="account_tree" title="No changes yet" line="They're here once the sandbox is ready." />
     )
   if (failed)
-    return <LoadFailed title="Couldn't read the repo" error={failed} retrying={root.isFetching || git.isFetching} onRetry={reload} />
+    return <LoadFailed title="Couldn't read the changes" error={failed} retrying={root.isFetching || git.isFetching} onRetry={reload} />
   if (!root.data || !git.data) {
     return (
       <Page>
@@ -82,7 +77,9 @@ function Changes({ task }: { task: Task }) {
     )
   }
   if (!repos.length)
-    return <EmptyState ios="arrow.triangle.branch" md="account_tree" title="No repo yet" line="The sandbox hasn't cloned one yet." />
+    return (
+      <EmptyState ios="arrow.triangle.branch" md="account_tree" title="No changes yet" line="They're here once the sandbox is ready." />
+    )
   return (
     <>
       <PullRequestButton task={task} repos={repos} changed={changes.size > 0} />
@@ -257,7 +254,9 @@ function Repo({
     exec,
     commit,
   })
-  const moves = repo.ahead > 0 || repo.behind > 0 || !repo.upstream
+  // An empty project is on no GitHub repo: nowhere to push to, or pull from, until it's given a remote.
+  const remote = repo.remotes.length > 0
+  const moves = remote && (repo.ahead > 0 || repo.behind > 0 || !repo.upstream)
   const dirty = staged.length + unstaged.length > 0
   const off = busy || locked
 
@@ -271,14 +270,16 @@ function Repo({
         </Fold>
         {open && (
           <>
-            <IconButton
-              label="Pull"
-              ios="arrow.down.to.line"
-              md="download"
-              size={17}
-              disabled={off || !repo.upstream}
-              onPress={() => void exec({ op: 'pull' }, 'Pull')}
-            />
+            {remote && (
+              <IconButton
+                label="Pull"
+                ios="arrow.down.to.line"
+                md="download"
+                size={17}
+                disabled={off || !repo.upstream}
+                onPress={() => void exec({ op: 'pull' }, 'Pull')}
+              />
+            )}
             <IconButton label="Show commit graph" ios="arrow.triangle.branch" md="account_tree" size={17} onPress={onShowGraph} />
             <IconButton label="Commit" ios="checkmark" md="check" size={17} disabled={off} onPress={() => void commit()} />
             <IconButton label="Refresh" ios="arrow.clockwise" md="refresh" size={17} loading={refreshing} onPress={onRefresh} />
@@ -345,7 +346,7 @@ function Repo({
                     showActions('Commit', [
                       { label: 'Commit', onPress: () => void commit() },
                       { label: 'Commit (Amend)', disabled: !repo.commits.length, onPress: () => void commit('none', true) },
-                      { label: 'Commit & Push', separated: true, onPress: () => void commit('push') },
+                      { label: 'Commit & Push', separated: true, disabled: !remote, onPress: () => void commit('push') },
                       { label: 'Commit & Sync', disabled: !repo.upstream, onPress: () => void commit('sync') },
                     ])
                   }
@@ -749,7 +750,7 @@ function useGitMenu({
           page('commit', 'Commit', [
             { label: 'Commit', run: () => commit() },
             { label: 'Commit (Amend)', disabled: !repo.commits.length, run: () => commit('none', true) },
-            { label: 'Commit & Push', run: () => commit('push') },
+            { label: 'Commit & Push', disabled: !repo.remotes.length, run: () => commit('push') },
             { label: 'Commit & Sync', disabled: !repo.upstream, run: () => commit('sync') },
             {
               label: 'Undo Last Commit',
@@ -767,19 +768,21 @@ function useGitMenu({
           page('sync', 'Pull, Push', [
             {
               label: repo.upstream ? 'Sync' : 'Publish Branch',
+              disabled: !repo.remotes.length,
               run: () => (repo.upstream ? exec({ op: 'sync' }, 'Sync') : exec({ op: 'push' }, 'Publish Branch')),
             },
             { label: 'Pull', disabled: !repo.upstream, run: () => exec({ op: 'pull' }, 'Pull') },
             { label: 'Pull (Rebase)', disabled: !repo.upstream, run: () => exec({ op: 'pull', rebase: true }, 'Pull (Rebase)') },
-            { label: 'Push', run: () => exec({ op: 'push' }, 'Push') },
+            { label: 'Push', disabled: !repo.remotes.length, run: () => exec({ op: 'push' }, 'Push') },
             {
               label: 'Push (Force)',
+              disabled: !repo.remotes.length,
               run: () =>
                 confirmThen(`Force push “${repo.branch}”?`, "Commits on GitHub that aren't here will be lost.", 'Force push', () =>
                   exec({ op: 'push', force: true }, 'Force Push'),
                 ),
             },
-            { label: 'Fetch', run: () => exec({ op: 'fetch' }, 'Fetch') },
+            { label: 'Fetch', disabled: !repo.remotes.length, run: () => exec({ op: 'fetch' }, 'Fetch') },
           ]),
           page('branch', 'Branch', [
             {
@@ -897,7 +900,7 @@ function useGitMenu({
                   (tag) => void exec({ op: 'deleteTag', name: tag }, `Delete Tag ${tag}`),
                 ),
             },
-            { label: 'Push Tags', disabled: !repo.tags.length, run: () => exec({ op: 'pushTags' }, 'Push Tags') },
+            { label: 'Push Tags', disabled: !repo.tags.length || !repo.remotes.length, run: () => exec({ op: 'pushTags' }, 'Push Tags') },
           ]),
           ...shown,
           said,

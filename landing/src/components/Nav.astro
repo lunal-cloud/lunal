@@ -3,14 +3,17 @@
 // column. It sits in the page flow, so it takes up its own space above the hero.
 import Button from './Button.astro'
 import Globe from './Globe.astro'
+import Icon from './Icon.astro'
 import StarButton from './StarButton.astro'
 import JiggIcon from './JiggIcon.astro'
 import type { JiggName } from '../lib/jigg'
-import { changelog, home, nav, pricing, tryUrl } from '../data/site'
+import { changelog, discord, home, nav, pricing, students, tryUrl } from '../data/site'
 
 const mobileIcons: Record<string, JiggName> = {
+  [`${home}#agents`]: 'bot',
   [`${home}#features`]: 'grid',
   [pricing]: 'tag',
+  [students]: 'hatGraduation',
   [changelog]: 'history',
 }
 ---
@@ -18,25 +21,34 @@ const mobileIcons: Record<string, JiggName> = {
 <header class="relative z-10 px-6 max-mobile:px-4">
   <div class="mx-auto grid h-16 max-w-[72rem] grid-cols-[1fr_auto_1fr] items-center gap-4 max-mobile:grid-cols-[1fr_auto] max-narrow:gap-2">
     <a class="inline-flex items-center gap-2 justify-self-start text-[16px] font-semibold tracking-[-0.01em] text-ink" href={home} aria-label="Lunal home">
-      <img class="rounded-[0.45rem]" src="/logo-128.png" alt="" width="28" height="28" />
+      <img class="rounded-[0.45rem]" src="/logo-mark.webp" alt="" width="28" height="28" />
       <span>Lunal</span>
     </a>
-    <nav class="flex gap-1 max-mobile:hidden" aria-label="Sections">
+    <nav class="flex gap-1 max-tablet:gap-0 max-mobile:hidden" aria-label="Sections">
       {
         nav.map((link) => (
-          <a class="rounded-md px-3 py-1.5 text-[14px] font-medium text-muted transition-colors duration-150 hover:bg-ink/5 hover:text-ink" href={link.href}>
+          <a class="rounded-full px-3 py-1.5 text-[14px] max-tablet:px-2 font-medium text-muted transition-colors duration-150 hover:bg-ink/5 hover:text-ink" href={link.href}>
             {link.label}
           </a>
         ))
       }
     </nav>
     <div class="flex items-center gap-2 justify-self-end max-narrow:gap-1.5">
+      <a
+        class="grid size-[2.125rem] shrink-0 place-items-center rounded-full bg-[color-mix(in_srgb,var(--ink)_7%,var(--paper))] text-ink shadow-[inset_0_0_0_1px_var(--border)] transition-[background-color,transform] duration-150 ease-smooth hover:bg-[color-mix(in_srgb,var(--ink)_11%,var(--paper))] active:scale-[0.97] max-[350px]:hidden mobile:max-[830px]:hidden"
+        href={discord}
+        target="_blank"
+        rel="noopener"
+        aria-label="Join our Discord"
+      >
+        <Icon name="discord" class="size-4" />
+      </a>
       <StarButton />
       <div class="contents max-narrow:[&>a]:px-2 max-narrow:[&>a]:text-[13px] max-narrow:[&_svg]:hidden">
         <Button href={tryUrl} target="_self" rel={undefined} variant="primary" size="small"><Globe />Try on Web</Button>
       </div>
       <details class="mobile-menu mobile:hidden">
-        <summary class="grid size-[2.125rem] cursor-pointer list-none place-items-center rounded-[0.45rem] bg-ink/[0.07] shadow-[inset_0_0_0_1px_var(--border)] text-ink transition-colors duration-150 hover:bg-ink/[0.11]">
+        <summary class="grid size-[2.125rem] cursor-pointer list-none place-items-center rounded-full bg-ink/[0.07] shadow-[inset_0_0_0_1px_var(--border)] text-ink transition-colors duration-150 hover:bg-ink/[0.11]">
           <span class="sr-only">Sections</span>
           <span class="menu-icon"><JiggIcon name="navigation" class="size-4" /></span>
           <span class="close-icon hidden"><JiggIcon name="dismiss" class="size-4" /></span>

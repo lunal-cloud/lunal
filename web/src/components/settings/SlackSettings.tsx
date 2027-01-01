@@ -36,6 +36,7 @@ const quiet = 'bg-wash-strong shadow-none'
 
 const OPTIONAL_SCOPES = [
   { id: 'channels:history', label: 'Public channel history' },
+  { id: 'users:read', label: 'Names in imported Slack quotes' },
   { id: 'groups:history', label: 'Private channel history' },
   { id: 'files:read', label: 'File import' },
 ] as const
@@ -240,9 +241,9 @@ function ChannelPolicyFields({
         <label className="grid gap-1 text-[12.5px]">
           Output visibility
           <select name="outputMode" defaultValue={rule.outputMode ?? ''} className={channelFieldClass} disabled={disabled}>
-            <option value="">Inherit workspace policy</option>
+            <option value="">Status &amp; link (default)</option>
             <option value="STATUS_AND_LINK">Status &amp; link</option>
-            <option value="SUMMARY">Summary</option>
+            <option value="SUMMARY">Summaries and verified PRs</option>
           </select>
         </label>
         <div className="flex items-end">
@@ -282,6 +283,7 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
   const [newAdminUserId, setNewAdminUserId] = useState('')
 
   const hasHistoryScope = installation.capabilities.publicChannelHistory || installation.capabilities.privateChannelHistory
+  const hasDmHistory = installation.dmEnabled && installation.capabilities.dms
   const hasFileScope = installation.capabilities.fileImport
 
   const onReauthorize = async (extraScopes?: string[]) => {
@@ -619,10 +621,10 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
             </SettingRow>
 
             <SettingRow
-              title="Output visibility"
+              title="Direct message output"
               description={
-                <PhoneText phone="What’s posted back to threads.">
-                  Default content posted back to Slack threads. Status &amp; link keeps details inside Lunal.
+                <PhoneText phone="What Lunal posts in DMs.">
+                  Choose what Lunal posts in direct messages. Enable summaries and PR cards separately for each channel.
                 </PhoneText>
               }
             >
@@ -646,7 +648,7 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
               title={
                 <span className="flex items-center gap-2">
                   <span>Thread context import</span>
-                  {!hasHistoryScope && <Badge tone="warning">Scope missing</Badge>}
+                  {!hasHistoryScope && <Badge tone="warning">Channel scopes missing</Badge>}
                 </span>
               }
               description={
@@ -654,9 +656,13 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
                   <PhoneText phone="Use the thread’s messages as context.">
                     Allow importing surrounding thread messages as task context.
                   </PhoneText>
+                ) : hasDmHistory ? (
+                  <PhoneText phone="Available in bot DMs.">
+                    Thread context is available in bot DMs. Grant channel history scopes to use it in channels.
+                  </PhoneText>
                 ) : (
-                  <PhoneText phone="Needs channels:history or groups:history.">
-                    Requires channels:history or groups:history. Reauthorize Slack with those scopes to enable.
+                  <PhoneText phone="Enable bot DMs or grant channel history.">
+                    Enable bot DMs or grant channel history scopes to use thread context.
                   </PhoneText>
                 )
               }
@@ -673,7 +679,7 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
                 <Toggle
                   label="Allow thread context import"
                   checked={installation.threadContextEnabled}
-                  disabled={!enabled || updatePolicy.isPending || (!hasHistoryScope && !installation.threadContextEnabled)}
+                  disabled={!enabled || updatePolicy.isPending || (!hasHistoryScope && !hasDmHistory && !installation.threadContextEnabled)}
                   onChange={(threadContextEnabled) => void onPolicyPatch({ threadContextEnabled })}
                 />
               </div>

@@ -38,7 +38,7 @@ import { cx } from '@/components/ui/cx'
 import StatusIcon from '@/components/layout/StatusIcon'
 import { ThreadMetaLine, useThreadMeta } from '@/components/layout/ThreadMeta'
 import { SETTINGS_PAGES } from '@/components/settings/SettingsSidebar'
-import { environmentsQuery } from '@/hooks/useEnvironments'
+import { environmentsQuery, startsFrom } from '@/hooks/useEnvironments'
 import { searchWords, TASKS_KEY, useThreadSearch, type TaskSummary, type ThreadSearchResult } from '@/hooks/useTasks'
 import { wordRanges } from '@/lib/searchHighlight'
 import { COMMANDS, type CommandId } from '@/lib/shortcuts/commands'
@@ -313,7 +313,7 @@ function Palette({ initialScope, onClose }: { initialScope: Scope; onClose: () =
       key: `environment:${environment.id}`,
       section: 'Environments',
       label: environment.name,
-      description: environment.repos.map((repo) => repo.fullName).join(', ') || undefined,
+      description: startsFrom(environment),
       icon: IconLayers,
       run: () => go(`/environments/${environment.id}`),
     })),

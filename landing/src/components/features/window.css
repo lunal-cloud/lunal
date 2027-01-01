@@ -1,0 +1,119 @@
+/* The windows on the feature stages: the app's own colors, icons and density. */
+.fw {
+  --w: light-dark(#ffffff, #121214);
+  --w-side: light-dark(#f7f7f8, #0d0d0f);
+  --w-card: light-dark(#ffffff, #19191c);
+  --w-line: light-dark(#e8e8ea, #26262a);
+  --w-line-strong: light-dark(#d6d6da, #3a3a40);
+  --w-wash: light-dark(rgb(0 0 0 / 0.035), rgb(255 255 255 / 0.045));
+  --w-wash-strong: light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.09));
+  --w-add: light-dark(#18794a, #72d39c);
+  --w-del: light-dark(#c0353a, #ff8f8f);
+  --w-mod: light-dark(#b25e00, #f2a15c);
+  --w-info: light-dark(#2456d6, #7fb2ff);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 11px;
+  background: var(--w);
+  box-shadow: 0 0 0 0.5px light-dark(rgb(0 0 0 / 0.2), rgb(255 255 255 / 0.2)), inset 0 0.5px 0 light-dark(#fff, rgb(255 255 255 / 0.08)), 0 36px 70px -20px rgb(20 4 12 / 0.6), 0 10px 24px -10px rgb(20 4 12 / 0.4);
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-align: left;
+}
+.fw [hidden] { display: none !important; }
+.fw :is(button, input, a, pre):focus-visible { outline: 1.5px solid var(--focus); outline-offset: 1px; }
+.fw svg { flex: none; }
+.fw :is(input, button) { font: inherit; }
+.fw-bar { position: relative; display: flex; flex: none; align-items: center; gap: 8px; height: 34px; padding: 0 11px; background: var(--w-side); box-shadow: inset 0 -1px 0 var(--w-line); }
+.fw-dots { display: flex; flex: none; gap: 6px; }
+.fw-dots i { width: 9px; height: 9px; border-radius: 50%; background: light-dark(#dcdce0, #2e2e33); }
+.fw-title { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--muted); font-weight: 500; pointer-events: none; }
+.fw-body { display: flex; flex: 1; min-height: 0; }
+
+.fw .ink { color: var(--ink); }
+.fw .muted { color: var(--muted); }
+.fw .faint { color: var(--faint); }
+.fw .mono { font-family: var(--mono); font-size: 0.92em; font-variant-ligatures: none; }
+.fw .add { color: var(--w-add); }
+.fw .del { color: var(--w-del); }
+.fw .grow { flex: 1; min-width: 0; }
+.fw .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fw .live { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--w-add); box-shadow: 0 0 0 3px color-mix(in srgb, var(--w-add) 18%, transparent); }
+.fw .spin { width: 11px; height: 11px; flex: none; border: 1.5px solid color-mix(in srgb, var(--w-info) 25%, transparent); border-top-color: var(--w-info); border-radius: 50%; animation: fw-spin 0.9s linear infinite; }
+.fw .count { min-width: 15px; padding: 0 4px; border-radius: 8px; background: var(--w-wash-strong); color: var(--muted); font-size: 10px; font-weight: 550; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; }
+.fw .chip { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 20px; padding: 0 7px; border-radius: 6px; background: var(--w-wash); box-shadow: inset 0 0 0 1px var(--w-line); color: var(--muted); font-size: 10.5px; font-weight: 500; }
+.fw .group { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: var(--muted); font-size: 10.5px; font-weight: 550; }
+
+/* File icons (lib/file-icons.ts), with a light version where there is one. */
+.fw .fi { width: 14px; height: 14px; flex: none; }
+.fw .fi-light, :root[data-theme='light'] .fw .fi-dark { display: none; }
+:root[data-theme='light'] .fw .fi-light { display: block; }
+
+/* Code, and changes to it. */
+.fw .c-comment { color: light-dark(#8a8a93, #6d6d76); font-style: italic; }
+.fw .c-string { color: light-dark(#18794a, #8fd6a8); }
+.fw .c-keyword { color: light-dark(#a626a4, #c792ea); }
+.fw .c-number { color: light-dark(#b06a00, #e8b453); }
+.fw .c-fn { color: light-dark(#2f5fd0, #86b3ff); }
+.fw .c-type { color: light-dark(#9a5b00, #f0c674); }
+.fw .code { margin: 0; color: var(--ink); font: 10.75px/1.7 var(--mono); font-variant-ligatures: none; tab-size: 2; }
+.fw .code code { display: block; width: max-content; min-width: 100%; padding-right: 12px; font: inherit; white-space: pre; }
+.fw .code .n { display: inline-block; color: light-dark(#b4b4bb, #55555d); text-align: right; user-select: none; }
+.fw .code .m { display: inline-block; width: 2em; text-align: center; user-select: none; }
+.fw .plus { background: color-mix(in srgb, var(--w-add) 12%, transparent); }
+.fw .minus { background: color-mix(in srgb, var(--w-del) 12%, transparent); }
+.fw .plus .m { color: var(--w-add); }
+.fw .minus .m { color: var(--w-del); }
+.fw .code b { padding: 1px 0; border-radius: 3px; font-weight: inherit; }
+.fw .plus b { background: color-mix(in srgb, var(--w-add) 26%, transparent); }
+.fw .minus b { background: color-mix(in srgb, var(--w-del) 28%, transparent); }
+
+/* A small card: an agent's steps, a diff, a test run. */
+.fw-card { border-radius: 9px; overflow: hidden; background: var(--w-card); box-shadow: 0 0 0 1px var(--w-line), 0 1px 2px rgb(0 0 0 / 0.05); }
+.fw-card > .head { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px 0 8px; box-shadow: inset 0 -1px 0 var(--w-line); color: var(--ink); font-weight: 500; }
+.fw-steps li { display: flex; align-items: center; gap: 8px; min-width: 0; height: 28px; padding: 0 10px 0 6px; font: 10.75px/1 var(--mono); }
+.fw-steps li + li { box-shadow: inset 0 1px 0 var(--w-line); }
+.fw-steps .tool { display: grid; place-items: center; width: 18px; height: 18px; flex: none; border-radius: 5px; background: var(--w-wash); box-shadow: inset 0 0 0 1px var(--w-line); color: var(--muted); }
+.fw-steps .what { flex: 1; color: var(--muted); line-height: 1.5; }
+.fw-steps .ok { color: var(--w-add); }
+.fw-steps li:not(.busy) .spin, .fw-steps .busy .ok { display: none; }
+.fw-steps:not(:has(> li:not(.later), > li.shown)) { display: none; }
+
+/* What the visitor's side says, in the brand's tint. */
+.fw-you { width: fit-content; max-width: 86%; margin-left: auto; padding: 6px 11px; border-radius: 11px 11px 4px 11px; background: color-mix(in srgb, var(--brand) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 28%, transparent); color: var(--ink); overflow-wrap: anywhere; }
+
+/* Tabs in a window: chats, files, terminals. */
+.fw-tabs { display: flex; flex: none; align-items: center; gap: 2px; height: 37px; padding: 0 7px; box-shadow: inset 0 -1px 0 var(--w-line); overflow: hidden; }
+.fw-tabs button { display: flex; align-items: center; gap: 6px; min-width: 0; height: 25px; padding: 0 9px; border-radius: 7px; color: var(--muted); font-weight: 500; white-space: nowrap; transition: background-color 150ms, color 150ms; }
+.fw-tabs button:hover { background: var(--w-wash); color: var(--ink); }
+.fw-tabs button[aria-selected='true'] { background: var(--w-wash-strong); color: var(--ink); }
+
+/* The demo shop's things. */
+.fw-thumb { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 8px; background: #f1e6d0; }
+.fw-thumb.mug { background: #dbe7ec; }
+
+/* Parts that show up one by one as a scene plays. */
+.fw .later:not(.shown) { display: none; }
+.fw .shown { animation: fw-in 320ms cubic-bezier(0.22, 1, 0.36, 1); }
+
+@keyframes fw-spin { to { transform: rotate(1turn); } }
+@keyframes fw-in { from { opacity: 0; transform: translateY(5px); } }
+@media (prefers-reduced-motion: reduce) { .fw .spin { animation: none; } }
+
+@container stage (max-width: 37rem) {
+  .fw { font-size: 12px; }
+  .fw .code { font-size: 11px; }
+}
+@container stage (max-width: 26rem) {
+  .fw-title:has(.faint) { left: 62px; justify-content: flex-start; }
+}
+/* An iPhone zooms the page for inputs under 16px: these are 16px, drawn smaller and
+   made as much wider. --beside is what shares the row with one. */
+@media (hover: none) and (pointer: coarse) {
+  .fw.fw input[type='text'] { width: 135.1%; margin-right: calc((100% - var(--beside, 0px)) * -0.351); font-size: 16px; transform: scale(0.74); transform-origin: 0 50%; }
+}

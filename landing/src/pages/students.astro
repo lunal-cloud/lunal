@@ -1,16 +1,20 @@
 ---
 // Lunal for students: the Self-host plan free for a year. The app checks who's
 // a student (Settings → Plan), so the button goes there, through sign-in.
+import Sources from '../components/Sources.astro'
 import Base from '../layouts/Base.astro'
 import Button from '../components/Button.astro'
 import JiggIcon from '../components/JiggIcon.astro'
 import Faq from '../components/sections/Faq.astro'
+import ceiling from '../assets/ceiling.webp'
+import ceilingPink from '../assets/ceiling-pink.webp'
+import type { JiggName } from '../lib/jigg'
 import { pricing, privacy, selfHostPerks, studentUrl } from '../data/site'
 
-const steps = [
-  { title: 'Sign in to Lunal', body: 'Make a free account, or use the one you have.' },
-  { title: 'Show you’re a student', body: 'Enter the code we send to your school email. No school email? Upload a student ID or enrollment letter.' },
-  { title: 'Start your first task', body: 'A school email works right away. We check documents by hand, and the answer shows up in Settings → Plan.' },
+const steps: { icon: JiggName; title: string; body: string }[] = [
+  { icon: 'people', title: 'Sign in to Lunal', body: 'Make a free account, or use the one you have.' },
+  { icon: 'hatGraduation', title: 'Show you’re a student', body: 'Enter the code we send to your school email. No school email? Upload a student ID or enrollment letter.' },
+  { icon: 'compose', title: 'Start your first task', body: 'A school email works right away. We check documents by hand, and the answer shows up in Settings → Plan.' },
 ]
 // What paying adds over a free year.
 const paidOnly = new Set(['Pay once', 'Free lifetime updates'])
@@ -26,8 +30,20 @@ const faq = [
     a: 'Upload a student ID or enrollment letter instead. Your name, the school and a current date must be readable. PNG, JPEG, WebP and PDF work, up to 10 MB.',
   },
   {
+    q: 'My document was turned down. What now?',
+    a: 'The reason is shown in Settings → Plan. Fix it and send another one there.',
+  },
+  {
+    q: 'Why does it say my school email was already used?',
+    a: 'Each school email gives one account a free year. Sign in to the account you used it on.',
+  },
+  {
+    q: 'What do I need to start?',
+    a: 'A subscription or API key for a coding agent, an account with a sandbox provider, and GitHub, so agents can clone your repos and open pull requests. Lunal helps you connect all three.',
+  },
+  {
     q: 'What happens after a year?',
-    a: 'Still studying? Send a current student ID or enrollment letter for another free year, from 30 days before yours ends. If not, you can buy the plan once and keep it.',
+    a: 'Still studying? Send a current student ID or enrollment letter for another free year, from 30 days before yours ends, and you won’t lose the days left. If not, nothing is charged, and you can buy the plan once and keep it.',
   },
   {
     q: 'Do I still pay for my agent and sandbox?',
@@ -37,41 +53,47 @@ const faq = [
 ---
 
 <Base title="Lunal for students: free for a year · Lunal" description="Students get Lunal's Self-host plan free for a year. Verify with your school email or a student ID, and renew while you're still studying.">
-  <section class="px-6 pt-24 pb-8 max-mobile:px-4 max-mobile:pt-14" data-reveal-group="load">
-    <div class="mx-auto max-w-[72rem]">
-      <h1 class="text-[clamp(2rem,4.2vw,2.75rem)] leading-[1.1] font-semibold tracking-[-0.03em] text-balance" data-reveal style="--rise: 16px; --blur: 6px; --dur: 900ms">
-        Free for students
+  <!-- The home page's painted ceiling, behind the nav and the hero. -->
+  <div class="relative isolate">
+  <picture class="contents"><Sources name="ceiling" /><img class="ceiling" src={ceiling.src} width={ceiling.width} height={ceiling.height} alt="" aria-hidden="true" fetchpriority="low" /></picture>
+  <section class="relative px-6 pt-24 pb-8 max-mobile:px-4 max-mobile:pt-14" data-reveal-group="load">
+    <div class="mx-auto flex max-w-[72rem] flex-col items-center text-center">
+      <h1 class="text-[clamp(1.5rem,7.4vw,2.75rem)] whitespace-nowrap leading-[1.1] font-semibold tracking-[-0.03em] text-balance" data-reveal style="--rise: 16px; --blur: 6px; --dur: 900ms">
+        Lunal is free for students
       </h1>
-      <p class="mt-4 max-w-[36rem] text-[16px] text-pretty text-body" data-reveal style="--rise: 10px; --blur: 4px; --dur: 900ms; --delay: 100ms">
+      <p class="mt-4 max-w-[28rem] text-[16px] leading-[1.6] text-balance text-body" data-reveal style="--rise: 10px; --blur: 4px; --dur: 900ms; --delay: 100ms">
         Get the Self-host plan free for a year, and renew it while you’re still studying.
       </p>
-      <div class="mt-7" data-reveal style="--rise: 10px; --dur: 900ms; --delay: 160ms">
+      <div class="mt-8" data-reveal style="--rise: 10px; --dur: 900ms; --delay: 160ms">
         <Button href={studentUrl} variant="primary" arrow>Get it free</Button>
       </div>
+    </div>
 
-      <div class="mt-16 grid grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] items-start gap-x-16 gap-y-12 max-tablet:grid-cols-[minmax(0,1fr)] max-mobile:mt-12" data-reveal style="--rise: 24px; --blur: 6px; --dur: 1000ms; --delay: 200ms">
-        <div>
-          <h2 class="text-[17px] font-semibold tracking-[-0.01em]">How it works</h2>
-          <ol class="mt-4 border-b border-border">
-            {
-              steps.map((step, i) => (
-                <li class="flex gap-5 border-t border-border py-6">
-                  <span class="w-4 shrink-0 text-[15px] leading-6 font-medium text-brand tabular-nums">{i + 1}</span>
-                  <div>
-                    <h3 class="text-[15px] leading-6 font-medium text-ink">{step.title}</h3>
-                    <p class="mt-1 text-[15px] leading-6 text-pretty text-body">{step.body}</p>
-                  </div>
-                </li>
-              ))
-            }
-          </ol>
-          <p class="mt-4 text-[14px] leading-6 text-muted">
-            We use what you send only to check that you’re a student. See the <a class="text-ink underline decoration-border-strong underline-offset-[3px] hover:decoration-ink" href={privacy}>Privacy Policy</a>.
-          </p>
+    <div class="mx-auto mt-24 max-w-[60rem] max-mobile:mt-16" data-reveal style="--rise: 24px; --blur: 6px; --dur: 1000ms; --delay: 200ms">
+      <h2 class="sr-only">How it works</h2>
+      <ol class="grid grid-cols-3 gap-3 max-tablet:grid-cols-1">
+        {
+          steps.map((step, i) => (
+            <li class="card p-6">
+              <div class="flex items-start justify-between">
+                <span class="grid size-11 place-items-center rounded-[0.875rem] bg-brand/15 text-brand"><JiggIcon name={step.icon} class="size-6" /></span>
+                <span class="text-[14px] font-medium text-muted tabular-nums" aria-hidden="true">{i + 1}</span>
+              </div>
+              <h3 class="mt-6 text-[17px] leading-6 font-semibold tracking-[-0.01em] text-ink">{step.title}</h3>
+              <p class="mt-1.5 text-[14px] leading-6 text-pretty text-muted">{step.body}</p>
+            </li>
+          ))
+        }
+      </ol>
+
+      <div class="card mt-3 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] p-2.5 max-tablet:grid-cols-1">
+        <div class="picture" aria-hidden="true">
+          <picture class="contents"><Sources name="ceiling-pink" /><img src={ceilingPink.src} width={ceilingPink.width} height={ceilingPink.height} alt="" loading="lazy" decoding="async" /></picture>
         </div>
-        <div>
-          <h2 class="text-[17px] font-semibold tracking-[-0.01em]">What you get</h2>
-          <ul class="mt-6 grid gap-y-3">
+        <div class="px-8 py-7 max-tablet:px-3.5 max-tablet:pt-6 max-tablet:pb-4">
+          <h2 class="text-[17px] leading-6 font-semibold tracking-[-0.01em]">What you get</h2>
+          <p class="mt-1.5 text-[14px] leading-6 text-muted">The whole Self-host plan, free for a year.</p>
+          <ul class="mt-6 grid grid-cols-[auto_auto] justify-between gap-x-4 gap-y-3 max-mobile:grid-cols-1">
             {
               perks.map((perk) => (
                 <li class="flex items-start gap-2.5 text-[14px] leading-5 text-body">
@@ -81,12 +103,45 @@ const faq = [
               ))
             }
           </ul>
-          <p class="mt-6 text-[14px] text-muted">
-            Not a student? <a class="text-ink underline decoration-border-strong underline-offset-[3px] hover:decoration-ink" href={pricing}>See pricing</a>.
-          </p>
         </div>
       </div>
+
+      <p class="mt-6 text-center text-[14px] leading-6 text-balance text-muted">
+        We use what you send only to check that you’re a student. See the <a class="text-ink underline decoration-border-strong underline-offset-[3px] hover:decoration-ink" href={privacy}>Privacy Policy</a>.
+        <br />Not a student? <a class="text-ink underline decoration-border-strong underline-offset-[3px] hover:decoration-ink" href={pricing}>See pricing</a>.
+      </p>
     </div>
   </section>
+  </div>
   <Faq id="questions" items={faq} title="Student questions" sub="Who gets it, and how it works." class="pt-24 pb-8 scroll-mt-8 max-mobile:pt-16" />
 </Base>
+
+<style>
+  .ceiling {
+    position: absolute;
+    z-index: -1;
+    top: -4.8rem; /* the nav's height and a little more */
+    left: 0;
+    width: 100%;
+    height: calc(100% + 10.9rem);
+    max-width: none;
+    object-fit: cover;
+    object-position: top;
+    pointer-events: none;
+    opacity: 0.11;
+    -webkit-mask-image: linear-gradient(to top, transparent, #000 12rem);
+    mask-image: linear-gradient(to top, transparent, #000 12rem);
+  }
+  .card {
+    border-radius: 1.75rem;
+    /* Clear of the painting behind it: white on the light page, a lighter gray on the dark one. */
+    background: light-dark(#fff, color-mix(in srgb, var(--ink) 9%, var(--paper)));
+  }
+  .picture {
+    overflow: hidden;
+    min-height: 10rem;
+    border-radius: 1.125rem;
+    background: var(--brand);
+  }
+  .picture img { width: 100%; height: 0; min-height: 100%; object-fit: cover; }
+</style>

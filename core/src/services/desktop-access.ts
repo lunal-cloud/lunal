@@ -13,6 +13,8 @@ export const DESKTOP_PORT = 47900
 export const DESKTOP_USER = 'lunal'
 /** How long a desktop link works, reconnects included. Starting the desktop again hands out a new one. */
 export const LINK_TTL_MS = 12 * 60 * 60_000
+/** Under a desktop's link: not the desktop's, but the daemon's echo, to time the way through here (DAEMON_ECHO_PATH). */
+export const ECHO_PATH = '/echo'
 const PREFIX = /^\/_desktop\/([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)(\/[^?#]*)?(\?.*)?$/
 
 /** The header the desktop server lets in. */

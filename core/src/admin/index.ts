@@ -199,8 +199,11 @@ adminRoutes.get('/users', async (req, res) => {
         onboardedAt: true,
         selfHostLicensedAt: true,
         selfHostOrderId: true,
+        appleTransactionId: true,
+        googlePurchaseToken: true,
         studentUntil: true,
         polarCustomerId: true,
+        tiunUserId: true,
         country: true,
         city: true,
         github: { select: { login: true } },
@@ -211,10 +214,10 @@ adminRoutes.get('/users', async (req, res) => {
   ])
   const page = rows.slice(0, limit)
   res.json({
-    users: page.map(({ github, _count, selfHostOrderId, ...u }) => ({
+    users: page.map(({ github, _count, selfHostOrderId, appleTransactionId, googlePurchaseToken, ...u }) => ({
       ...u,
-      /** Bought through Polar (else granted here, or none). */
-      licensePaid: selfHostOrderId !== null,
+      /** Bought through Polar, Tiun, the App Store or Google Play (else granted here, or none). */
+      licensePaid: selfHostOrderId !== null || u.tiunUserId !== null || appleTransactionId !== null || googlePurchaseToken !== null,
       githubLogin: github?.login ?? null,
       tasks: _count.tasks,
       credentials: _count.credentials,
@@ -567,12 +570,12 @@ adminRoutes.get('/onboarding/source-stats', async (_req, res) => {
 const cents = (value: unknown) =>
   Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 1_000_000 ? (value as number) : null
 
-/** { pricing: { enabled, currency, licenseCents, originalCents } }: the charged price (Polar's) and the crossed-out one. */
+/** { pricing: { enabled, currency, licenseCents, originalCents, tiun } }: the charged price (Polar's), the crossed-out one, and Tiun's own price. */
 adminRoutes.get('/pricing', async (_req, res) => {
   res.json({ pricing: await pricing() })
 })
 
-/** { licenseCents, originalCents }: originalCents 0 for no crossed-out price. */
+/** { licenseCents, originalCents }: originalCents 0 for no crossed-out price. Tiun's price is changed in Tiun's dashboard. */
 adminRoutes.put('/pricing', async (req, res) => {
   const body = (req.body ?? {}) as { licenseCents?: unknown; originalCents?: unknown }
   const licenseCents = cents(body.licenseCents)

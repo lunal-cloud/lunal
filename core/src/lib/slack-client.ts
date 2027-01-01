@@ -60,11 +60,12 @@ export interface SlackChannelInfo {
   isGroup: boolean
   isIm?: boolean
   dmUserId?: string
+  historyVisibility?: 'private' | 'public'
 }
 
-const parseRetryAfter = (header: string | null): number | undefined => {
+export const parseRetryAfter = (header: string | null): number | undefined => {
   if (!header) return undefined
-  const seconds = Number(header)
+  const seconds = header?.trim() ? Number(header) : NaN
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined
 }
 
@@ -185,7 +186,7 @@ export const slackApiRequest = async <T>(
     const codeStr = extractSlackErrorCode(payload) ?? `http_${response.status}`
     throw new SlackError(
       codeStr,
-      response.status === 429 ? 429 : response.ok ? 400 : response.status,
+      response.status === 429 || codeStr === 'ratelimited' ? 429 : response.ok ? (payload?.error ? 400 : 502) : response.status,
       `Slack API ${method} failed (${codeStr}).`,
       parseRetryAfter(response.headers.get('retry-after')),
     )
@@ -243,6 +244,9 @@ const mapSlackChannel = (raw: RawSlackChannel): SlackChannelInfo => ({
   isChannel: raw.is_channel === true,
   isGroup: raw.is_group === true,
   ...(raw.is_im && { isIm: true, dmUserId: raw.user }),
+  ...(raw.is_private === true || raw.is_group === true
+    ? { historyVisibility: 'private' as const }
+    : raw.is_channel && raw.is_private === false && { historyVisibility: 'public' as const }),
 })
 
 export const slackConversationsInfo = async (token: string, channelId: string): Promise<SlackChannelInfo> => {

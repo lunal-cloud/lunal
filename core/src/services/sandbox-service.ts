@@ -51,6 +51,8 @@ export const toSandboxDto = (sandbox: Sandbox) => ({
   /** Where the agent works: the one repo, or the folder holding several. Null until cloned. */
   workPath: sandbox.repoPath,
   daemon: daemonStatus(sandbox.id),
+  /** What Lunal made it for, when that's no task: "snapshot" or "warm". */
+  purpose: sandbox.purpose,
   createdAt: sandbox.createdAt,
   terminatedAt: sandbox.terminatedAt,
 })
@@ -120,6 +122,10 @@ export const getSandbox = async (userId: string, id: string) => {
 }
 
 export interface CreateSandboxRequest {
+  /** Its id, picked by a caller that needs it before the sandbox is there. */
+  id?: string
+  /** One Lunal makes for no task (spare-sandboxes.ts). */
+  purpose?: 'snapshot' | 'warm'
   credentialId: string
   template?: string
   /** A provider snapshot to start from instead of the template. */
@@ -167,6 +173,7 @@ export const updateSandboxSettings = async (
     defaultAgentCredentialId?: string | null
     defaultModel?: string | null
     defaultEffort?: string | null
+    prepareAhead?: boolean
     defaultSandboxCredentialId?: string | null
     defaultSize?: string | null
   },
@@ -256,7 +263,17 @@ export const createSandbox = async (userId: string, input: CreateSandboxRequest)
   // Record first, so the provider-side sandbox can be tagged with our id and
   // a crash mid-create leaves a traceable row rather than an invisible VM.
   const sandbox = await prisma.sandbox.create({
-    data: { userId, credentialId: credential.id, provider: provider.info.id, template, os: os ?? null, pauseWhenIdle, expiresAt },
+    data: {
+      ...(input.id && { id: input.id }),
+      purpose: input.purpose ?? null,
+      userId,
+      credentialId: credential.id,
+      provider: provider.info.id,
+      template,
+      os: os ?? null,
+      pauseWhenIdle,
+      expiresAt,
+    },
   })
 
   try {
@@ -282,7 +299,11 @@ export const createSandbox = async (userId: string, input: CreateSandboxRequest)
     })
     const { count } = await prisma.sandbox.updateMany({
       where: { id: sandbox.id, status: 'STARTING' },
-      data: { externalId: created.externalId, status: created.state, ...(created.template && { template: created.template }) },
+      data: {
+        externalId: created.externalId,
+        status: created.state,
+        ...(created.template && !input.snapshot && { template: created.template }),
+      },
     })
     if (count === 0) {
       // Destroyed while the provider was still creating it: don't leak the VM.
@@ -299,9 +320,9 @@ export const createSandbox = async (userId: string, input: CreateSandboxRequest)
   }
 }
 
-/** Loads a sandbox the caller owns that is alive on the provider, plus what's needed to talk to it. */
-export const resolveLive = async (userId: string, id: string) => {
-  const sandbox = await getSandbox(userId, id)
+/** Loads a sandbox the caller owns that is alive on the provider, plus what's needed to talk to it. `known`: its row, if just read. */
+export const resolveLive = async (userId: string, id: string, known?: Sandbox) => {
+  const sandbox = known?.id === id && known.userId === userId ? known : await getSandbox(userId, id)
   if (isTerminal(sandbox.status)) throw conflict('sandbox_not_running', `Sandbox is ${sandbox.status.toLowerCase()}.`)
   if (!sandbox.externalId) throw conflict('sandbox_starting', 'Sandbox is still starting.')
 
@@ -576,9 +597,23 @@ export const withSandboxAwake = async <T>(userId: string, id: string, busyMs: nu
  * use of the sandbox, so one that pauses when idle stays awake. Cheap to
  * call often: the provider hears about it about once a minute at most.
  */
-export const sandboxToucher = async (userId: string, id: string) => {
-  const live = await resolveLive(userId, id)
-  return () => void whileAwake(userId, live, 0, async () => {}).catch(() => {})
+export const sandboxToucher = async (userId: string, id: string) => (await holdSandbox(userId, id)).touch
+
+/** A sandbox something works in for a while: its row and keys are read once, not again on every call. */
+export interface HeldSandbox {
+  /** Counts as use of it (see sandboxToucher). */
+  touch: () => void
+  /** withSandboxAwake, without reading anything first. */
+  awake: <T>(busyMs: number, fn: () => Promise<T>) => Promise<T>
+}
+
+/** `known`: its row, if the caller just read it. */
+export const holdSandbox = async (userId: string, id: string, known?: Sandbox): Promise<HeldSandbox> => {
+  const live = await resolveLive(userId, id, known)
+  return {
+    touch: () => void whileAwake(userId, live, 0, async () => {}).catch(() => {}),
+    awake: (busyMs, fn) => whileAwake(userId, live, busyMs, fn),
+  }
 }
 
 /**
@@ -626,6 +661,28 @@ export const destroyOnProvider = async (userId: string, sandbox: Sandbox) => {
   const credential = await getCredential(userId, sandbox.credentialId)
   await providerCall({ provider, credentialId: credential.id }, () => provider.destroy(revealCredentials(credential), sandbox.externalId!))
 }
+
+/** How long saving a sandbox may take: big disks are slow. */
+const SNAPSHOT_TIMEOUT_MS = 15 * 60_000
+
+/** Whether new sandboxes on this provider can start from a saved one. */
+export const canSnapshot = (providerId: string) => {
+  const provider = getProvider(providerId)
+  return !!provider?.snapshot && provider.info.capabilities.snapshots
+}
+
+/** Saves the sandbox as a snapshot in its owner's account, and gives its id. It may stop the sandbox: throw it away after. */
+export const snapshotOnProvider = async (userId: string, id: string, name: string) => {
+  const live = await resolveLive(userId, id)
+  const { provider, credentials, externalId, context } = live
+  const snapshot = provider.snapshot
+  if (!snapshot) throw new HttpError(400, 'snapshots_unsupported', `${provider.info.name} can’t save sandboxes.`)
+  return whileAwake(userId, live, SNAPSHOT_TIMEOUT_MS, () => providerCall(context, () => snapshot(credentials, externalId, name)))
+}
+
+/** The provider snapshot a sandbox was started from, if it was: its environment's saved machine. */
+export const savedMachineOf = ({ template }: Pick<Sandbox, 'template'>) =>
+  template?.startsWith('snapshot:') ? template.slice('snapshot:'.length) : null
 
 /** Deletes a provider snapshot. Idempotent; a key that no longer works leaves it behind. */
 export const deleteProviderSnapshot = async (userId: string, credentialId: string, snapshotId: string) => {

@@ -28,7 +28,7 @@ sandboxGitRouter.get('/credential', async (req, res) => {
   const path = String(req.query.path ?? '')
     .replace(/^\/+/, '')
     .replace(/\.git\/?$/, '')
-  const repo = sandboxRepos(sandbox).find((r) => r.fullName.toLowerCase() === path.toLowerCase())
+  const repo = sandboxRepos(sandbox).find((r) => !r.local && r.fullName.toLowerCase() === path.toLowerCase())
   // Only the sandbox's own repos.
   if (!repo) return void res.status(404).type('text/plain').send('')
 

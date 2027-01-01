@@ -16,7 +16,9 @@ vi.mock('../src/services/daemon-gateway.ts', () => ({
 
 const { serveAgentDesktops } = await import('../src/services/desktop-service.ts')
 
-const execs = () => mocks.call.mock.calls.filter(([, , method]) => method === 'exec')
+/** Starts of the desktop: each request also waits for its windows to be manageable. */
+const execs = () =>
+  mocks.call.mock.calls.filter(([, , method, params]) => method === 'exec' && (params as { command: string }).command.includes('Xvnc'))
 
 beforeEach(() => {
   vi.clearAllMocks()

@@ -7,10 +7,18 @@ import { cx } from '@/components/ui/cx'
 import { IconCheck, IconChevronDown } from '@/icons'
 import type { ConnectorInfo, Credential, CredentialKind } from '@/hooks/useProviders'
 
-/** The ones most people pick, shown as tiles; the rest are in the dropdown. */
-const FEATURED: Record<CredentialKind, string[]> = {
-  AGENT: ['claude-code', 'codex', 'opencode'],
-  SANDBOX: ['modal', 'vercel', 'sprites'],
+/** The ones most people pick, shown as tiles with what they take or are in a few words; the rest are in the dropdown. */
+const FEATURED: Record<CredentialKind, { id: string; line: string }[]> = {
+  AGENT: [
+    { id: 'claude-code', line: 'Claude plan or API key' },
+    { id: 'codex', line: 'ChatGPT plan or API key' },
+    { id: 'opencode', line: 'Copilot, or any provider' },
+  ],
+  SANDBOX: [
+    { id: 'modal', line: 'Fast containers, with GPUs' },
+    { id: 'vercel', line: 'Runs on your Vercel account' },
+    { id: 'sprites', line: 'By Fly.io, with a 100 GB disk' },
+  ],
 }
 
 /**
@@ -33,30 +41,35 @@ export default function ConnectorSelect({
   const logo = (id: string, className = 'size-4') =>
     kind === 'AGENT' ? <AgentLogo agent={id} className={className} /> : <SandboxLogo provider={id} className={className} />
 
-  const featured = FEATURED[kind].map((id) => catalog.find((item) => item.id === id)).filter((item) => item !== undefined)
-  const rest = catalog.filter((item) => !featured.includes(item))
+  const featured = FEATURED[kind].flatMap(({ id, line }) => {
+    const item = catalog.find((entry) => entry.id === id)
+    return item ? [{ item, line }] : []
+  })
+  const rest = catalog.filter((entry) => !featured.some(({ item }) => item === entry))
 
   return (
     <div className="flex flex-col gap-3">
       {/* The popular ones, a click away. */}
       <div className="grid grid-cols-3 gap-2">
-        {featured.map((item) => {
+        {featured.map(({ item, line }) => {
           const done = connectedIds.has(item.id)
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => setConnecting(item)}
-              className="relative flex flex-col items-center gap-2 rounded-xl bg-surface px-2 pt-4 pb-3 shadow-card transition-colors hover:bg-surface-hover"
+              className="relative flex flex-col rounded-xl bg-surface p-3.5 text-left shadow-hairline transition-colors duration-150 hover:bg-surface-hover max-sm:items-center max-sm:px-2 max-sm:text-center"
             >
               <span className="grid size-10 place-items-center rounded-xl bg-wash">{logo(item.id, 'size-5')}</span>
-              <span className="text-[13px] font-medium">{item.name}</span>
+              <span className="mt-3 text-[13.5px] leading-5 font-medium">{item.name}</span>
+              {/* No room for it on a phone. */}
+              <span className="text-[12.5px] leading-[18px] text-fg-muted max-sm:hidden">{line}</span>
               {done && (
                 <span
-                  className="absolute top-2 right-2 grid size-4 place-items-center rounded-full bg-success-soft text-success"
+                  className="absolute top-3 right-3 grid size-5 place-items-center rounded-full bg-success-soft text-success max-sm:top-2 max-sm:right-2"
                   title="Connected"
                 >
-                  <IconCheck className="size-2.5" />
+                  <IconCheck className="size-3" />
                 </span>
               )}
             </button>
@@ -75,7 +88,7 @@ export default function ConnectorSelect({
             type="button"
             {...props}
             className={cx(
-              'flex h-11 w-full items-center gap-3 rounded-xl bg-surface px-3.5 text-left text-[13.5px] shadow-card transition-colors hover:bg-surface-hover',
+              'flex h-11 w-full items-center gap-3 rounded-xl bg-surface px-3.5 text-left text-[13.5px] shadow-hairline transition-colors hover:bg-surface-hover',
               props['aria-expanded'] && 'bg-surface-hover',
             )}
           >

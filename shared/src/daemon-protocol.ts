@@ -1,4 +1,4 @@
-import type { AgentCommand, AgentEvent, AgentInput, AgentModel } from './agent-stream.js'
+import type { AgentCommand, AgentEvent, AgentInput, AgentModel, RequestReply } from './agent-stream.js'
 /*
  * How core and the daemon talk. The daemon runs inside a sandbox and dials
  * out to core over one WebSocket; core never connects to the sandbox.
@@ -144,6 +144,8 @@ export interface DaemonMethods {
   'fs.read': { params: { path: string; maxBytes: number }; result: FsReadResult }
   /** Writes a file, creating its folders. */
   'fs.write': { params: { path: string; base64: string }; result: { size: number } }
+  /** Replace a regular file only if its contents still match the SHA-256 from the read. */
+  'fs.replace': { params: { root: string; path: string; base64: string; originalHash: string }; result: { size: number } }
   /** Opens a shell in a PTY; its output comes back as `terminal.data` events. */
   'terminal.open': { params: TerminalOpenParams; result: { pid: number | null; skipped?: boolean } }
   'terminal.close': { params: { id: string }; result: null }
@@ -176,10 +178,18 @@ export interface DaemonMethods {
   'desktop.link': { params: { port: number; authorization: string; ttlMs: number }; result: { path: string } }
   /** Starts a run of a coding agent. Its events come as `agent.event`. */
   'agent.start': { params: AgentStartParams; result: { started: true } }
+  /**
+   * Starts a chat's agent, on its session, without a message: one is being
+   * typed, and finds it up. Answers before the agent is. False when there's
+   * nothing to start (it's at work, or can't be started without a message).
+   */
+  'agent.warm': { params: AgentWarmParams; result: { warming: boolean } }
   /** A run's events after `after` (its seq), for catching up after a reconnect. */
   'agent.replay': { params: { runId: string; after: number }; result: { events: AgentEventEnvelope[]; ended: boolean } }
   /** Ends a conversation's agent process (the chat was closed). */
   'agent.close': { params: { chatId: string }; result: null }
+  /** Acknowledges only the reply that consumes a pending request in this run. */
+  'agent.reply': { params: { chatId: string; runId: string; requestId: string; reply: RequestReply }; result: { accepted: boolean } }
   /**
    * Gives the conversation's current run more from the user (see AgentInput
    * 'steer'). Not taken when that run is over or ending: core starts a new one then.
@@ -194,6 +204,11 @@ export interface DaemonMethods {
 }
 
 export type AgentDiscoverParams = Pick<AgentStartParams, 'agent' | 'cwd' | 'env' | 'login'>
+
+/** As the message would start it, so the agent is the one the message needs. */
+export type AgentWarmParams = Omit<AgentStartParams, 'runId' | 'prompt'> & {
+  prompt: Pick<AgentStartParams['prompt'], 'model' | 'effort' | 'access'>
+}
 
 /** The agents the daemon has a driver for. */
 export type AgentKind =
@@ -609,6 +624,13 @@ export const DAEMON_TERMINAL_PATH = '/terminal'
  * provider has no URL for the port or the browser can't reach it.
  */
 export const DAEMON_DESKTOP_PATH = '/desktop'
+/**
+ * On that port too: a WebSocket that says back what it's sent, to time the way
+ * to the sandbox. The browser opens it straight, and through core
+ * (`<desktop link>/echo`), and shows the desktop by the quicker of the two.
+ * Older daemons don't have it.
+ */
+export const DAEMON_ECHO_PATH = `${DAEMON_DESKTOP_PATH}/echo`
 
 /** What a person does, among the messages the desktop's viewer sends: keys (4, 255), the mouse (5, 188) and the clipboard (6). */
 const DESKTOP_INPUT = [4, 5, 6, 188, 255]

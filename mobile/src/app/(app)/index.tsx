@@ -1,9 +1,10 @@
 import { Image } from 'expo-image'
 import { router, usePathname } from 'expo-router'
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import AboveKeyboard from '@/components/AboveKeyboard'
+import Animated, { useAnimatedStyle } from 'react-native-reanimated'
+import AboveKeyboard, { useLift } from '@/components/AboveKeyboard'
 import Chip from '@/components/Chip'
 import HideKeyboard from '@/components/HideKeyboard'
 import Icon from '@/components/Icon'
@@ -14,7 +15,8 @@ import UsageGauge from '@/components/UsageGauge'
 import Composer, { type ComposerCommand } from '@/components/tasks/Composer'
 import { connectChoices, openConnect, useAccessMenu, useAgentMenu } from '@/components/tasks/useAgentMenu'
 import { useBilling } from '@/hooks/useBilling'
-import { useEnvironments } from '@/hooks/useEnvironments'
+import { useNeedsPlan } from '@/hooks/useNeedsPlan'
+import { EMPTY_PROJECT, isEmptyProject, startsFrom, useEnvironments } from '@/hooks/useEnvironments'
 import { useRepoBranches } from '@/hooks/useGithub'
 import { useGreeting } from '@/hooks/useGreeting'
 import { useHarnesses } from '@/hooks/useHarnesses'
@@ -34,6 +36,8 @@ import {
   withKeyModels,
 } from '@/hooks/useProviders'
 import { useSettings } from '@/hooks/useSettings'
+import { useStartEmpty } from '@/hooks/useStartEmpty'
+import { type TaskPicks, usePrepareTask } from '@/hooks/usePrepareTask'
 import { newTaskId, useCreateTask } from '@/hooks/useTasks'
 import { apiErrorCode, apiErrorMessage } from '@/lib/api'
 import { useAttachments } from '@/lib/attachments'
@@ -42,8 +46,6 @@ import { getPref, setPref, useAccessMode, usePref } from '@/lib/prefs'
 import { useColors, useIsDark } from '@/lib/theme'
 
 const DRAFT = 'lunal.new-task.draft'
-
-const needsPlan = () => notify('Your account needs a plan', 'Starting tasks takes the Self-host plan, and this account doesn’t have it.')
 
 /** New task: what to do, where (environment, branch, sandbox) and with what (agent, model), as on web. */
 export default function NewTask() {
@@ -57,6 +59,7 @@ export default function NewTask() {
   const agents = useAgentCatalog()
   const settings = useSettings()
   const billing = useBilling()
+  const needsPlan = useNeedsPlan()
   const { data: me } = useGetMe()
   const setup = useOnboardingSteps(me)
   const { harnesses } = useHarnesses()
@@ -86,6 +89,14 @@ export default function NewTask() {
   const agentKeys = keysOf('AGENT')
   const environment = environments.data?.find((e) => e.id === environmentId) ?? environments.data?.[0]
   const firstRepo = environment?.repos[0]
+  /** Its tasks start in an empty folder: no repo, no branch, and no need for GitHub. What there is without any environment, too. */
+  const fromEmpty = environment ? isEmptyProject(environment) : !!environments.data
+  const emptyProject = useStartEmpty()
+  const startEmpty = async () => {
+    const project = await emptyProject.start()
+    if (project) setEnvironmentId(project.id)
+    return project
+  }
 
   // The branch it starts from (its first repo's): the environment's, or the repo's default, unless another is picked.
   const branches = useRepoBranches(firstRepo?.fullName ?? null)
@@ -209,11 +220,21 @@ export default function NewTask() {
         label: 'Environment',
         selected: environment?.id,
         choices: (environments.data ?? []).map((e) => {
-          const repos = e.repos.map((repo) => repo.fullName).join(', ')
-          return { id: e.id, label: e.name, detail: e.name === repos ? undefined : repos }
+          const from = startsFrom(e)
+          return { id: e.id, label: e.name, detail: e.name === from ? undefined : from }
         }),
         onPick: setEnvironmentId,
         actions: [
+          // Starting without a repo: made when it's first picked, then it's in the list like any other.
+          ...(emptyProject.none
+            ? [
+                {
+                  label: EMPTY_PROJECT,
+                  icon: <Icon ios="folder" md="folder" size={18} color={c.fgMuted} />,
+                  onPress: () => void startEmpty(),
+                },
+              ]
+            : []),
           {
             label: 'New environment',
             icon: <Icon ios="plus" md="add" size={18} color={c.fgMuted} />,
@@ -250,11 +271,38 @@ export default function NewTask() {
 
   const needsSetup = !setup.loading && !!me && (!me.onboardedAt || setup.missing.length > 0)
 
+  /** Where and with what the task runs, in an environment. */
+  const picksIn = (environmentId: string): TaskPicks => ({
+    environmentId,
+    branch: branch && branch !== environmentBranch ? branch : undefined,
+    sandboxCredentialId: chosenSandbox?.id,
+    agentCredentialId: chosenAgent?.id,
+    size: chosenSize?.id,
+    os: chosenOs === 'linux' ? undefined : chosenOs,
+  })
+  // Its sandbox is got ready while it's typed, once everything it's picked from is here. A Mac is billed by the day: not ahead.
+  const canPrepare =
+    !!me &&
+    !setup.loading &&
+    !needsSetup &&
+    !(firstRepo && setup.withoutGithub) &&
+    !!chosenSandbox &&
+    !!chosenAgent &&
+    !keySizes.isLoading &&
+    !(billing.data?.enabled && !billing.data.licensed) &&
+    settings.data?.prepareAhead &&
+    chosenOs === 'linux'
+
   const submit = async (text: string) => {
     if (needsSetup) return router.push('/onboarding')
-    if (!environment || !chosenSandbox || !chosenAgent)
+    // Started without GitHub, but this environment has repos.
+    if (firstRepo && setup.withoutGithub) return router.push({ pathname: '/onboarding', params: { step: 'github' } })
+    if ((!environment && !environments.data) || !chosenSandbox || !chosenAgent)
       return notify("Couldn't start the task", "Your environments and keys haven't loaded. Check your connection, then try again.")
     if (billing.data?.enabled && !billing.data.licensed) return needsPlan()
+    // No environment at all: the empty project's is made now.
+    const target = environment ?? (emptyProject.pending ? undefined : await startEmpty())
+    if (!target) return
     const files = await attachments.take().catch(() => null)
     if (!files) return notify("Couldn't read those files", 'Remove them and add them again.')
     const id = newTaskId()
@@ -264,16 +312,11 @@ export default function NewTask() {
       id,
       repoFullName: firstRepo?.fullName,
       attachmentInfo: files.info.length ? files.info : undefined,
-      environmentId: environment.id,
-      branch: branch && branch !== environmentBranch ? branch : undefined,
+      ...picksIn(target.id),
       prompt: text,
       attachments: files.payload.length ? files.payload : undefined,
-      sandboxCredentialId: chosenSandbox.id,
-      agentCredentialId: chosenAgent.id,
       model: (agent?.models.some((m) => m.id === chosenModel) ? chosenModel : agent?.models[0]?.id) || undefined,
       effort: (efforts.includes(chosenEffort) ? chosenEffort : defaultEffort) || undefined,
-      size: chosenSize?.id,
-      os: chosenOs === 'linux' ? undefined : chosenOs,
       access,
     })
     setPref(DRAFT, '')
@@ -309,8 +352,9 @@ export default function NewTask() {
   const bottom = Math.max(insets.bottom, 10)
 
   return (
-    <AboveKeyboard rest={bottom} gap={8} style={{ backgroundColor: c.background }}>
-      <View style={styles.middle}>
+    <AboveKeyboard slide rest={bottom} gap={8} style={{ backgroundColor: c.background }}>
+      <Prepare picks={canPrepare && environment ? picksIn(environment.id) : null} />
+      <Middle>
         <Image
           source={isDark ? require('@/assets/images/logo-sticker-dark.webp') : require('@/assets/images/logo-sticker.webp')}
           style={styles.logo}
@@ -319,14 +363,20 @@ export default function NewTask() {
         <Text maxFontSizeMultiplier={1.3} style={[styles.greeting, { color: c.fgMuted }]}>
           {greeting}
         </Text>
-      </View>
-      <View style={[styles.boxWrap, { paddingBottom: bottom }]}>
+      </Middle>
+      <View style={[styles.boxWrap, { paddingBottom: bottom, backgroundColor: c.background }]}>
         <View style={styles.over}>
           <View style={styles.start}>
             <Chip
               name="Environment"
-              label={environment?.name ?? 'Environment'}
-              icon={<Icon ios="square.3.layers.3d" md="layers" size={15} color={c.fgSubtle} />}
+              label={environment?.name ?? (fromEmpty ? EMPTY_PROJECT : 'Environment')}
+              icon={
+                fromEmpty ? (
+                  <Icon ios="folder" md="folder" size={15} color={c.fgSubtle} />
+                ) : (
+                  <Icon ios="square.3.layers.3d" md="layers" size={15} color={c.fgSubtle} />
+                )
+              }
               onPress={() => openEnvironment()}
             />
           </View>
@@ -335,7 +385,7 @@ export default function NewTask() {
         <Composer
           draftKey={DRAFT}
           onSubmit={(text) => void submit(text)}
-          placeholder="Describe a change, a bug or a question…"
+          placeholder={fromEmpty ? 'Describe what you want to build…' : 'Describe a change, a bug or a question…'}
           commands={chosenAgent?.commands?.length ? chosenAgent.commands : agent?.commands}
           own={own}
           attachments={attachments}
@@ -384,9 +434,26 @@ export default function NewTask() {
   )
 }
 
+/** Follows the box's text on its own, so the screen isn't drawn again with every key. */
+function Prepare({ picks }: { picks: TaskPicks | null }) {
+  const [text] = usePref(DRAFT)
+  usePrepareTask(text, picks)
+  return null
+}
+
+/**
+ * Stays in the middle of what's left over the keyboard, moving half as far as the task box, which
+ * covers what doesn't fit. Only moved, never laid out again: iOS stretched the greeting as it was.
+ */
+function Middle({ children }: { children: ReactNode }) {
+  const { lift } = useLift()
+  const centered = useAnimatedStyle(() => ({ transform: [{ translateY: lift.value / 2 }] }))
+  return <Animated.View style={[styles.middle, centered]}>{children}</Animated.View>
+}
+
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  middle: { flex: 1, minHeight: 0, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  middle: { flex: 1, minHeight: 0, alignItems: 'center', justifyContent: 'center' },
   logo: { width: 104, aspectRatio: 336 / 340 },
   greeting: {
     fontSize: 17,
