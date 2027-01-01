@@ -14,6 +14,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Slack task owners can answer agent questions in Slack and open the exact tool approval in Lunal.
 - Slack shows task results and verified GitHub PR status when the conversation's output policy allows it, and retries delayed updates in the background.
 - `lunal-cli login`: Ctrl-C now always cleans up and exits.
+- `lunal-cli login opencode` works with OpenCode 2, and still with version 1.
 
 ## web 0.1.0-beta.43 - 2026-12-31
 

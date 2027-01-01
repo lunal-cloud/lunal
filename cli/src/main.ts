@@ -79,8 +79,13 @@ const AGENTS: Record<string, Agent> = {
           ['openai', 'ChatGPT plan'],
           ['github-copilot', 'GitHub Copilot plan'],
         ])
+        const [command, ...pre] = tool('opencode', 'opencode-ai')
+        const env = { XDG_DATA_HOME: home }
+        const version = crossSpawn.sync(command!, [...pre, '--version'], { env: { ...process.env, ...env }, encoding: 'utf8' })
+        // "opencode v2.7.0"; version 1 (still what the opencode-ai package installs) prints just "1.19.6".
+        if (Number(/(\d+)\.\d+\.\d+/.exec(version.stdout ?? '')?.[1]) >= 2) return opencodeV2Login([command!, ...pre], plan, device, home)
         const method = plan === 'openai' ? ['-m', device ? 'ChatGPT Pro/Plus (headless)' : 'ChatGPT Pro/Plus (browser)'] : []
-        await run(tool('opencode', 'opencode-ai'), ['auth', 'login', '-p', plan, ...method], { XDG_DATA_HOME: home })
+        await run([command!, ...pre], ['auth', 'login', '-p', plan, ...method], env)
         const auth = await readJson(join(home, 'opencode', 'auth.json'), 'OpenCode didn’t save a login. Sign in when it asks.')
         const entry = auth[plan] as { type?: string } | undefined
         if (entry?.type !== 'oauth') throw new Error('That isn’t a plan sign-in (an API key, maybe). Pick the plan when OpenCode asks.')
@@ -183,6 +188,34 @@ const tool = (command: string, pkg: string): string[] => {
 const kimiCode = () => {
   const version = spawnSync('kimi', ['--version'], { encoding: 'utf8' })
   return version.status === 0 && /^([2-9]|[1-9]\d)/.test(version.stdout.trim()) ? ['kimi'] : ['npx', '--yes', '@moonshot-ai/kimi-code']
+}
+
+/**
+ * OpenCode 2 and up: signs in and returns the login as version 1's auth.json,
+ * which is what Lunal's sandboxes run. It keeps logins in a database, so it's
+ * read with `auth export`. `--standalone`: without it the background service
+ * signs in, and the login lands in this machine's own OpenCode.
+ */
+const opencodeV2Login = async (opencode: string[], plan: string, device: boolean, home: string) => {
+  const env = { XDG_DATA_HOME: home, XDG_STATE_HOME: join(home, 'state'), OPENCODE_DB: join(home, 'opencode.db') }
+  const method = plan === 'openai' ? (device ? 'chatgpt-headless' : 'chatgpt-browser') : 'device'
+  await run(opencode, ['auth', 'login', plan, '--method', method, '--standalone'], env)
+  const [command, ...pre] = opencode
+  const exported = crossSpawn.sync(command!, [...pre, 'auth', 'export', plan, '--standalone'], {
+    env: { ...process.env, ...env },
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  if (exported.status !== 0) throw new Error('OpenCode didn’t give its login. Try again.')
+  const credentials = JSON.parse(exported.stdout) as {
+    value: { type: string; refresh: string; access: string; expires: number; metadata?: { accountID?: string; enterpriseUrl?: string } }
+  }[]
+  const login = credentials.find(({ value }) => value.type === 'oauth')?.value
+  if (!login) throw new Error('OpenCode didn’t save a login. Sign in when it asks.')
+  const { type, refresh, access, expires, metadata } = login
+  // Left out of the JSON when undefined.
+  const entry = { type, refresh, access, expires, accountId: metadata?.accountID, enterpriseUrl: metadata?.enterpriseUrl }
+  return JSON.stringify({ [plan]: entry })
 }
 
 const isStopped = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null
