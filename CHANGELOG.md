@@ -8,10 +8,12 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 
 ## Unreleased
+- Fix thread search ranking so whole-word and prefix matches are scored over earlier substring matches.
 
 ## web 0.1.0-beta.46 - 2027-01-02
 
 ### Terminals that feel local
+
 
 - **The chat stays put.** In a task, the editor, browser and desktop now open in the panel on the right, with your files, changes and terminals, so you can use them while you talk to the agent. Each is a tab: press **+** to open one, or make the panel full screen. Drag the panel wider and the editor sits beside the file list.
 - **Terminals that feel local.** Switch tabs or tasks and a terminal is there at once, exactly as you left it, even after a refresh. If your connection drops, the screen stays, what you type still gets there, and you miss nothing that was printed. What runs in one goes on through Lunal's own updates. New ones open faster. **⌘F** finds text in a terminal, and copying from vim or tmux reaches your clipboard. A long build or test run no longer gets paused for being idle: it keeps its sandbox up, for up to two hours after you last typed in it.
