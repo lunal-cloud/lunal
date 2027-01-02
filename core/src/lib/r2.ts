@@ -109,6 +109,8 @@ const DELETE_BATCH_SIZE = 1000
 
 /** Builds an S3/R2 DeleteObjects XML payload and its required Content-MD5 header. */
 const buildDeleteObjectsPayload = (keys: readonly string[]) => {
+  // Lunal generates the snapshot keys. An XML-forbidden control character in
+  // an arbitrary object name would cause R2 to reject the entire batch.
   const body = `<?xml version="1.0" encoding="UTF-8"?><Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${keys
     .map((key) => `<Object><Key>${escapeXml(key)}</Key></Object>`)
     .join('')}<Quiet>true</Quiet></Delete>`
@@ -116,16 +118,20 @@ const buildDeleteObjectsPayload = (keys: readonly string[]) => {
   return { body, contentMd5 }
 }
 
+const withoutNamespaces = (xml: string) => xml.replace(/<([/]?)[\w.-]+:/g, '<$1')
+const errorCode = (xml: string) => /<Code>([\w.-]+)<\/Code>/.exec(xml)?.[1]
+
 /** A successful HTTP response can still contain an Error for each key R2 couldn't delete. */
-const deleteErrors = (body: string) => {
-  const xml = body.replace(/<([/]?)[\w.-]+:/g, '<$1')
+const deleteErrors = (xml: string) => {
   if (!/<DeleteResult\b[^>]*\/>\s*$|<\/DeleteResult>\s*$/.test(xml)) throw new Error('Incomplete R2 delete result')
   return xml
     .split(/<Error\b/)
     .slice(1)
-    .map((error) => {
+    .map((fragment) => {
+      // An Error without a Key can be followed by a successful Deleted entry.
+      const error = /^[^>]*>([\s\S]*?)<\/Error>/.exec(fragment)?.[1] ?? ''
       const key = /<Key>([^<]*)<\/Key>/.exec(error)?.[1]
-      const code = /<Code>([^<]*)<\/Code>/.exec(error)?.[1] ?? 'unknown'
+      const code = errorCode(error) ?? 'unknown'
       return `${key ? JSON.stringify(unescapeXml(key)) : 'unknown key'} (${code})`
     })
 }
@@ -144,8 +150,14 @@ export const deleteObjects = async (keys: readonly string[]) => {
         body,
         headers: { 'Content-Type': 'application/xml', 'Content-MD5': contentMd5 },
       })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      failures.push(...deleteErrors(await response.text()))
+      if (!response.ok) {
+        const xml = withoutNamespaces(await response.text().catch(() => ''))
+        const code = errorCode(xml)
+        const message = /<Message>([^<]*)<\/Message>/.exec(xml)?.[1]
+        const detail = message && JSON.stringify(unescapeXml(message).slice(0, 500))
+        throw new Error([`HTTP ${response.status}`, code, detail].filter(Boolean).join(' '))
+      }
+      failures.push(...deleteErrors(withoutNamespaces(await response.text())))
     } catch (error) {
       failures.push(`batch starting at ${JSON.stringify(batch[0])} (${error instanceof Error ? error.message : 'request failed'})`)
     }
@@ -159,6 +171,7 @@ export const deleteObjects = async (keys: readonly string[]) => {
 /** Deletes every object under `prefix` in batches of up to 1,000. Nothing to do when R2 isn't configured. */
 export const deletePrefix = async (prefix: string) => {
   if (!client) return
+  if (!prefix) throw new Error('Cannot delete R2 objects with an empty prefix')
   // Finish pagination and validate every key before changing the listing.
   await deleteObjects(await listKeys(prefix))
 }

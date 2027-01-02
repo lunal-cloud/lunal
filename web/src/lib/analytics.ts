@@ -1,7 +1,8 @@
 import type { CaptureResult } from 'posthog-js'
 
 /*
- * Visits to Lunal's own app (app.lunal.cloud), counted with PostHog. Only which
+ * Visits to Lunal's own app (app.lunal.cloud), counted with PostHog and with our
+ * own Umami (stats.rinkitadhana.com, shared with our other sites). Only which
  * page was opened: this app shows people's code, chats and keys, so nothing on
  * the page is read (no clicks, text, recordings or errors), nobody is
  * identified, and no cookie or local storage is used. PostHog tells visitors
@@ -15,6 +16,9 @@ import type { CaptureResult } from 'posthog-js'
  */
 const HOST = 'app.lunal.cloud'
 const KEY = import.meta.env.VITE_POSTHOG_KEY
+// Sent to directly, without Umami's script: no outside code runs in the app.
+const UMAMI = 'https://stats.rinkitadhana.com/api/u'
+const UMAMI_SITE = 'a919b8d2-379e-4b26-99b5-a965bda4fc47'
 
 /** "/tasks/cmya0k2z" → "/tasks/:id". Which task or environment it was stays here. */
 export const cleanPath = (path: string) => path.replace(/(\/(?:tasks|environments)\/)(?!new(?:\/|$))[^/?#]+/g, '$1:id')
@@ -46,6 +50,34 @@ export const cleanEvent = (event: CaptureResult | null): CaptureResult | null =>
         .map(([key, value]) => [key, cleanValue(key, value)]),
     )
   return { ...event, properties: clean(event.properties)!, $set: clean(event.$set), $set_once: clean(event.$set_once) }
+}
+
+/** What Umami is told about a visit: the page without ids, campaign tags (utm_source…), and the site it came from. */
+export const cleanVisit = (href: string, referrer: string) => {
+  const { pathname, searchParams } = new URL(href)
+  const tags = new URLSearchParams([...searchParams].filter(([key]) => key.startsWith('utm_'))).toString()
+  return { url: cleanPath(pathname) + (tags && `?${tags}`), referrer: referrer && cleanValue('referrer', referrer) }
+}
+
+let cameFrom: string | undefined
+
+const countInUmami = async () => {
+  if (window.location.hostname !== HOST) return
+  // The site they came from goes with the first page only.
+  const visit = cleanVisit(window.location.href, cameFrom ?? document.referrer)
+  cameFrom = ''
+  const { width, height } = window.screen
+  await fetch(UMAMI, {
+    method: 'POST',
+    keepalive: true,
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      type: 'event',
+      payload: { website: UMAMI_SITE, hostname: HOST, language: navigator.language, screen: `${width}x${height}`, ...visit },
+    }),
+  })
 }
 
 const start = async () => {
@@ -81,4 +113,5 @@ let started: ReturnType<typeof start> | undefined
 export const countPage = () => {
   started ??= start()
   started.then((posthog) => posthog?.capture('$pageview')).catch(() => {})
+  countInUmami().catch(() => {})
 }

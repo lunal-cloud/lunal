@@ -109,6 +109,34 @@ test('an empty list sends no delete request', async () => {
   expect(fetch).not.toHaveBeenCalled()
 })
 
+test('an empty deletion prefix never lists the bucket', async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(page([]))
+  vi.stubGlobal('fetch', fetch)
+  await expect(deletePrefix('')).rejects.toThrow(/empty prefix/i)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+test('an error without a key never names the next successfully deleted object', async () => {
+  const body = '<DeleteResult><Error><Code>Denied</Code></Error><Deleted><Key>task/ok</Key></Deleted></DeleteResult>'
+  vi.stubGlobal('fetch', async () => new Response(body))
+  await expect(deleteObjects(['task/ok'])).rejects.toMatchObject({ errors: ['unknown key (Denied)'] })
+})
+
+test('a rejected batch includes the R2 status, code and message without dumping the response', async () => {
+  const body = '<s3:Error><s3:Code>InvalidRequest</s3:Code><s3:Message>Check a &amp; b</s3:Message><RequestId>id</RequestId></s3:Error>'
+  vi.stubGlobal('fetch', async () => new Response(body, { status: 400 }))
+  await expect(deleteObjects(['task/key'])).rejects.toMatchObject({
+    errors: ['batch starting at "task/key" (HTTP 400 InvalidRequest "Check a & b")'],
+  })
+})
+
+test('keeps the HTTP status if the error body is unreadable', async () => {
+  const response = new Response(null, { status: 403 })
+  vi.spyOn(response, 'text').mockRejectedValueOnce(new Error('connection closed'))
+  vi.stubGlobal('fetch', async () => response)
+  await expect(deleteObjects(['task/key'])).rejects.toThrow('HTTP 403')
+})
+
 test('decodes namespaced errors and keeps the full list when the summary is shortened', async () => {
   const keys = Array.from({ length: 8 }, (_, i) => 'task/key-' + i)
   const errors = keys.map((key) => `<s3:Error><s3:Key>${key}</s3:Key><s3:Code>Denied</s3:Code></s3:Error>`).join('')
