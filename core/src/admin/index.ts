@@ -430,9 +430,20 @@ const ERROR_KINDS: [RegExp, string][] = [
 ]
 const errorKind = (error: string | null) => (error ? (ERROR_KINDS.find(([pattern]) => pattern.test(error))?.[1] ?? 'Other error') : null)
 
+/**
+ * The runs an agent did: those of chats with one of its keys, or of chats without a key of
+ * their own in tasks with one. Runs whose key was deleted are no agent's.
+ */
+const ranWithAgent = async (agent: string): Promise<Prisma.TaskMessageWhereInput> => {
+  const keys = await prisma.providerCredential.findMany({ where: { kind: 'AGENT', provider: agent }, select: { id: true } })
+  const agentCredentialId = { in: keys.map((key) => key.id) }
+  return { OR: [{ chat: { agentCredentialId } }, { chat: { agentCredentialId: null }, task: { agentCredentialId } }] }
+}
+
 /** ?status=all|failed|running|done&agent=&limit=&cursor= : newest first. Anonymous. */
 adminRoutes.get('/runs', async (req, res) => {
   const status = str(req.query.status)
+  const agent = str(req.query.agent)
   const cursor = str(req.query.cursor)
   const limit = limitOf(req.query.limit)
   const where: Prisma.TaskMessageWhereInput = {
@@ -444,6 +455,7 @@ adminRoutes.get('/runs', async (req, res) => {
         : status === 'done'
           ? { status: 'DONE' }
           : {}),
+    ...(agent ? await ranWithAgent(agent) : {}),
   }
   const [rows, total] = await Promise.all([
     prisma.taskMessage.findMany({
