@@ -14,6 +14,12 @@ import { log } from './log.ts'
 import { Rpc } from './rpc.ts'
 import { registerTerminal } from './terminal.ts'
 
+// One agent's stray failure mustn't end the others, and the terminals, with the daemon: OpenCode's SDK leaves
+// one behind each time its event stream is closed.
+process.on('unhandledRejection', (error) =>
+  log.error('unhandled rejection', { error: error instanceof Error ? (error.stack ?? error.message) : String(error) }),
+)
+
 let config
 try {
   config = loadConfig()
