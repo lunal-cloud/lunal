@@ -1,6 +1,7 @@
 /*
- * Visits to lunal.cloud, counted with PostHog: which page, and where the
- * visitor came from. No cookies or local storage, nobody is identified, and
+ * Visits to lunal.cloud, counted with PostHog and with our own Umami
+ * (stats.rinkitadhana.com, shared with our other sites): which page, and where
+ * the visitor came from. No cookies or local storage, nobody is identified, and
  * clicks and text aren't read. PostHog tells visitors apart by a hash it
  * changes every day. The app has its own copy (web/src/lib/analytics.ts).
  *
@@ -13,6 +14,30 @@ const bare = (value: unknown) => (typeof value === 'string' && /^https?:\/\//i.t
 
 /** The ids ad networks put on a click (gclid, fbclid…): they can point to one person, so they're left out. */
 const AD_CLICK = /(clk?id|cid|braid|gclsrc|gad_source|li_fat_id|igshid|epik|oppref|_kx)$/
+
+/** One visit, sent to Umami directly: its script isn't loaded. Of the ?query, only campaign tags go. */
+const countInUmami = () => {
+  const tags = new URLSearchParams([...new URLSearchParams(location.search)].filter(([key]) => key.startsWith('utm_'))).toString()
+  return fetch('https://stats.rinkitadhana.com/api/u', {
+    method: 'POST',
+    keepalive: true,
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      type: 'event',
+      payload: {
+        website: 'a7362ca9-4a42-4a3f-abce-494178fec009',
+        hostname: 'lunal.cloud',
+        url: location.pathname + (tags && `?${tags}`),
+        referrer: bare(document.referrer),
+        title: document.title,
+        language: navigator.language,
+        screen: `${screen.width}x${screen.height}`,
+      },
+    }),
+  })
+}
 
 const start = async () => {
   const { default: posthog } = await import('posthog-js/dist/module.slim')
@@ -48,7 +73,7 @@ const start = async () => {
 }
 
 if (/^(www\.)?lunal\.cloud$/.test(location.hostname)) {
-  const run = () => void start().catch(() => {}) // A blocker may stop it.
+  const run = () => void Promise.allSettled([start(), countInUmami()]) // A blocker may stop them.
   const whenIdle = () => ('requestIdleCallback' in window ? requestIdleCallback(run, { timeout: 3000 }) : setTimeout(run, 1000))
   if (document.readyState === 'complete') whenIdle()
   else addEventListener('load', whenIdle, { once: true })

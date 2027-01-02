@@ -9,6 +9,8 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## Unreleased
 
+- lunal.cloud and app.lunal.cloud also count visits with Umami, which we host ourselves, to see which countries they come from. Like before, there are no cookies, nothing is linked to your account, and task and environment ids are never sent. A self-hosted app sends nothing.
+
 ## web 0.1.0-beta.47 - 2027-01-02
 
 ### Security and stability fixes
