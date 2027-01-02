@@ -284,7 +284,8 @@ const follow = (run: LiveRun) => {
         if (run.ended) return
         if (Date.now() >= deadline) return abandon(run, 'Lost the sandbox while the agent was working.')
         follow(run)
-        await catchUp(run)
+        // One still being started is caught up once it has: until then the daemon doesn't know it.
+        if (run.started) await catchUp(run)
       })()
     },
   })

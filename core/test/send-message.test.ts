@@ -123,7 +123,7 @@ const startSandbox = vi.hoisted(() => vi.fn())
 vi.mock('../src/services/start-sandbox.js', () => ({ startSandbox, cloneWork: vi.fn(), writeEnvFiles: vi.fn() }))
 vi.mock('../src/services/push-service.js', () => ({ notifyRunEnded: async () => {} }))
 
-const { callDaemon } = await import('../src/services/daemon-gateway.ts')
+const { callDaemon, notifyDaemon } = await import('../src/services/daemon-gateway.ts')
 const { HttpError } = await import('../src/lib/http-error.ts')
 const { prepareMessage, sendMessage } = await import('../src/services/task-service.ts')
 const licensed = { selfHostLicensedAt: new Date(), studentUntil: null } as never
@@ -160,11 +160,14 @@ beforeEach(() => {
   }
   state.calls = []
   state.daemon = []
+  state.follow = null
   state.saving = null
   state.connected = true
   state.waking = null
   state.wakes = 0
   startSandbox.mockReset()
+  vi.mocked(callDaemon).mockReset()
+  vi.mocked(notifyDaemon).mockReset()
 })
 
 describe('a follow-up in a sandbox that’s up', () => {
@@ -216,6 +219,29 @@ describe('a follow-up in a sandbox that’s up', () => {
     state.follow!.onDisconnect()
 
     await vi.waitFor(() => expect(state.chat.status).toBe('FAILED'))
+  })
+
+  test('whose daemon reconnects before the run starts still runs', async () => {
+    let save = () => {}
+    state.saving = new Promise((resolve) => (save = resolve))
+    const sending = sendMessage('u', 't', { prompt: 'a', chatId: state.chat.id as string }, licensed)
+    await vi.waitFor(() => expect(state.follow).not.toBeNull())
+    vi.mocked(callDaemon).mockImplementation(async () => {
+      if (!started().length) throw new HttpError(502, 'daemon_not_found', 'That run isn’t here.')
+      return { events: [] } as never
+    })
+
+    state.follow!.onDisconnect()
+    await settle()
+    expect(started()).toHaveLength(0)
+    expect(state.chat.status).toBe('RUNNING')
+
+    save()
+    await sending
+    await settle()
+    expect(started()).toHaveLength(1)
+    expect(state.chat.status).toBe('RUNNING')
+    expect(notifyDaemon).not.toHaveBeenCalled()
   })
 
   test('that can’t be saved starts nothing, and lets the chat go', async () => {
