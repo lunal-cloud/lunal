@@ -9,6 +9,9 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## Unreleased
 
+- A timed-out exec command no longer blocks the daemon on orphaned children; its process group is killed and long-running execs are ended when the daemon shuts down.
+- A terminal shell that fails to start no longer marks its id as opened, so the same id can open again.
+
 ## web 0.1.0-beta.47 - 2027-01-02
 
 ### Security and stability fixes

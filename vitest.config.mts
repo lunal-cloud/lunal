@@ -44,7 +44,15 @@ export default defineConfig({
       { test: { name: 'scripts', root: here('./scripts'), environment: 'node' } },
       // The daemon runs on Bun. Its tests run here under Node, so they cover
       // modules that don't call Bun's own APIs (Bun.spawn, Bun.serve, ...).
-      { resolve: { alias }, test: { name: 'daemon', root: here('./daemon'), environment: 'node' } },
+      {
+        resolve: { alias },
+        test: {
+          name: 'daemon',
+          root: here('./daemon'),
+          environment: 'node',
+          exclude: ['**/node_modules/**', '**/*.bun.test.ts'],
+        },
+      },
     ],
   },
 })
