@@ -1,11 +1,14 @@
 import { posix } from 'node:path'
 import type { Prisma, Sandbox } from '../generated/prisma/client.js'
+import { toDotenv } from '../lib/dotenv.js'
 import { badRequest, HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { callSandbox } from './daemon-service.js'
 import { splitRepoEnvKey } from './environment-service.js'
 import { BRANCH_PATTERN, commitAuthor, getRepoAccess, type RepoAccess, type RepoRef } from './github-service.js'
 import { getSandbox } from './sandbox-service.js'
+
+export { toDotenv }
 
 /*
  * Repos in a sandbox, cloned by its daemon.
@@ -23,7 +26,10 @@ const NEWER = '__LUNAL_NEWER__'
 /** Where clones go in a sandbox. */
 const WORKSPACE = '$HOME/workspace'
 
-export const tail = (text: string, chars = 600) => (text.length > chars ? `…${text.slice(-chars)}` : text)
+export const tail = (text = '', chars = 600) => {
+  const value = text ?? ''
+  return value.length > chars ? `…${value.slice(-chars)}` : value
+}
 
 /** Single-quotes a string for POSIX shells. */
 export const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
@@ -318,21 +324,6 @@ export const prepareProject = async (userId: string, sandboxId: string) => {
   })
 }
 
-/**
- * Variables as a .env file, read back exactly by dotenv: plain when safe; else
- * in a quote the value doesn't contain (dotenv keeps those as they are); a
- * line break as \\n in double quotes, which dotenv turns back into one.
- */
-export const toDotenv = (vars: Record<string, string>) =>
-  Object.entries(vars)
-    .map(([name, value]) => {
-      if (!/[\s#"'`]/.test(value) && value) return `${name}=${value}\n`
-      if (value.includes('\n')) return `${name}="${value.replaceAll('\n', '\\n')}"\n`
-      const mark = ["'", '"', '`'].find((q) => !value.includes(q)) ?? '"'
-      return `${name}=${mark}${value}${mark}\n`
-    })
-    .join('')
-
 /** Keeps a file git shouldn't see out of it: excluded or, where the repo tracks it, its local changes ignored. */
 export const keepOutOfGit = (path: string) => {
   const file = quote(path)
@@ -342,7 +333,6 @@ export const keepOutOfGit = (path: string) => {
     `else mkdir -p .git/info && { grep -qxF ${line} .git/info/exclude 2>/dev/null || echo ${line} >> .git/info/exclude; }; fi`,
   ].join('\n')
 }
-
 /**
  * Writes each repo's own variables to their files in its folder: the .env at
  * its root, or another path ("owner/name#core/.env"). Readable by their owner

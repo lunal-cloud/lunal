@@ -6,8 +6,9 @@ Each product has its own version and tag: `web-vX.Y.Z` (web app + core) and `cli
 
 The landing page's changelog (`/changelog`) is built from this file: each release is a `## web 0.1.0 - YYYY-MM-DD` (or `cli`) heading, an optional `### Short title` (shown on the home page's changelog cards), an optional paragraph, then `- ` bullets.
 
-
 ## Unreleased
+
+- Fix `toDotenv` handling of multiline values, literal `\n`, and CRLF line endings.
 
 ## web 0.1.0-beta.47 - 2027-01-02
 
@@ -121,6 +122,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Cleaning up old snapshots takes fewer requests to R2.
 
 ## web 0.1.0-beta.35 - 2026-12-25
+
 ### A smoother Desktop view
 
 - The Desktop view is smoother and uses less data: up to 60 frames a second, sent as video where the sandbox and your browser can.
