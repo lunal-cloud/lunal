@@ -518,6 +518,10 @@ const sockets = new WebSocketServer({
   handleProtocols: (_protocols, req) => chosenProtocol.get(req) || false,
 })
 
+export const closePreviewSockets = () => {
+  for (const client of [...sockets.clients]) client.close(1001, 'shutting down')
+}
+
 const reject = (socket: Duplex, status: string) => {
   socket.write(`HTTP/1.1 ${status}\r\n\r\n`)
   socket.destroy()
@@ -634,7 +638,9 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
           port,
           path,
           headers: [
-            ...localHeaders(req.headers, port).filter(([name]) => !name.startsWith('sec-websocket') && name !== 'authorization'),
+            ...localHeaders(req.headers, port).filter(
+              ([name]) => !name.startsWith('sec-websocket') && !(desktop && name === 'authorization'),
+            ),
             ...(authorization ? ([['authorization', authorization]] as HeaderList) : []),
           ],
           protocols,

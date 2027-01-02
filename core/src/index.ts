@@ -17,7 +17,7 @@ import { recoverInterruptedRuns } from './services/task-service.js'
 import { createTerminalServer } from './services/terminal-service.js'
 import { servePreviewLinks } from './services/preview-service.js'
 import { createDevtoolsServer } from './services/devtools-service.js'
-import { handlePreviewUpgrade, serveDesktopActivity, usePreviewDevtools } from './services/preview-gateway.js'
+import { closePreviewSockets, handlePreviewUpgrade, serveDesktopActivity, usePreviewDevtools } from './services/preview-gateway.js'
 
 await loadLegacyTokenCutoff()
 await recoverInterruptedRuns()
@@ -49,6 +49,7 @@ const shutdown = (signal: string) => {
   stopSlackWorker()
   closeDaemonConnections()
   // Open terminals would otherwise keep the server from closing.
+  closePreviewSockets()
   for (const client of [...terminals.wss.clients, ...devtools.wss.clients]) client.close(1001, 'shutting down')
   server.close(async () => {
     await prisma.$disconnect()
