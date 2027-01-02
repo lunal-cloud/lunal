@@ -8,6 +8,7 @@ import {
 import type { AccessMode, AgentCommand, AgentLimits, AgentModel, RequestReply, StepBody, StepKind, TodoItem } from '@lunal/shared'
 import {
   afterwards,
+  DISCOVER_WAIT_MS,
   promptText,
   reason,
   Requests,
@@ -108,10 +109,10 @@ export const copilotDriver: DriverFactory = (setup) => {
   /** Copilot's slash commands (its own, skills, plugins): listed once per conversation, run by name. */
   const commandNames = new Set<string>()
   let commandsRead = false
-  const readCommands = async () => {
+  const readCommands = async (waitMs = 5_000) => {
     if (commandsRead || !session) return
     commandsRead = true
-    const answer = (await Promise.race([session.rpc.commands.list().catch(() => null), Bun.sleep(5_000).then(() => null)])) as {
+    const answer = (await Promise.race([session.rpc.commands.list().catch(() => null), Bun.sleep(waitMs).then(() => null)])) as {
       commands?: { name: string; description?: string }[]
     } | null
     const commands: AgentCommand[] = (answer?.commands ?? [])
@@ -122,10 +123,10 @@ export const copilotDriver: DriverFactory = (setup) => {
   }
   /** Once per conversation: the models this Copilot plan offers. */
   let modelsRead = false
-  const readModels = async () => {
+  const readModels = async (waitMs = 5_000) => {
     if (modelsRead || !client) return
     modelsRead = true
-    const listed = await Promise.race([client.listModels().catch(() => null), Bun.sleep(5_000).then(() => null)])
+    const listed = await Promise.race([client.listModels().catch(() => null), Bun.sleep(waitMs).then(() => null)])
     const models: AgentModel[] = (listed ?? []).map((model) => ({
       id: model.id,
       label: model.name || model.id,
@@ -431,6 +432,13 @@ export const copilotDriver: DriverFactory = (setup) => {
       requests.drop()
       tools.close()
       end()
+    },
+    async discover(report) {
+      emit = report
+      // A session with nothing sent: the plan's models and commands, and no turn.
+      if (!session) await open({})
+      // A cold start (the CLI loading, signing in) takes longer than a warm conversation's answer.
+      await Promise.all([readModels(DISCOVER_WAIT_MS), readCommands(DISCOVER_WAIT_MS)])
     },
   }
   return driver

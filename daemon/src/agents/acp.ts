@@ -10,6 +10,7 @@ import type {
   TodoItem,
 } from '@lunal/shared'
 import {
+  DISCOVER_WAIT_MS,
   historyPreamble,
   promptText,
   reason,
@@ -192,6 +193,9 @@ export const acpDriver =
     let midTurn: { blocks: Json[]; settle: (taken: boolean) => void }[] = []
     let authMethods: { id: string; type?: string }[] = []
     let loading = false
+    /** Set once the session's commands update has been reported. Discovery waits for it, but not forever. */
+    let commandsSeen = false
+    let commandsReady: (() => void) | null = null
 
     // The current run.
     let emit: Emit = () => {}
@@ -248,7 +252,11 @@ export const acpDriver =
             description: str(command.description) || undefined,
             hint: str((command.input as Json | null)?.hint) || undefined,
           }))
-        if (commands.length) emit({ type: 'commands', commands })
+        if (commands.length) {
+          commandsSeen = true
+          emit({ type: 'commands', commands })
+          commandsReady?.()
+        }
         return
       }
       if (loading || params.sessionId !== sessionId) return
@@ -675,6 +683,21 @@ export const acpDriver =
         tools.close()
         rpc?.kill()
         rpc = null
+      },
+      async discover(report) {
+        emit = report
+        // A session and nothing sent: its models come back with it, its commands as an update, and there is no turn.
+        if (!rpc || !ready) ready = start()
+        await ready
+        if (!sessionId) await openSession()
+        if (commandsSeen) return
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, DISCOVER_WAIT_MS)
+          commandsReady = () => {
+            clearTimeout(timer)
+            resolve()
+          }
+        })
       },
     }
     return driver

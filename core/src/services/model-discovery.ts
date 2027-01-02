@@ -11,15 +11,29 @@ import { discovering } from './model-discovery-state.js'
 import { createSandbox, destroySandbox } from './sandbox-service.js'
 
 /*
- * Some agent keys can't list their models from the outside: a Claude
- * subscription token, an OpenCode or Pi plan login. Only the agent knows what
- * that account may use. So before the first task, Lunal starts the agent in a
- * short-lived sandbox of the user's, asks it (the daemon's `agent.discover`,
- * which sends no prompt), keeps the list on the key and ends the sandbox.
+ * Some agent keys can't list their models from the outside. Only the agent
+ * knows what that account may use: a subscription or plan login, or an agent
+ * whose catalog only it can list. So before the first task, Lunal starts the
+ * agent in a short-lived sandbox of the user's, asks it (the daemon's
+ * `agent.discover`, which sends no prompt), keeps the list on the key and ends
+ * the sandbox.
  */
 
 /** Agents the daemon can ask before they run. */
-const DISCOVERABLE = new Set<AgentKind>(['claude-code', 'opencode', 'pi'])
+const DISCOVERABLE = new Set<AgentKind>([
+  'claude-code',
+  'opencode',
+  'pi',
+  'gemini',
+  'qwen',
+  'copilot',
+  'cursor',
+  'goose',
+  'kimi',
+  'kiro',
+  'muse',
+  'acp',
+])
 /** The sandbox's whole life, an agent install included; it's ended sooner when done. */
 const SANDBOX_LIFETIME_MS = 15 * 60_000
 const DISCOVER_CALL_MS = 120_000

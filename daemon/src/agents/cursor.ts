@@ -1,6 +1,6 @@
 import type { SDKAgent, SDKCustomTool, Run } from '@cursor/sdk'
 import type { AccessMode, AgentModel, StepBody, StepKind, TodoItem } from '@lunal/shared'
-import { afterwards, promptText, reason, type Driver, type DriverFactory, type Emit, type RunOutcome } from './driver.ts'
+import { afterwards, DISCOVER_WAIT_MS, promptText, reason, type Driver, type DriverFactory, type Emit, type RunOutcome } from './driver.ts'
 import { lunalStep, lunalTools } from './lunal-tools.ts'
 import { loadSdk } from './sdk.ts'
 
@@ -161,13 +161,13 @@ export const cursorDriver: DriverFactory = (setup) => {
 
   /** Once per conversation: the models this Cursor account can use. */
   let modelsRead = false
-  const readModels = async () => {
+  const readModels = async (waitMs = 5_000) => {
     if (modelsRead) return
     modelsRead = true
     const { Cursor } = await load({ ...process.env, ...setup.env })
     const listed = await Promise.race([
       Cursor.models.list({ apiKey: setup.env.CURSOR_API_KEY }).catch(() => null),
-      Bun.sleep(5_000).then(() => null),
+      Bun.sleep(waitMs).then(() => null),
     ])
     const models: AgentModel[] = (listed ?? []).map((model) => ({
       id: model.id,
@@ -258,6 +258,11 @@ export const cursorDriver: DriverFactory = (setup) => {
     close() {
       agent?.close()
       agent = null
+    },
+    async discover(report) {
+      emit = report
+      // The account's models come from its API: no agent is started, and no turn is sent.
+      await readModels(DISCOVER_WAIT_MS)
     },
   }
   return driver

@@ -2,6 +2,7 @@ import { MuseCapabilityNotGrantedError, MuseClient, type Session, type Turn } fr
 import type { AccessMode, AgentLimits, AgentModel, PromptPart, StepBody, StepKind, TodoItem } from '@lunal/shared'
 import {
   afterwards,
+  DISCOVER_WAIT_MS,
   historyPreamble,
   promptText,
   reason,
@@ -228,10 +229,10 @@ export const museDriver: DriverFactory = (setup) => {
   }
 
   /** Once per conversation: the models this account can use. */
-  const readModels = async () => {
+  const readModels = async (waitMs = 5_000) => {
     if (modelsRead || !client) return
     modelsRead = true
-    const listed = await Promise.race([client.listModels().catch(() => null), Bun.sleep(5_000).then(() => null)])
+    const listed = await Promise.race([client.listModels().catch(() => null), Bun.sleep(waitMs).then(() => null)])
     const models: AgentModel[] = (listed?.models ?? []).map((model) => ({
       id: model.modelId,
       label: model.displayLabel || model.modelId,
@@ -384,6 +385,12 @@ export const museDriver: DriverFactory = (setup) => {
       client = null
       session = null
       void current?.close().catch(() => {})
+    },
+    async discover(report) {
+      emit = report
+      // A session with nothing sent: the account's models, and no turn.
+      if (!client) await open(undefined)
+      await readModels(DISCOVER_WAIT_MS)
     },
   }
   return driver
