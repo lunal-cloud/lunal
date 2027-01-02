@@ -5,6 +5,7 @@ import { prisma } from '../lib/prisma.js'
 import { appleProductId, processAppleNotification } from '../services/apple-purchase-service.js'
 import { polarEnabled, processPolarWebhook, verifyPolarWebhook } from '../services/billing-service.js'
 import { processTiunWebhook, tiunEnabled } from '../services/tiun-service.js'
+import { endUserAccess } from '../services/user-access.js'
 import { deleteUserByClerkId, syncUserFromClerk } from '../services/user-service.js'
 
 export const webhooksRouter = Router()
@@ -34,11 +35,14 @@ webhooksRouter.post('/clerk', express.raw({ type: 'application/json', limit: '51
 
   switch (event.type) {
     case 'user.created':
-    case 'user.updated':
+    case 'user.updated': {
       // Treat the event as a signal and re-read the user from Clerk, so a
       // late or replayed delivery can never write stale data.
-      await syncUserFromClerk(event.data.id)
+      const user = await syncUserFromClerk(event.data.id)
+      // Banned in Clerk's dashboard. Not for a lock: Clerk sets those on wrong passwords, which anyone can type.
+      if (user?.blocked && event.data.banned) await endUserAccess(user.id)
       break
+    }
     case 'user.deleted':
       if (event.data.id) await deleteUserByClerkId(event.data.id)
       break

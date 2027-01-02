@@ -12,15 +12,42 @@ const isStatus = (error: unknown, status: number) =>
 
 const warn = (what: string) => (error: unknown) => console.warn('[account] couldn’t', what, error instanceof Error ? error.message : error)
 
+/** Times each thing is tried: with the rows go the keys to it, so there's no later. */
+const TRIES = 3
+const RETRY_MS = 1000
+
+/** Runs a cleanup until it works. Not again for an answer that won't change (a key that's no longer good). */
+const insist = async (job: () => Promise<unknown>) => {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await job()
+    } catch (error) {
+      if (tries >= TRIES || (error instanceof HttpError && error.status < 500 && error.status !== 429)) throw error
+      await new Promise((resolve) => setTimeout(resolve, tries * RETRY_MS))
+    }
+  }
+}
+
+/** Accounts being deleted: Clerk says one is gone while it's still taken apart here, and says it again until it's answered. */
+const deleting = new Map<string, ReturnType<typeof takeApart>>()
+
 /**
  * Deletes the account and everything it has: its sandboxes and environment
  * snapshots on the providers (with its own keys), its saved work, pictures
  * and student documents in R2, the GitHub grant, its Clerk sign-in, then every row (they cascade).
  * Cleanup on the providers is best effort: a key that no longer works leaves
  * that provider's things behind. `appleCode`, from the iOS app, also ends their
- * Sign in with Apple.
+ * Sign in with Apple. Asked again meanwhile, it's the same deletion.
  */
-export const deleteUserCompletely = async (id: string, appleCode?: string) => {
+export const deleteUserCompletely = (id: string, appleCode?: string) => {
+  const current = deleting.get(id)
+  if (current) return current
+  const job = takeApart(id, appleCode).finally(() => deleting.delete(id))
+  deleting.set(id, job)
+  return job
+}
+
+const takeApart = async (id: string, appleCode?: string) => {
   const user = await prisma.user.findUnique({ where: { id }, select: { clerkId: true, blocked: true } })
   if (!user) throw new HttpError(404, 'not_found', 'User not found')
   // Nothing new starts while it's taken apart.
@@ -35,16 +62,18 @@ export const deleteUserCompletely = async (id: string, appleCode?: string) => {
   ])
   await Promise.all([
     appleCode && appleSignInConfigured && revokeAppleSignIn(appleCode).catch(warn('end Sign in with Apple')),
-    ...sandboxes.map((sandbox) => destroyOnProvider(id, sandbox).catch(warn(`destroy sandbox ${sandbox.id}`))),
+    ...sandboxes.map((sandbox) => insist(() => destroyOnProvider(id, sandbox)).catch(warn(`destroy sandbox ${sandbox.id}`))),
     ...snapshots.map((snapshot) =>
-      deleteProviderSnapshot(id, snapshot.credentialId, snapshot.externalId!).catch(warn('delete an environment snapshot')),
+      insist(() => deleteProviderSnapshot(id, snapshot.credentialId, snapshot.externalId!)).catch(warn('delete an environment snapshot')),
     ),
   ])
 
   await disconnectGitHub(id).catch(warn('revoke GitHub'))
   if (r2Enabled) {
-    await Promise.all([deletePrefix(`users/${id}/`), deletePrefix(`backgrounds/${id}/`), deletePrefix(`students/${id}/`)]).catch(
-      warn('delete files in R2'),
+    await Promise.all(
+      [`users/${id}/`, `backgrounds/${id}/`, `students/${id}/`].map((prefix) =>
+        insist(() => deletePrefix(prefix)).catch(warn(`delete ${prefix} in R2`)),
+      ),
     )
   }
 

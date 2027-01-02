@@ -329,6 +329,8 @@ export interface DaemonNotifications {
   'terminal.unwatch': { id: string }
   /** Stop a response's body (the browser went away). */
   'http.cancel': { id: string }
+  /** The browser is behind on a response or a socket: read no more of it (`on`), until told to go on. Older daemons don't look at it. */
+  'stream.hold': { id: string; on: boolean }
   'ws.send': { id: string; data: string; binary: boolean }
   'ws.close': { id: string; code?: number; reason?: string }
   /** Stop, or a reply to something the agent asked, for a conversation's current run. */
