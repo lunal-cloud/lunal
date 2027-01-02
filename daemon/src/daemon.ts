@@ -5,7 +5,7 @@ import { Connection } from './connection.ts'
 import { serveTerminals } from './direct.ts'
 import { registerDesktopLinks } from './desktop-direct.ts'
 import { registerDesktop } from './desktop.ts'
-import { registerExec } from './exec.ts'
+import { killRunningExecGroups, registerExec } from './exec.ts'
 import { registerFiles } from './files.ts'
 import { registerHealth } from './health.ts'
 import { registerPorts } from './ports.ts'
@@ -45,6 +45,7 @@ connection.start()
 
 const shutdown = (signal: string) => {
   log.info('shutting down', { signal })
+  killRunningExecGroups()
   connection.stop()
   // Give the close frame a moment to go out.
   setTimeout(() => process.exit(0), 200)
