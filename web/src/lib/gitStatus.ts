@@ -24,3 +24,15 @@ export const parseTarget = (target: string): { path: string; diff?: DiffSide } =
   const colon = rest.indexOf(':')
   return { diff: rest.slice(0, colon) as DiffSide, path: rest.slice(colon + 1) }
 }
+
+/** The branch picker shows a local name, but checkout needs the remote to set up tracking. */
+export const remoteBranchRefs = (branches: string[], remoteBranches: string[]) => {
+  const local = new Set(branches)
+  const refs = new Map<string, string>()
+  for (const ref of remoteBranches) {
+    const name = ref.replace(/^[^/]+\//, '')
+    if (name === 'HEAD' || local.has(name)) continue
+    if (!refs.has(name) || ref.startsWith('origin/')) refs.set(name, ref)
+  }
+  return refs
+}
