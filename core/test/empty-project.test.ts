@@ -1,5 +1,16 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test } from 'vitest'
@@ -152,6 +163,30 @@ describe.skipIf(process.platform === 'win32')('empty project', () => {
       saveAndRestore(p)
       expect(readFileSync(join(p.path, 'kept.txt'), 'utf8'), lose).toBe('kept\n')
     }
+  })
+
+  test('restores symbolic links in a nested repo without copying their targets', () => {
+    const p = project()
+    const app = join(p.path, 'my app')
+    mkdirSync(app)
+    git(app, 'init -q -b main')
+    write(join(app, 'file.txt'), 'original')
+    symlinkSync('file.txt', join(app, 'current'))
+    git(app, 'add -A')
+    git(app, 'commit -qm first')
+    const dangling = ['broken', 'line\nbreak', 'literal\\tname']
+    for (const name of dangling) symlinkSync('missing.txt', join(app, name))
+    write(join(app, 'node_modules/pkg/index.js'), 'rebuilt')
+    symlinkSync('node_modules/pkg', join(app, 'package'))
+    symlinkSync('../current', join(app, 'node_modules/ignored'))
+
+    saveAndRestore(p)
+
+    expect(readlinkSync(join(app, 'current'))).toBe('file.txt')
+    for (const name of dangling) expect(readlinkSync(join(app, name))).toBe('missing.txt')
+    expect(readlinkSync(join(app, 'package'))).toBe('node_modules/pkg')
+    expect(existsSync(join(app, 'node_modules'))).toBe(false)
+    expect(git(app, 'diff --name-only')).toBe('')
   })
 
   test('a first commit leaves what’s staged staged', () => {

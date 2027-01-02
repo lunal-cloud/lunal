@@ -369,7 +369,7 @@ const keepNested = [
   'while IFS= read -r g; do',
   '  keep "$PWD/$g"',
   // The folder itself: tar takes all of it, with the empty ones git needs to know it for a repo.
-  `  printf '%s\\n' "\${PWD#/}/$g/.git" >> "$D/ignored.list"`,
+  `  printf '%s\\0' "\${PWD#/}/$g/.git" >> "$D/ignored.list"`,
   'done < "$D/nested"',
   'keep "$PWD/.git/config"',
 ]
@@ -399,8 +399,9 @@ export const snapshotScript = (repos: SandboxRepo[]) => {
     ': > "$D/ignored.list"',
     // Adds a file, or a folder's files, outside git to the extras: not rebuilt folders, nothing large.
     'keep() {',
-    `  if [ -f "$1" ]; then [ "$(wc -c < "$1")" -le ${EXTRA_MAX_KB * 1024} ] && printf '%s\\n' "\${1#/}" >> "$D/ignored.list"; return 0; fi`,
-    `  [ -d "$1" ] && find "$1" -type d \\( ${REBUILT.map((name) => `-name ${quote(name)}`).join(' -o ')} \\) -prune -o -type f -size -${EXTRA_MAX_KB}k -print 2>/dev/null | sed 's#^/##' >> "$D/ignored.list"`,
+    `  if [ -f "$1" ]; then [ "$(wc -c < "$1")" -le ${EXTRA_MAX_KB * 1024} ] && printf '%s\\0' "\${1#/}" >> "$D/ignored.list"; return 0; fi`,
+    // List symlinks themselves, even dangling ones. NUL separators keep newlines and backslashes literal through tar.
+    `  [ -d "$1" ] && (cd / && find "\${1#/}" -type d \\( ${REBUILT.map((name) => `-name ${quote(name)}`).join(' -o ')} \\) -prune -o -type l -print0 -o -type f -size -${EXTRA_MAX_KB}k -print0 2>/dev/null) >> "$D/ignored.list"`,
     '  return 0',
     '}',
     ...repos.flatMap((repo, i) => [
@@ -454,8 +455,9 @@ export const snapshotScript = (repos: SandboxRepo[]) => {
     '  done',
     'done',
     'for e in "$HOME"/*; do [ -f "$e" ] && keep "$e"; done',
-    `sort -u "$D/ignored.list" | head -n ${EXTRA_MAX_FILES} > "$D/ignored.sorted"`,
-    `tar -czf "$D/${IGNORED_FILE}" -C / -T "$D/ignored.sorted" 2>/dev/null || [ $? -eq 1 ]`,
+    'sort -zu "$D/ignored.list" > "$D/ignored.unique"',
+    `head -z -n ${EXTRA_MAX_FILES} "$D/ignored.unique" > "$D/ignored.sorted"`,
+    `tar -czf "$D/${IGNORED_FILE}" -C / --null -T "$D/ignored.sorted" 2>/dev/null || [ $? -eq 1 ]`,
     // The agents' folders: whatever is in $HOME but the known non-agent things.
     `: > "$D/agent.list"`,
     `(cd "$HOME" && for p in ${STATE_ROOTS.join(' ')}; do`,
