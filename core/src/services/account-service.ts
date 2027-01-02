@@ -4,8 +4,9 @@ import { HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { deletePrefix, r2Enabled } from '../lib/r2.js'
 import { disconnectGitHub } from './github-service.js'
-import { ACTIVE_STATUSES, deleteProviderSnapshot, destroyOnProvider } from './sandbox-service.js'
+import { ACTIVE_STATUSES, destroyOnProvider } from './sandbox-service.js'
 import { deleteUserWithSlackCleanup } from './slack-install-service.js'
+import { deleteSnapshotsOfKey } from './unused-snapshots.js'
 
 const isStatus = (error: unknown, status: number) =>
   typeof error === 'object' && error !== null && 'status' in error && error.status === status
@@ -53,20 +54,17 @@ const takeApart = async (id: string, appleCode?: string) => {
   // Nothing new starts while it's taken apart.
   await prisma.user.update({ where: { id }, data: { blocked: true } })
 
-  const [sandboxes, snapshots] = await Promise.all([
+  const [sandboxes, snapshots, keys] = await Promise.all([
     prisma.sandbox.findMany({ where: { userId: id, status: { in: [...ACTIVE_STATUSES] } } }),
-    prisma.environmentSnapshot.findMany({
-      where: { environment: { userId: id }, externalId: { not: null } },
-      select: { credentialId: true, externalId: true },
-    }),
+    prisma.environmentSnapshot.count({ where: { environment: { userId: id }, externalId: { not: null } } }),
+    prisma.providerCredential.findMany({ where: { userId: id, kind: 'SANDBOX' }, select: { id: true } }),
   ])
   await Promise.all([
     appleCode && appleSignInConfigured && revokeAppleSignIn(appleCode).catch(warn('end Sign in with Apple')),
     ...sandboxes.map((sandbox) => insist(() => destroyOnProvider(id, sandbox)).catch(warn(`destroy sandbox ${sandbox.id}`))),
-    ...snapshots.map((snapshot) =>
-      insist(() => deleteProviderSnapshot(id, snapshot.credentialId, snapshot.externalId!)).catch(warn('delete an environment snapshot')),
-    ),
   ])
+  // After the sandboxes: a provider may keep a snapshot while one started from it is there.
+  await Promise.all(keys.map(({ id }) => deleteSnapshotsOfKey(id, true).catch(warn('delete environment snapshots'))))
 
   await disconnectGitHub(id).catch(warn('revoke GitHub'))
   if (r2Enabled) {
@@ -87,5 +85,5 @@ const takeApart = async (id: string, appleCode?: string) => {
     }
   }
   await deleteUserWithSlackCleanup({ id })
-  return { sandboxes: sandboxes.length, snapshots: snapshots.length }
+  return { sandboxes: sandboxes.length, snapshots }
 }

@@ -1,5 +1,5 @@
 import { DAEMON_TERMINAL_PATH } from '@lunal/shared'
-import type { Sandbox } from '../generated/prisma/client.js'
+import type { ProviderCredential, Sandbox } from '../generated/prisma/client.js'
 import { errorReason } from '../lib/error-reason.js'
 import { badRequest, conflict, HttpError, notFoundError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
@@ -684,12 +684,9 @@ export const snapshotOnProvider = async (userId: string, id: string, name: strin
 export const savedMachineOf = ({ template }: Pick<Sandbox, 'template'>) =>
   template?.startsWith('snapshot:') ? template.slice('snapshot:'.length) : null
 
-/** Deletes a provider snapshot. Idempotent; a key that no longer works leaves it behind. */
-export const deleteProviderSnapshot = async (userId: string, credentialId: string, snapshotId: string) => {
-  const credential = await getCredential(userId, credentialId)
-  const provider = requireProvider(credential.provider)
-  if (!provider.deleteSnapshot) return
-  await providerCall({ provider, credentialId }, () => provider.deleteSnapshot!(revealCredentials(credential), snapshotId))
+/** Deletes a provider snapshot. Idempotent. It's tried in the background, so a rejection doesn't flag the key. */
+export const deleteProviderSnapshot = async (credential: ProviderCredential, snapshotId: string) => {
+  await requireProvider(credential.provider).deleteSnapshot?.(revealCredentials(credential), snapshotId)
 }
 
 /** Destroys the sandbox on the provider. Idempotent. */

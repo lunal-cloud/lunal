@@ -7,6 +7,7 @@ import { ACTIVE_STATUSES, destroyOnProvider, isSandboxBusy, pauseOnProvider, ref
 import { pruneSnapshots, snapshotSandbox, snapshotsEnabled } from './snapshot-service.js'
 import { sweepSpares } from './spare-sandboxes.js'
 import { captureTerminals } from './terminal-resume.js'
+import { sweepUnusedSnapshots } from './unused-snapshots.js'
 import { Prisma } from '../generated/prisma/client.js'
 
 /*
@@ -221,11 +222,12 @@ const every = (name: string, everyMs: number, job: () => Promise<void>) => {
   return setInterval(() => void run(), everyMs).unref()
 }
 
-/** Checks for paused, idle and soon-to-end sandboxes every minute, and deletes unused ones hourly. */
+/** Checks for paused, idle and soon-to-end sandboxes, and snapshots to delete, every minute, and deletes unused ones hourly. */
 export const startSandboxSweeper = () => {
   every('pause check', PAUSE_CHECK_EVERY_MS, markPausedSandboxes)
   every('idle pass', PAUSE_CHECK_EVERY_MS, retireIdleSandboxes)
   every('expiry pass', PAUSE_CHECK_EVERY_MS, saveExpiringSandboxes)
   every('spares', PAUSE_CHECK_EVERY_MS, sweepSpares)
+  every('unused snapshots', PAUSE_CHECK_EVERY_MS, sweepUnusedSnapshots)
   every('sweep', SWEEP_EVERY_MS, deleteStaleSandboxes)
 }

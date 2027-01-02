@@ -17,7 +17,8 @@ vi.mock('../src/lib/prisma.ts', () => ({
       update: async ({ data }: { data: { blocked: boolean } }) => void (mocks.user!.blocked = data.blocked),
     },
     sandbox: { findMany: async () => [{ id: 'one' }, { id: 'two' }] },
-    environmentSnapshot: { findMany: async () => [{ credentialId: 'key', externalId: 'snap' }] },
+    environmentSnapshot: { count: async () => 1 },
+    providerCredential: { findMany: async () => [{ id: 'key' }] },
   },
 }))
 vi.mock('../src/lib/clerk.ts', () => ({ clerk: { users: { deleteUser: mocks.clerkDelete } } }))
@@ -26,8 +27,8 @@ vi.mock('../src/services/github-service.ts', () => ({ disconnectGitHub: did('git
 vi.mock('../src/services/sandbox-service.ts', () => ({
   ACTIVE_STATUSES: ['RUNNING'],
   destroyOnProvider: mocks.destroy,
-  deleteProviderSnapshot: did('snapshot'),
 }))
+vi.mock('../src/services/unused-snapshots.ts', () => ({ deleteSnapshotsOfKey: did('snapshot') }))
 vi.mock('../src/services/slack-install-service.ts', () => ({
   deleteUserWithSlackCleanup: async () => {
     mocks.order.push('rows')

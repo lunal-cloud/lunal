@@ -221,6 +221,7 @@ model ProviderCredential {
 
   sandboxes            Sandbox[]
   environmentSnapshots EnvironmentSnapshot[]
+  unusedSnapshots      UnusedSnapshot[]
 
   @@unique([userId, label])
   @@index([userId, kind, provider])
@@ -548,6 +549,22 @@ model EnvironmentSnapshot {
 
   @@unique([environmentId, credentialId, size])
   @@index([status, updatedAt])
+}
+
+/// A provider snapshot no EnvironmentSnapshot points to any more, still to be deleted from the
+/// user's account: the provider may refuse while sandboxes started from it exist. Gone once it's deleted.
+model UnusedSnapshot {
+  id           String             @id @default(cuid())
+  credentialId String
+  credential   ProviderCredential @relation(fields: [credentialId], references: [id], onDelete: Cascade)
+  /// The provider's id for the snapshot.
+  externalId   String
+  /// When deleting it is tried next: later and later the longer it's refused.
+  tryAt        DateTime           @default(now())
+  createdAt    DateTime           @default(now())
+
+  @@unique([credentialId, externalId])
+  @@index([tryAt])
 }
 
 enum FeedbackKind {

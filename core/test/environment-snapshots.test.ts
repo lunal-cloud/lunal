@@ -38,9 +38,10 @@ const push = (name: string, content = name) => {
 const db = {
   sandboxes: new Map<string, Sandbox>(),
   rows: [] as EnvironmentSnapshot[],
+  unused: [] as { id: string; externalId: string; createdAt: Date; tryAt: Date }[],
   prepareAhead: true,
 }
-const provider = { create: vi.fn(), destroyed: [] as string[], deleted: [] as string[], log: [] as string[] }
+const provider = { create: vi.fn(), destroyed: [] as string[], deleted: [] as string[], inUse: [] as string[], log: [] as string[] }
 
 type Where = Record<string, unknown>
 const matches = (row: object, where: Where) =>
@@ -50,10 +51,14 @@ const matches = (row: object, where: Where) =>
   })
 /** The clock rows are stamped with: each write a moment later, as in a database. */
 let tick = Date.now()
-vi.mock('../src/lib/prisma.js', () => ({
-  prisma: {
+vi.mock('../src/lib/prisma.js', () => {
+  const prisma = {
+    $transaction: (work: (tx: object) => unknown) => work(prisma),
     user: { findUnique: async () => null },
-    providerCredential: { findFirst: async () => (db.prepareAhead ? { provider: 'fake' } : null) },
+    providerCredential: {
+      findFirst: async () => (db.prepareAhead ? { provider: 'fake' } : null),
+      findMany: async () => [{ provider: 'fake' }],
+    },
     sandbox: {
       update: async ({ where, data }: { where: { id: string }; data: object }) => Object.assign(db.sandboxes.get(where.id)!, data),
     },
@@ -72,12 +77,35 @@ vi.mock('../src/lib/prisma.js', () => ({
         for (const row of found) Object.assign(row, data, { updatedAt: new Date(++tick) })
         return { count: found.length }
       },
+      updateManyAndReturn: async ({ where, data }: { where: Where; data: object }) => {
+        const found = db.rows.filter((row) => matches(row, where))
+        for (const row of found) Object.assign(row, data, { updatedAt: new Date(++tick) })
+        return found.map((row) => ({ ...row }))
+      },
       deleteMany: async ({ where }: { where: Where }) => {
         db.rows = db.rows.filter((row) => !matches(row, where))
       },
+      count: async ({ where }: { where: Where }) => db.rows.filter((row) => matches(row, where)).length,
     },
-  },
-}))
+    unusedSnapshot: {
+      createMany: async ({ data }: { data: object[] }) => {
+        for (const row of data) db.unused.push({ id: `unused${++tick}`, createdAt: new Date(), tryAt: new Date(), ...row } as never)
+      },
+      // The sweep's conditions (due, a valid key) are unused-snapshots.test.ts's.
+      findMany: async ({ where: { externalId } }: { where: { externalId?: string } }) =>
+        db.unused.filter((row) => !externalId || row.externalId === externalId).map((row) => ({ ...row, credential: { id: 'key' } })),
+      updateMany: async ({ where, data }: { where: Where; data: object }) => {
+        const found = db.unused.filter((row) => matches(row, where))
+        for (const row of found) Object.assign(row, data)
+        return { count: found.length }
+      },
+      deleteMany: async ({ where }: { where: Where }) => {
+        db.unused = db.unused.filter((row) => !matches(row, where))
+      },
+    },
+  }
+  return { prisma }
+})
 vi.mock('../src/services/sandbox-setup.js', async (original) => ({
   ...(await original<typeof import('../src/services/sandbox-setup.js')>()),
   markSetup: async (id: string, done: object) => {
@@ -106,7 +134,10 @@ vi.mock('../src/services/sandbox-service.js', () => ({
     cpSync(home(id), home(saved), { recursive: true })
     return saved
   },
-  deleteProviderSnapshot: async (_user: string, _key: string, id: string) => void provider.deleted.push(id),
+  deleteProviderSnapshot: async (_key: object, id: string) => {
+    if (provider.inUse.includes(id)) throw new Error('snapshot is still in use by 1 active session')
+    provider.deleted.push(id)
+  },
 }))
 const run = (id: string, command: string, env: object = {}) =>
   new Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }>((resolve) => {
@@ -140,6 +171,7 @@ const { updateEnvFiles } = await import('../src/services/sandbox-vars.js')
 const { runEnvironmentScripts } = await import('../src/services/script-service.js')
 const { releaseSpares } = await import('../src/services/spare-sandboxes.js')
 const { startSandbox } = await import('../src/services/start-sandbox.js')
+const { sweepUnusedSnapshots } = await import('../src/services/unused-snapshots.js')
 
 const repos = [{ fullName: 'org/app', baseBranch: null }]
 const seal = (vars: object) => encrypt(JSON.stringify(vars), 'environment-vars:u')
@@ -188,10 +220,12 @@ beforeAll(() => {
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 beforeEach(() => {
   db.rows = []
+  db.unused = []
   db.prepareAhead = true
   provider.create.mockClear()
   provider.destroyed = []
   provider.deleted = []
+  provider.inUse = []
   provider.log = []
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'info').mockImplementation(() => {})
@@ -259,6 +293,52 @@ test('a changed environment doesn’t use it, and gets a new one in its place', 
   expect(db.rows).toHaveLength(1)
   expect(db.rows[0]!.externalId).not.toBe(old)
   expect(provider.deleted).toEqual([old])
+})
+
+test('one a sandbox still uses when it’s replaced is deleted later', async () => {
+  await build()
+  const old = db.rows[0]!.externalId!
+  provider.inUse = [old]
+  await build(environment({ setupScript: 'echo other > installed' }))
+  expect(db.rows[0]).toMatchObject({ status: 'READY' })
+  expect(db.unused).toMatchObject([{ externalId: old, credentialId: 'key' }])
+  provider.inUse = []
+  await sweepUnusedSnapshots()
+  expect(provider.deleted).toEqual([old])
+  expect(db.unused).toEqual([])
+})
+
+test('one another build saved meanwhile is deleted when this one takes its place', async () => {
+  await build()
+  const old = db.rows[0]!.externalId!
+  const building = build(environment({ setupScript: `until [ -f "${root}/second" ]; do sleep 0.05; done` }))
+  await vi.waitFor(() => expect(db.sandboxes.get(provider.create.mock.calls[1]?.[0].id)?.repoPath).toBeTruthy())
+  // Another server took this build for stuck, and finished first: it deleted the old one.
+  Object.assign(db.rows[0]!, { externalId: 'theirs', status: 'READY' })
+  writeFileSync(join(root, 'second'), '')
+  await building
+  expect(db.rows[0]).toMatchObject({ status: 'READY' })
+  expect(db.rows[0]!.externalId).not.toBe('theirs')
+  expect(provider.deleted).toEqual(['theirs'])
+  expect(provider.deleted).not.toContain(old)
+  expect(db.unused).toEqual([])
+})
+
+test('one saved for an environment deleted meanwhile is deleted too, and none is when its row still has it', async () => {
+  const slow = environment({ setupScript: `until [ -f "${root}/gone" ]; do sleep 0.05; done` })
+  const building = build(slow)
+  await vi.waitFor(() => expect(db.sandboxes.get(provider.create.mock.calls[0]?.[0].id)?.repoPath).toBeTruthy())
+  db.rows = []
+  writeFileSync(join(root, 'gone'), '')
+  await building
+  expect(provider.deleted).toHaveLength(1)
+  expect(db.unused).toEqual([])
+
+  await build()
+  db.unused = [{ id: 'mistake', externalId: db.rows[0]!.externalId!, createdAt: new Date(), tryAt: new Date() }]
+  await sweepUnusedSnapshots()
+  expect(provider.deleted).toHaveLength(1)
+  expect(db.unused).toEqual([])
 })
 
 test('one that can’t be started from falls back to a plain sandbox, and is dropped', async () => {

@@ -78,7 +78,7 @@ export const startSandbox = async (userId: string, input: StartSandboxInput): Pr
     await destroySandbox(userId, id).catch(() => {})
     const sandbox = await createPlain()
     // The plain one works, so the saved one was at fault, not the account or the provider.
-    void dropSavedMachine(userId, saved, error).catch(() => {})
+    void dropSavedMachine(saved, error).catch(() => {})
     return sandbox
   }
 }

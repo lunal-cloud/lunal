@@ -9,18 +9,11 @@ import { BINARY, callSandbox, DAEMON_LOG, ensureDaemon, SHELLS } from './daemon-
 import { environmentRepos, hasSetupScript, repoEnvironmentVars, setupHash } from './environment-service.js'
 import type { RepoRef } from './github-service.js'
 import { historyFetched, prepareProject, prepareRepos, quote, sandboxRepos, writeRepoEnvFiles } from './repo-service.js'
-import {
-  canSnapshot,
-  createSandbox,
-  deleteProviderSnapshot,
-  destroySandbox,
-  execOnProvider,
-  getSandbox,
-  snapshotOnProvider,
-} from './sandbox-service.js'
+import { canSnapshot, createSandbox, destroySandbox, execOnProvider, getSandbox, snapshotOnProvider } from './sandbox-service.js'
 import { noteFileVars, updateEnvFiles } from './sandbox-vars.js'
 import { runSetupScripts } from './script-service.js'
 import { dropSpare, holdSpare } from './spare-sandboxes.js'
+import { deleteUnusedSnapshots, noteUnusedSnapshots } from './unused-snapshots.js'
 
 /*
  * An environment's machine, set up once and saved: its repos cloned, their
@@ -78,23 +71,22 @@ export const savedMachine = async (environment: Environment, machine: Machine, r
 }
 
 /** After a sandbox couldn't start from it (but could without it): it's not used again, and made anew later. */
-export const dropSavedMachine = async (userId: string, row: Row & { externalId: string }, error: unknown) => {
+export const dropSavedMachine = async (row: Row & { externalId: string }, error: unknown) => {
   console.warn('[environment] saved machine dropped', row.environmentId, row.provider, error instanceof Error ? error.message : error)
-  const { count } = await prisma.environmentSnapshot.updateMany({
-    where: { id: row.id, externalId: row.externalId },
-    data: { externalId: null, builtAt: null, status: 'FAILED', error: 'New sandboxes couldn’t start from it.' },
+  const { credentialId, externalId } = row
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.environmentSnapshot.updateMany({
+      where: { id: row.id, externalId },
+      data: { externalId: null, builtAt: null, status: 'FAILED', error: 'New sandboxes couldn’t start from it.' },
+    })
+    if (count) await noteUnusedSnapshots(tx, [{ credentialId, externalId }])
   })
-  if (count) await deleteQuietly(userId, row.credentialId, row.externalId)
+  await deleteUnusedSnapshots({ credentialId, externalId })
 }
 
 /** Its clones couldn't be brought up to date: still used, but made again with the next task. */
 export const outdateSavedMachine = (snapshotId: string) =>
   prisma.environmentSnapshot.updateMany({ where: { externalId: snapshotId, status: 'READY' }, data: { builtAt: null } })
-
-const deleteQuietly = (userId: string, credentialId: string, externalId: string) =>
-  deleteProviderSnapshot(userId, credentialId, externalId).catch((error: unknown) =>
-    console.warn('[environment] saved machine not deleted', externalId, error instanceof Error ? error.message : error),
-  )
 
 /** Whether it's time to make the machine (again). */
 export const needsBuild = (
@@ -177,26 +169,36 @@ const build = async (environment: Environment, row: Row, hash: string, agentCred
     })
     const externalId = await snapshotOnProvider(userId, id, `lunal-${environment.id}-${startedAt.toString(36)}`)
 
-    const { count } = await prisma.environmentSnapshot.updateMany({
-      where: { id: row.id },
-      data: {
-        status: 'READY',
-        externalId,
-        builtAt: new Date(startedAt),
-        setupHash: hash,
-        commit: head?.stdout.trim() || null,
-        repoPath: sandbox.repoPath,
-      },
+    const unused = await prisma.$transaction(async (tx) => {
+      // Written to before it's read: another build of it may have finished since, or be finishing now.
+      const [current] = await tx.environmentSnapshot.updateManyAndReturn({
+        where: { id: row.id },
+        data: { status: 'READY' },
+        select: { externalId: true },
+      })
+      await tx.environmentSnapshot.updateMany({
+        where: { id: row.id },
+        data: {
+          externalId,
+          builtAt: new Date(startedAt),
+          setupHash: hash,
+          commit: head?.stdout.trim() || null,
+          repoPath: sandbox.repoPath,
+        },
+      })
+      // The one it replaces; or this one, when the environment was deleted meanwhile.
+      const unused = current ? current.externalId : externalId
+      await noteUnusedSnapshots(tx, [{ credentialId, externalId: unused }])
+      return unused
     })
-    // The environment (or its key) was deleted meanwhile: nothing would ever delete this one.
-    if (!count) await deleteQuietly(userId, credentialId, externalId)
-    else if (row.externalId) await deleteQuietly(userId, credentialId, row.externalId)
+    // Best effort: the sweep tries again.
+    if (unused) await deleteUnusedSnapshots({ credentialId, externalId: unused }).catch(() => {})
     console.info('[environment] machine saved', { environmentId: environment.id, provider: row.provider, ms: Date.now() - startedAt })
   } catch (error) {
     if (released) {
       // No fault of its own: the next task starts it again.
       if (row.externalId) await prisma.environmentSnapshot.updateMany({ where: { id: row.id }, data: { status: 'READY', builtAt: null } })
-      else await prisma.environmentSnapshot.deleteMany({ where: { id: row.id } })
+      else await prisma.environmentSnapshot.deleteMany({ where: { id: row.id, externalId: null } })
       return
     }
     const message = error instanceof HttpError ? error.message : 'Something went wrong while saving it.'
