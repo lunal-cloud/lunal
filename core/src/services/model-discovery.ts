@@ -28,7 +28,7 @@ const DISCOVER_CWD = '/tmp'
 
 /** Discoveries in flight, by key: one at a time each. */
 const running = discovering
-/** When each key was last asked: each try costs a sandbox, so a failed one waits a while. */
+/** When each key last started a sandbox. A failed try waits; no provider, or a sandbox that never started, does not. */
 const triedAt = new Map<string, number>()
 const RETRY_MS = 6 * 60 * 60_000
 /** Sandboxes whose daemon predates `agent.discover` (CI hasn't published one with it): no point trying until then. */
@@ -60,6 +60,8 @@ const discover = async (credential: ProviderCredential) => {
   // No sandbox provider yet: the first task (or a later listing) lists them.
   if (!sandboxKey) return
   const sandbox = await createSandbox(userId, { credentialId: sandboxKey, timeoutMs: SANDBOX_LIFETIME_MS })
+  // The cooldown starts only once a sandbox exists, so adding a provider can discover at once.
+  triedAt.set(credential.id, Date.now())
   const started = Date.now()
   let unfollow = () => {}
   try {
@@ -113,7 +115,6 @@ export const discoverModels = (credential: ProviderCredential, options: { force?
   if (inflight) return inflight
   if (Date.now() < unsupportedUntil) return Promise.resolve()
   if (!options.force && Date.now() - (triedAt.get(credential.id) ?? 0) < RETRY_MS) return Promise.resolve()
-  triedAt.set(credential.id, Date.now())
   const job = discover(credential)
     .catch((error: unknown) => {
       // A sandbox whose daemon predates `agent.discover`: it can't be asked yet.
