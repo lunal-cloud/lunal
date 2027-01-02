@@ -16,7 +16,7 @@ import {
   type SandboxProvider,
   type SandboxState,
 } from '../sandbox/types.js'
-import { daemonStatus, disconnectDaemon } from './daemon-gateway.js'
+import { daemonStatus, disconnectDaemon, disconnectPausedDaemon } from './daemon-gateway.js'
 import {
   credentialSizes,
   getCredential,
@@ -358,7 +358,7 @@ const TOUCH_EVERY_MS = 60_000
  * the calls in flight, and a chain that keeps deadline updates in order.
  * In-process only; after a restart the first call sets a fresh deadline.
  */
-const awake = new Map<string, { inflight: number; deadline: number; chain: Promise<unknown> }>()
+const awake = new Map<string, { inflight: number; deadline: number; chain: Promise<unknown>; waking?: Promise<void> }>()
 /** When each sandbox without keepAwake last recorded use. */
 const touched = new Map<string, number>()
 
@@ -401,6 +401,8 @@ const whileAwake = async <T>(userId: string, live: Live, busyMs: number, fn: () 
 
   state.inflight++
   try {
+    // A pending wake can reserve a deadline while the provider is still paused.
+    if (state.waking) await state.waking
     const needed = Date.now() + busyMs + idle
     if (state.deadline < needed) {
       const extend = async () => {
@@ -425,7 +427,14 @@ const whileAwake = async <T>(userId: string, live: Live, busyMs: number, fn: () 
         void extend().catch((error: unknown) =>
           console.warn('[sandbox] keep awake', sandbox.id, error instanceof Error ? error.message : error),
         )
-      else await extend()
+      else {
+        state.waking = extend()
+        try {
+          await state.waking
+        } finally {
+          delete state.waking
+        }
+      }
     }
     return await fn()
   } finally {
@@ -643,7 +652,9 @@ export const pauseOnProvider = async (userId: string, sandbox: Sandbox) => {
   const provider = requireProvider(sandbox.provider)
   if (!provider.pause || !sandbox.externalId) return false
   const credential = await getCredential(userId, sandbox.credentialId)
+  const daemon = daemonStatus(sandbox.id)
   await providerCall({ provider, credentialId: credential.id }, () => provider.pause!(revealCredentials(credential), sandbox.externalId!))
+  if (daemon.connected) disconnectPausedDaemon(sandbox.id, daemon.connectedAt)
   // Forget its deadline, so the next call resumes it.
   awake.delete(sandbox.id)
   await prisma.sandbox.updateMany({ where: { id: sandbox.id, status: 'RUNNING' }, data: { status: 'STOPPED' } })

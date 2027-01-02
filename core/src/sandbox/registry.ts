@@ -19,6 +19,7 @@ import { langsmithProvider } from './providers/langsmith.js'
 import { unikraftProvider } from './providers/unikraft.js'
 import { isloProvider } from './providers/islo.js'
 import { instaboxProvider } from './providers/instabox.js'
+import { luxorProvider } from './providers/luxor.js'
 import { agent37Provider } from './providers/agent37.js'
 import { vercelProvider } from './providers/vercel.js'
 import type { SandboxProvider } from './types.js'
@@ -45,6 +46,7 @@ const providers: SandboxProvider[] = [
   isloProvider,
   koyebProvider,
   langsmithProvider,
+  luxorProvider,
   maritimeProvider,
   modalProvider,
   morphProvider,

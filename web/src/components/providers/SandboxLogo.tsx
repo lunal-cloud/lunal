@@ -22,6 +22,7 @@ const BRANDS: Record<string, Brand> = {
   langsmith: ['#2B8FD6', '#80D0FF'],
   islo: ['#D9961F', '#FFD283'],
   cubicle: ['#B05930', '#D98A62'],
+  luxor: ['#E5A512', '#FFC547'],
 }
 
 /** Brands whose mark is a gradient, from one corner to the other. */
