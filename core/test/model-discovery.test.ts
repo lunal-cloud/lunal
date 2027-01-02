@@ -85,6 +85,43 @@ describe('discoverModels', () => {
     expect(createSandbox).not.toHaveBeenCalled()
   })
 
+  test('without a sandbox key, adding one later discovers immediately', async () => {
+    db.providerCredential.findMany.mockResolvedValueOnce([])
+    const { discoverModels } = await load()
+    await discoverModels(key('k1'))
+    expect(createSandbox).not.toHaveBeenCalled()
+    await discoverModels(key('k1'))
+    expect(createSandbox).toHaveBeenCalledTimes(1)
+  })
+
+  test('a sandbox that never starts does not start the cooldown', async () => {
+    createSandbox.mockRejectedValueOnce(new Error('no capacity'))
+    const { discoverModels } = await load()
+    await discoverModels(key('k1'))
+    expect(createSandbox).toHaveBeenCalledTimes(1)
+    expect(destroySandbox).not.toHaveBeenCalled()
+    await discoverModels(key('k1'))
+    expect(createSandbox).toHaveBeenCalledTimes(2)
+  })
+
+  test('a failed discovery that started a sandbox waits six hours', async () => {
+    const start = 1_700_000_000_000
+    const now = vi.spyOn(Date, 'now').mockReturnValue(start)
+    callSandbox.mockRejectedValue(new Error('boom'))
+    const { discoverModels } = await load()
+    await discoverModels(key('k1'))
+    expect(createSandbox).toHaveBeenCalledTimes(1)
+    expect(destroySandbox).toHaveBeenCalledTimes(1)
+
+    now.mockReturnValue(start + 6 * 60 * 60_000 - 1)
+    await discoverModels(key('k1'))
+    expect(createSandbox).toHaveBeenCalledTimes(1)
+
+    now.mockReturnValue(start + 6 * 60 * 60_000)
+    await discoverModels(key('k1'))
+    expect(createSandbox).toHaveBeenCalledTimes(2)
+  })
+
   test('skips agents that list models themselves, and keys that aren’t valid', async () => {
     const { discoverModels } = await load()
     await discoverModels(key('k1', 'codex'))
