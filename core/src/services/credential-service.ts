@@ -471,9 +471,8 @@ export const deleteCredential = async (
       where: { credentialId: id, status: { in: [...ACTIVE_STATUSES] } },
       select: { id: true, purpose: true },
     })
-  const active = await activeSandboxes()
-
-  if (active.length > 0) {
+  const destroyActive = async () => {
+    const active = await activeSandboxes()
     // Ones Lunal has going for no task aren't worth asking about.
     const asked = active.filter((sandbox) => !sandbox.purpose).length
     if (asked && !options.destroySandboxes) {
@@ -481,14 +480,16 @@ export const deleteCredential = async (
     }
     // Sequential keeps us well inside provider rate limits.
     for (const sandbox of active) await destroySandbox(userId, sandbox.id)
+    return active.length > 0
   }
+  const ending = await destroyActive()
 
   // What was saved in the account for the user's environments: without the key, nothing could delete it.
   const { deleteSnapshotsOfKey } = await import('./unused-snapshots.js')
-  await deleteSnapshotsOfKey(id, active.length > 0)
+  await deleteSnapshotsOfKey(id, ending)
 
   // Started while that took a while: its row goes with the key, and nothing could end it after.
-  for (const sandbox of await activeSandboxes()) await destroySandbox(userId, sandbox.id)
+  await destroyActive()
   await prisma.providerCredential.delete({ where: { id: credential.id } })
 }
 

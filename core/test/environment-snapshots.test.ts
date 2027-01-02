@@ -55,7 +55,10 @@ vi.mock('../src/lib/prisma.js', () => {
   const prisma = {
     $transaction: (work: (tx: object) => unknown) => work(prisma),
     user: { findUnique: async () => null },
-    providerCredential: { findFirst: async () => (db.prepareAhead ? { provider: 'fake' } : null) },
+    providerCredential: {
+      findFirst: async () => (db.prepareAhead ? { provider: 'fake' } : null),
+      findMany: async () => [{ provider: 'fake' }],
+    },
     sandbox: {
       update: async ({ where, data }: { where: { id: string }; data: object }) => Object.assign(db.sandboxes.get(where.id)!, data),
     },
@@ -73,6 +76,11 @@ vi.mock('../src/lib/prisma.js', () => {
         const found = db.rows.filter((row) => matches(row, where))
         for (const row of found) Object.assign(row, data, { updatedAt: new Date(++tick) })
         return { count: found.length }
+      },
+      updateManyAndReturn: async ({ where, data }: { where: Where; data: object }) => {
+        const found = db.rows.filter((row) => matches(row, where))
+        for (const row of found) Object.assign(row, data, { updatedAt: new Date(++tick) })
+        return found.map((row) => ({ ...row }))
       },
       deleteMany: async ({ where }: { where: Where }) => {
         db.rows = db.rows.filter((row) => !matches(row, where))
@@ -296,6 +304,22 @@ test('one a sandbox still uses when it’s replaced is deleted later', async () 
   provider.inUse = []
   await sweepUnusedSnapshots()
   expect(provider.deleted).toEqual([old])
+  expect(db.unused).toEqual([])
+})
+
+test('one another build saved meanwhile is deleted when this one takes its place', async () => {
+  await build()
+  const old = db.rows[0]!.externalId!
+  const building = build(environment({ setupScript: `until [ -f "${root}/second" ]; do sleep 0.05; done` }))
+  await vi.waitFor(() => expect(db.sandboxes.get(provider.create.mock.calls[1]?.[0].id)?.repoPath).toBeTruthy())
+  // Another server took this build for stuck, and finished first: it deleted the old one.
+  Object.assign(db.rows[0]!, { externalId: 'theirs', status: 'READY' })
+  writeFileSync(join(root, 'second'), '')
+  await building
+  expect(db.rows[0]).toMatchObject({ status: 'READY' })
+  expect(db.rows[0]!.externalId).not.toBe('theirs')
+  expect(provider.deleted).toEqual(['theirs'])
+  expect(provider.deleted).not.toContain(old)
   expect(db.unused).toEqual([])
 })
 

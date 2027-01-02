@@ -15,8 +15,9 @@ const MINUTE_MS = 60_000
 /** How long until the next try: as long as it's been waiting already, between these. */
 const MIN_WAIT_MS = MINUTE_MS
 const MAX_WAIT_MS = 6 * 60 * MINUTE_MS
-/** Tried per sweep, the longest due first. */
+/** Tried per provider and sweep, the longest due first, and how long a sweep goes on starting tries. */
 const SWEEP_BATCH = 50
+const SWEEP_MS = MINUTE_MS
 /** A provider that doesn't answer mustn't hold up the rest. */
 const TRY_TIMEOUT_MS = 30_000
 /** When a key is deleted: how long its sandboxes get to end, and how often that's checked. */
@@ -84,9 +85,24 @@ export const deleteUnusedSnapshots = async (
   return left
 }
 
-/** Tries the ones that are due again. Those of a key that's rejected wait until it's replaced. */
+/**
+ * Tries the ones that are due again, each provider's on their own: a slow one
+ * only holds up itself. Those of a key that's rejected wait until it's replaced.
+ */
 export const sweepUnusedSnapshots = async () => {
-  await deleteUnusedSnapshots({ tryAt: { lte: new Date() }, credential: { status: 'VALID' } }, { take: SWEEP_BATCH })
+  const due = { tryAt: { lte: new Date() } }
+  const until = Date.now() + SWEEP_MS
+  const providers = await prisma.providerCredential.findMany({
+    where: { status: 'VALID', unusedSnapshots: { some: due } },
+    distinct: ['provider'],
+    select: { provider: true },
+  })
+  const swept = await Promise.allSettled(
+    providers.map(({ provider }) =>
+      deleteUnusedSnapshots({ ...due, credential: { status: 'VALID', provider } }, { take: SWEEP_BATCH, until }),
+    ),
+  )
+  for (const result of swept) if (result.status === 'rejected') console.warn('[environment] unused snapshots not swept', result.reason)
 }
 
 /**

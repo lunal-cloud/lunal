@@ -167,10 +167,15 @@ const build = async (environment: Environment, row: Row, hash: string, agentCred
     const externalId = await snapshotOnProvider(userId, id, `lunal-${environment.id}-${startedAt.toString(36)}`)
 
     const unused = await prisma.$transaction(async (tx) => {
-      const { count } = await tx.environmentSnapshot.updateMany({
+      // Written to before it's read: another build of it may have finished since, or be finishing now.
+      const [current] = await tx.environmentSnapshot.updateManyAndReturn({
+        where: { id: row.id },
+        data: { status: 'READY' },
+        select: { externalId: true },
+      })
+      await tx.environmentSnapshot.updateMany({
         where: { id: row.id },
         data: {
-          status: 'READY',
           externalId,
           builtAt: new Date(startedAt),
           setupHash: hash,
@@ -179,7 +184,7 @@ const build = async (environment: Environment, row: Row, hash: string, agentCred
         },
       })
       // The one it replaces; or this one, when the environment was deleted meanwhile.
-      const unused = count ? row.externalId : externalId
+      const unused = current ? current.externalId : externalId
       await noteUnusedSnapshots(tx, [{ credentialId, externalId: unused }])
       return unused
     })
@@ -190,7 +195,7 @@ const build = async (environment: Environment, row: Row, hash: string, agentCred
     if (released) {
       // No fault of its own: the next task starts it again.
       if (row.externalId) await prisma.environmentSnapshot.updateMany({ where: { id: row.id }, data: { status: 'READY', builtAt: null } })
-      else await prisma.environmentSnapshot.deleteMany({ where: { id: row.id } })
+      else await prisma.environmentSnapshot.deleteMany({ where: { id: row.id, externalId: null } })
       return
     }
     const message = error instanceof HttpError ? error.message : 'Something went wrong while saving it.'

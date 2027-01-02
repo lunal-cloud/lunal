@@ -15,7 +15,15 @@ const db = {
   keys: [] as ReturnType<typeof key>[],
   saved: [] as { environmentId: string; credentialId: string; externalId: string | null }[],
   unused: [] as Unused[],
-  sandboxes: [] as { id: string; userId: string; credentialId: string; provider: string; externalId: string; status: string }[],
+  sandboxes: [] as {
+    id: string
+    userId: string
+    credentialId: string
+    provider: string
+    externalId: string
+    status: string
+    purpose: string | null
+  }[],
   environments: [] as string[],
 }
 /** What happened on the provider and to the rows, in order. */
@@ -28,6 +36,8 @@ const deleteSnapshot = vi.fn(async (_credentials: object, id: string) => {
   if (inUse.has(id)) throw refusal.error()
   log.push(`deleted ${id}`)
 })
+/** A provider that never answers. */
+const hang = vi.fn(() => new Promise<void>(() => {}))
 const destroy = async (_credentials: object, externalId: string) => {
   log.push(`destroyed ${externalId}`)
   for (const [snapshot, sandbox] of inUse) if (sandbox === externalId) setTimeout(() => inUse.delete(snapshot), endsAfterMs)
@@ -64,7 +74,17 @@ vi.mock('../src/lib/prisma.js', () => {
     },
     providerCredential: {
       findFirst: async ({ where }: { where: { id: string } }) => db.keys.find((key) => key.id === where.id) ?? null,
-      findMany: async () => db.keys.map((key) => ({ ...key })),
+      // For the sweep, one for each provider with some due.
+      findMany: async ({ where, distinct }: { where: { status?: string; unusedSnapshots?: { some: object } }; distinct?: string[] }) => {
+        const keys = db.keys.filter(
+          (key) =>
+            (!where.status || key.status === where.status) &&
+            (!where.unusedSnapshots || db.unused.some((row) => row.credentialId === key.id && matches(row, where.unusedSnapshots!.some))),
+        )
+        return keys
+          .filter((key, i) => !distinct || keys.findIndex((other) => other.provider === key.provider) === i)
+          .map((key) => ({ ...key }))
+      },
       delete: async ({ where }: { where: { id: string } }) => {
         db.keys = db.keys.filter((key) => key.id !== where.id)
         db.unused = db.unused.filter((row) => row.credentialId !== where.id)
@@ -112,7 +132,12 @@ vi.mock('../src/lib/crypto.js', async (original) => ({
   decrypt: () => '{}',
 }))
 vi.mock('../src/sandbox/registry.js', () => ({
-  getProvider: (id: string) => (id === 'fake' ? { info: { id, name: 'Fake' }, deleteSnapshot, destroy } : undefined),
+  getProvider: (id: string) =>
+    id === 'fake'
+      ? { info: { id, name: 'Fake' }, deleteSnapshot, destroy }
+      : id === 'hung'
+        ? { info: { id, name: 'Hung' }, deleteSnapshot: hang, destroy }
+        : undefined,
 }))
 vi.mock('../src/lib/clerk.js', () => ({ clerk: { users: { deleteUser: async () => void log.push('sign-in gone') } } }))
 vi.mock('../src/services/github-service.js', () => ({ BRANCH_PATTERN: /./, disconnectGitHub: async () => {} }))
@@ -132,15 +157,24 @@ const unused = (externalId: string, over: Partial<Unused> = {}): Unused => ({
   tryAt: new Date(),
   ...over,
 })
-const sandbox = (id: string) => ({ id, userId: 'u', credentialId: 'key', provider: 'fake', externalId: `vm-${id}`, status: 'STOPPED' })
-/** Deletes the key, destroying its sandboxes, with the clock run on until it's done. */
-const removeKey = async () => {
+const sandbox = (id: string, purpose: string | null = null) => ({
+  id,
+  userId: 'u',
+  credentialId: 'key',
+  provider: 'fake',
+  externalId: `vm-${id}`,
+  status: 'STOPPED',
+  purpose,
+})
+/** Deletes the key, destroying its sandboxes unless told not to, with the clock run on until it's done. */
+const removeKey = async (destroySandboxes = true) => {
   const startedAt = Date.now()
   const destroySandbox = async (_user: string, id: string) => {
     await destroy({}, `vm-${id}`)
     db.sandboxes.find((row) => row.id === id)!.status = 'TERMINATED'
   }
-  const done = deleteCredential('u', 'key', destroySandbox, { destroySandboxes: true }).then(() => Date.now() - startedAt)
+  const done = deleteCredential('u', 'key', destroySandbox, { destroySandboxes }).then(() => Date.now() - startedAt)
+  done.catch(() => {})
   await vi.advanceTimersByTimeAsync(5 * MINUTE)
   return done
 }
@@ -154,6 +188,7 @@ beforeEach(() => {
   endsAfterMs = 0
   refusal.error = () => new ProviderError('unknown', 'snapshot is still in use by 1 active session', 'fake')
   deleteSnapshot.mockClear()
+  hang.mockClear()
   return () => vi.useRealTimers()
 })
 
@@ -246,6 +281,43 @@ test('a sandbox started while a key is being deleted is destroyed too', async ()
   setTimeout(() => db.sandboxes.push(sandbox('late')), 3_000)
   await removeKey()
   expect(log).toEqual(['destroyed vm-s', 'deleted old', 'destroyed vm-late', 'key key gone'])
+})
+
+test('a task started while a key is being deleted without asking is left alone, and the key kept', async () => {
+  db.sandboxes = [sandbox('spare', 'spare')]
+  db.unused = [unused('old')]
+  inUse.set('old', 'vm-spare')
+  endsAfterMs = 5_000
+  setTimeout(() => db.sandboxes.push(sandbox('task'), sandbox('late', 'spare')), 3_000)
+  await expect(removeKey(false)).rejects.toMatchObject({ code: 'credential_in_use' })
+  expect(log).toEqual(['destroyed vm-spare', 'deleted old'])
+  expect(db.keys).toHaveLength(1)
+
+  // Lunal's own needs no asking, then or later.
+  log = []
+  db.sandboxes = [sandbox('spare', 'spare')]
+  db.unused = [unused('old')]
+  inUse.set('old', 'vm-spare')
+  setTimeout(() => db.sandboxes.push(sandbox('late', 'spare')), 3_000)
+  await removeKey(false)
+  expect(log).toEqual(['destroyed vm-spare', 'deleted old', 'destroyed vm-late', 'key key gone'])
+})
+
+test('a provider that never answers holds up only itself, and not for long', async () => {
+  db.keys = [key('slow', 'hung'), key('slow2', 'hung'), key('key')]
+  const ago = new Date(Date.now() - MINUTE)
+  db.unused = Array.from({ length: 60 }, (_, i) => unused(`hangs${i}`, { credentialId: i % 2 ? 'slow' : 'slow2', tryAt: ago }))
+  db.unused.push(unused('a'), unused('b'))
+  const startedAt = Date.now()
+  const sweep = sweepUnusedSnapshots().then(() => Date.now() - startedAt)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(log).toEqual(['deleted a', 'deleted b'])
+  await vi.advanceTimersByTimeAsync(30 * MINUTE)
+  expect(await sweep).toBeLessThanOrEqual(1.5 * MINUTE)
+  // Those it didn't get to are still due, before the ones it tried.
+  const tried = hang.mock.calls.length
+  expect(tried).toBeLessThan(5)
+  expect(db.unused.filter((row) => row.tryAt > ago)).toHaveLength(tried)
 })
 
 test('two servers sweeping at once delete a snapshot once', async () => {
