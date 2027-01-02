@@ -201,23 +201,29 @@ export class Shells implements ShellHost {
     if (params.once && this.opened.has(id)) return { pid: null, skipped: true }
     if (this.sessions.has(id)) throw new MethodError('exists', 'A terminal with that id is already open.')
     if (this.sessions.size >= MAX_TERMINALS) throw new MethodError('too_many', `Up to ${MAX_TERMINALS} terminals at once.`)
-    this.opened.add(id)
 
     const state = statePath(id)
     for (const which of ['cwd', 'cmd']) writeFileSync(`${state}.${which}`, '')
     const screen = new ShellScreen(cols, rows)
     if (params.history?.length) screen.print(params.history)
-    const proc = Bun.spawn(shellCommand(), {
-      // A folder that isn't there (any more) would stop the shell starting.
-      cwd: params.cwd && existsSync(params.cwd) ? params.cwd : homedir(),
-      env: { ...process.env, ...params.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', LUNAL_TERMINAL_STATE: state },
-      terminal: {
-        cols,
-        rows,
-        name: 'xterm-256color',
-        data: (_terminal, data) => this.printed(id, screen, new Uint8Array(data)),
-      },
-    })
+    let proc: Subprocess
+    try {
+      proc = Bun.spawn(shellCommand(), {
+        // A folder that isn't there (any more) would stop the shell starting.
+        cwd: params.cwd && existsSync(params.cwd) ? params.cwd : homedir(),
+        env: { ...process.env, ...params.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', LUNAL_TERMINAL_STATE: state },
+        terminal: {
+          cols,
+          rows,
+          name: 'xterm-256color',
+          data: (_terminal, data) => this.printed(id, screen, new Uint8Array(data)),
+        },
+      })
+    } catch (error) {
+      screen.dispose()
+      throw error
+    }
+    this.opened.add(id)
     this.sessions.set(id, {
       proc,
       terminal: proc.terminal!,
