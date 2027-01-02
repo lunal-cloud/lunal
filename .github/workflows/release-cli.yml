@@ -46,6 +46,7 @@ jobs:
         shell: bash
         run: |
           pnpm install --frozen-lockfile --filter lunal-cli...
+          pnpm --filter @lunal/shared build
           pnpm --filter lunal-cli typecheck
           pnpm --filter lunal-cli build
           # Node 22 can ship with npm 10. npm 11 is needed for trusted publishing.
@@ -54,8 +55,8 @@ jobs:
           tarball="$RUNNER_TEMP/cli-release/$(jq -er '.[0].filename' "$RUNNER_TEMP/cli-release/cli-pack.json")"
           install_dir=$(mktemp -d)
           npm install --prefix "$install_dir" --ignore-scripts --no-audit --no-fund "$tarball"
-          "$install_dir/node_modules/.bin/lunal-cli" --help 2>&1 | grep -F 'Usage: lunal-cli login'
-          "$install_dir/node_modules/.bin/lunal" --help 2>&1 | grep -F 'Usage: lunal-cli login'
+          "$install_dir/node_modules/.bin/lunal-cli" login claude --help 2>&1 | grep -F 'Usage: lunal-cli login'
+          "$install_dir/node_modules/.bin/lunal" --help 2>&1 | grep -F 'Usage: lunal'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-release

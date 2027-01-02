@@ -1,11 +1,14 @@
-import { createContext, useContext, useEffect, useMemo, type ComponentProps } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type ComponentProps } from 'react'
+import ImageViewer from '@/components/ui/ImageViewer'
 import { useTaskFile } from '@/hooks/useTasks'
 import { IconImage } from '@/icons'
+import { desktop } from '@/lib/desktop'
 
 /**
  * The task a reply belongs to, given by the task page: lets a picture the
  * agent made in the sandbox (`![chart](out/chart.png)`) show in the chat, read
- * through the task's files, and open in the editor when clicked.
+ * through the task's files, and open in the editor when clicked (large over
+ * the page in the desktop app, which has no editor).
  */
 export interface TaskFiles {
   taskId: string
@@ -49,6 +52,7 @@ export function MarkdownImage({ node: _node, src, alt, ...props }: ComponentProp
 
 function SandboxImage({ files, path, alt }: { files: TaskFiles; path: string; alt: string }) {
   const file = useTaskFile(files.taskId, path)
+  const [large, setLarge] = useState(false)
   const data = file.data
   const url = useMemo(() => {
     if (!data?.base64 || data.kind !== 'image') return null
@@ -60,9 +64,17 @@ function SandboxImage({ files, path, alt }: { files: TaskFiles; path: string; al
   if (file.isPending) return <span className="my-2 block h-40 w-64 max-w-full animate-pulse rounded-[10px] bg-wash-strong" />
   if (!url) return <Missing label={alt || path} />
   return (
-    <button type="button" title={`Open ${path}`} onClick={() => files.open(path)} className="my-2 block max-w-full cursor-zoom-in">
-      <img src={url} alt={alt} className="block max-h-96 max-w-full rounded-[10px] shadow-control" />
-    </button>
+    <>
+      <button
+        type="button"
+        title={`Open ${path}`}
+        onClick={() => (desktop ? setLarge(true) : files.open(path))}
+        className="my-2 block max-w-full cursor-zoom-in"
+      >
+        <img src={url} alt={alt} className="block max-h-96 max-w-full rounded-[10px] shadow-control" />
+      </button>
+      {desktop && <ImageViewer src={url} alt={alt || path} open={large} onClose={() => setLarge(false)} />}
+    </>
   )
 }
 

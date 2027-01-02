@@ -9,7 +9,7 @@ import { apiErrorMessage } from '@/lib/apiError'
 import { leaveSignedOut } from '@/lib/signOut'
 import { toast } from '@/lib/toast'
 
-/** Your account, and the way to delete it. */
+/** The way to delete the account. */
 export default function AccountSection() {
   const { data: me } = useGetMe()
   const { logout } = useAuth()
@@ -35,7 +35,7 @@ export default function AccountSection() {
   }
 
   return (
-    <SettingsSection title="Account">
+    <SettingsSection>
       <div className={rowsClass}>
         <SettingRow title="Delete account" description={me ? `${me.email}, with everything in it.` : 'With everything in it.'}>
           <Button size="sm" variant="destructive" loading={remove.isPending} onClick={() => void deleteAccount()}>

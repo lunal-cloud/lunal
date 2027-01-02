@@ -2,6 +2,7 @@ import { memo, type ComponentProps } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useOpenInBrowser } from '@/components/tasks/openInBrowser'
+import { desktop } from '@/lib/desktop'
 import { isLocalUrl } from '@/lib/localAddress'
 import { MarkdownImage } from '@/components/tasks/taskFiles'
 
@@ -13,7 +14,7 @@ function Link({ node: _node, href, ...props }: ComponentProps<'a'> & { node?: un
     <a
       {...props}
       href={href}
-      title="Open in the task's browser"
+      title={desktop ? 'Open in your browser' : "Open in the task's browser"}
       onClick={(event) => {
         // Modified clicks keep their usual meaning (copy link, new tab…).
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return

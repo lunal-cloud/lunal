@@ -18,8 +18,8 @@ import { getAuthToken } from './authToken'
  * once, and core starts the new one with the whole run so far.
  *
  * Leaving the chat (another chat, task or page) doesn't drop it: the stream
- * stays connected a few minutes (LINGER_MS) and keeps folding, so coming back
- * shows the reply as it is now, with no reconnect and no loader. A run that
+ * stays connected a few minutes (LINGER_MS) and holds what comes, so coming
+ * back shows the reply as it is now, with no reconnect and no loader. A run that
  * ends meanwhile still tells onEnd, which writes the finished reply into the
  * cache, so it shows complete on return.
  */
@@ -36,6 +36,8 @@ const RETRY_MS = [500, 1000, 2000, 4000, 8000]
 const SILENT_MS = 20_000
 /** How long a stream nobody shows stays connected, for coming back to it. */
 const LINGER_MS = 5 * 60_000
+/** Events that wait while nobody's looking are folded in once this many are held. */
+const MAX_WAITING = 500
 
 class ChatStream {
   private value: LiveRun | null = null
@@ -91,12 +93,17 @@ class ChatStream {
       this.retries = 0
       document.addEventListener('visibilitychange', this.onVisible)
       void this.connect()
-    } else if (this.retryTimer) {
-      // Dropped while nobody showed it, waiting to reconnect: now.
-      clearTimeout(this.retryTimer)
-      this.retryTimer = null
-      this.retries = 0
-      void this.connect()
+    } else {
+      // What came while nobody showed it.
+      this.pending?.()
+      this.flush()
+      if (this.retryTimer) {
+        // Dropped meanwhile, waiting to reconnect: now.
+        clearTimeout(this.retryTimer)
+        this.retryTimer = null
+        this.retries = 0
+        void this.connect()
+      }
     }
     return () => {
       this.users--
@@ -209,8 +216,12 @@ class ChatStream {
     } else if (event === 'event') {
       const agentEvent = JSON.parse(data) as AgentEvent
       this.queue.push(agentEvent)
-      // Hidden, or nobody showing it: nothing to draw, so they wait (onVisible or the end folds them).
-      if (this.pending || document.hidden) return
+      // Hidden, or nobody showing it: nothing to draw, so they wait (open, onVisible or the end folds them).
+      if (this.pending) return
+      if (document.hidden || this.users === 0) {
+        if (this.queue.length >= MAX_WAITING) this.flush()
+        return
+      }
       const frame = requestAnimationFrame(this.flush)
       this.pending = () => cancelAnimationFrame(frame)
     } else if (event === 'end') {

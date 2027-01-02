@@ -15,9 +15,12 @@ import { VERSION, type Config } from './config.ts'
 import { log } from './log.ts'
 import type { Rpc } from './rpc.ts'
 
-/** Reconnect delays: doubling from the first to the last, with jitter. */
+/** Reconnect delays: doubling from the first, with jitter. Short at first (core restarting: someone may be waiting), longer once it's been gone a while. */
 const RETRY_FIRST_MS = 500
+const RETRY_SOON_MS = 4_000
 const RETRY_MAX_MS = 30_000
+/** Tries that count as at first: a minute or two of them. */
+const SOON_TRIES = 30
 /** A connection that lasts this long resets the delay back to the first. */
 const STABLE_MS = 30_000
 /** Missed pongs before the link counts as dead. */
@@ -102,6 +105,7 @@ export class Connection {
         protocol: PROTOCOL_VERSION,
         version: VERSION,
         ...(this.config.terminalPort && { terminalPort: this.config.terminalPort }),
+        terminalSync: true,
         binaryPreview: true,
       })
     })
@@ -248,7 +252,7 @@ export class Connection {
   private retry() {
     if (this.state === 'stopped') return
     this.state = 'connecting'
-    const ceiling = Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** this.attempt)
+    const ceiling = Math.min(this.attempt < SOON_TRIES ? RETRY_SOON_MS : RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** this.attempt)
     // Full jitter between half and all of the ceiling, so daemons don't reconnect in lockstep after a core restart.
     const delay = Math.round(ceiling / 2 + Math.random() * (ceiling / 2))
     this.attempt++

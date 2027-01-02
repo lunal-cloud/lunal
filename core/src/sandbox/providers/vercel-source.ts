@@ -30,9 +30,20 @@ export const VERCEL_REGIONS = [
 export const vercelRegion = (picked: string | undefined, snapshotRegions?: string[]) =>
   snapshotRegions?.length && !(picked && snapshotRegions.includes(picked)) ? snapshotRegions[0] : picked || undefined
 
+// @vercel/sandbox 5 dropped runtimes for images. Saved environments still name the
+// old runtimes, so map them to Vercel's managed images (it has no Python 3.13).
+const RUNTIME_IMAGES: Record<string, string> = {
+  node22: 'vercel/sandbox/node:22',
+  node24: 'vercel/sandbox/node:24',
+  node26: 'vercel/sandbox/node:26',
+  'python3.13': 'vercel/sandbox/python:3.14',
+  'python3.14': 'vercel/sandbox/python:3.14',
+}
+
+/** What to start a sandbox from, and the template to record for it (a runtime name where there is one). */
 export function vercelSource(template?: string, snapshot?: string) {
-  if (snapshot) return { source: { type: 'snapshot' as const, snapshotId: snapshot } }
+  if (snapshot) return { params: { source: { type: 'snapshot' as const, snapshotId: snapshot } }, template: undefined }
   const value = template?.trim()
-  if (!value || sharedImage.test(value)) return { runtime: DEFAULT_RUNTIME }
-  return value.includes('/') ? { image: value } : { runtime: value }
+  const runtime = !value || sharedImage.test(value) ? DEFAULT_RUNTIME : value
+  return { params: { image: RUNTIME_IMAGES[runtime] ?? runtime }, template: runtime }
 }

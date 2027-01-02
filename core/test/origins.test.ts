@@ -3,6 +3,7 @@ import {
   authorizedPartiesFor,
   clerkPartiesFor,
   isAllowedOrigin,
+  isAzpAllowedFrom,
   isAzpAllowedWithoutOrigin,
   isNativeAzp,
   isNativeSocket,
@@ -63,6 +64,36 @@ describe('native apps (no Origin)', () => {
 
   test.each(['https://evil.com', 'https://abc.preview.example.com', '', 42])('refuses azp %j', (azp) => {
     expect(isAzpAllowedWithoutOrigin(azp)).toBe(false)
+  })
+})
+
+describe('the desktop app', () => {
+  const DESKTOP = 'lunal-desktop://app'
+
+  test('is allowed on every server, by its exact origin', () => {
+    expect(isAllowedOrigin(DESKTOP)).toBe(true)
+    expect(isAllowedOrigin('lunal-desktop://evil')).toBe(false)
+    expect(isAllowedOrigin('https://app')).toBe(false)
+  })
+
+  test('takes its own tokens, with or without azp, and no other origin’s', () => {
+    expect(clerkPartiesFor(DESKTOP)).toEqual([])
+    expect(isAzpAllowedFrom(undefined, DESKTOP)).toBe(true)
+    expect(isAzpAllowedFrom(DESKTOP, DESKTOP)).toBe(true)
+    expect(isAzpAllowedFrom('https://evil.com', DESKTOP)).toBe(false)
+    expect(isAzpAllowedFrom('http://localhost:3000', DESKTOP)).toBe(false)
+  })
+
+  test('changes nothing for requests with no Origin', () => {
+    expect(isAzpAllowedFrom(undefined, undefined)).toBe(true)
+    expect(isAzpAllowedFrom('https://evil.com', undefined)).toBe(false)
+  })
+
+  test('opens terminals', () => {
+    expect(isNativeSocket(DESKTOP, 'api.example.com')).toBe(true)
+    expect(isNativeAzp(undefined, DESKTOP)).toBe(true)
+    expect(isNativeAzp(DESKTOP, DESKTOP)).toBe(true)
+    expect(isNativeAzp('https://evil.com', DESKTOP)).toBe(false)
   })
 })
 

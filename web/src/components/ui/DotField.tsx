@@ -1,3 +1,4 @@
+import { watchWindowFocus } from '@/lib/windowFocus'
 import { useEffect, useRef } from 'react'
 import { cx } from '@/components/ui/cx'
 
@@ -219,8 +220,10 @@ export default function DotField({
       ctx.putImageData(image, 0, 0)
     }
 
+    /** Whether the window is in front: see lib/windowFocus. */
+    let focused = true
     const tick = (now: number) => {
-      frame = requestAnimationFrame(tick)
+      frame = focused ? requestAnimationFrame(tick) : 0
       if (!visible) return
       rings = rings.filter((ring) => now - ring.start < RING_LIFE)
       if (sweep && now - sweep.start >= RECOLOR_TIME) {
@@ -299,8 +302,17 @@ export default function DotField({
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerdown', onDown)
     document.addEventListener('pointerleave', onLeave)
+    const watched = watchWindowFocus((now) => {
+      focused = now
+      if (!focused || frame) return
+      // Picks up where it stopped.
+      last = 0
+      frame = requestAnimationFrame(tick)
+    })
+    focused = watched.focused
     frame = requestAnimationFrame(tick)
     return () => {
+      watched.stop()
       cancelAnimationFrame(frame)
       sized.disconnect()
       seen.disconnect()

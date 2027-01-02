@@ -1,7 +1,7 @@
 {
   "name": "lunal",
   "private": true,
-  "version": "0.1.0-beta.44",
+  "version": "0.1.0-beta.46",
   "description": "An open-source platform to run your coding agents in the cloud on your own subscriptions.",
   "packageManager": "pnpm@10.27.0",
   "engines": {
@@ -22,6 +22,7 @@
     "db:studio": "pnpm --filter core db:studio",
     "dev:landing": "pnpm --filter landing dev",
     "dev:mobile": "pnpm --filter mobile dev",
+    "dev:desktop": "pnpm --filter desktop dev",
     "dev:daemon": "pnpm --filter daemon dev",
     "test": "vitest run",
     "test:watch": "vitest",

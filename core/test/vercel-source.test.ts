@@ -8,15 +8,19 @@ describe('vercelSource', () => {
   test.each([undefined, '', image, image + ':latest', image + digest, image + ':beta' + digest, ' ' + image + ':v2 '])(
     'uses node24 for %j',
     (template) => {
-      expect(vercelSource(template)).toEqual({ runtime: 'node24' })
+      expect(vercelSource(template)).toEqual({ params: { image: 'vercel/sandbox/node:24' }, template: 'node24' })
     },
   )
 
-  test('keeps explicit runtimes, custom images and snapshots', () => {
-    expect(vercelSource('python3.13')).toEqual({ runtime: 'python3.13' })
+  test('maps saved runtimes to images, and keeps custom images and snapshots', () => {
+    expect(vercelSource('node22')).toEqual({ params: { image: 'vercel/sandbox/node:22' }, template: 'node22' })
+    expect(vercelSource('python3.13')).toEqual({ params: { image: 'vercel/sandbox/python:3.14' }, template: 'python3.13' })
     const custom = image + '-custom:latest'
-    expect(vercelSource(custom)).toEqual({ image: custom })
-    expect(vercelSource(image, 'snap')).toEqual({ source: { type: 'snapshot', snapshotId: 'snap' } })
+    expect(vercelSource(custom)).toEqual({ params: { image: custom }, template: custom })
+    expect(vercelSource(image, 'snap')).toEqual({
+      params: { source: { type: 'snapshot', snapshotId: 'snap' } },
+      template: undefined,
+    })
   })
 })
 

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { areasOverlap, COMMAND_IDS, COMMANDS, isCommandId, type CommandId } from '@/lib/shortcuts/commands'
-import { formatShortcut, normalizeShortcut, parseSequence, type Shortcut } from '@/lib/shortcuts/keys'
+import { formatShortcut, normalizeShortcut, parseSequence, typesText, type Shortcut } from '@/lib/shortcuts/keys'
 
 /*
  * The keys each command has: its defaults, or what the user set instead.
@@ -111,8 +111,12 @@ export const useKeys = (id: CommandId) => {
   return keysFor(id)
 }
 
-/** A command's first key as text, for a tooltip ("⌘B"), kept current; undefined with none. */
-export const useShortcutHint = (id: CommandId) => {
-  const key = useKeys(id)[0]
+/**
+ * A command's first key as text, for a tooltip ("⌘B"), kept current; undefined with none.
+ * `typing`: the first that works while typing too, for where you'd be (the editor).
+ */
+export const useShortcutHint = (id: CommandId, { typing = false } = {}) => {
+  const keys = useKeys(id)
+  const key = typing ? keys.find((one) => !parseSequence(one)?.some(typesText)) : keys[0]
   return key ? formatShortcut(key) : undefined
 }

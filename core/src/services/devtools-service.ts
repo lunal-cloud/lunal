@@ -8,7 +8,7 @@ import cors from 'cors'
 import express, { Router } from 'express'
 import { WebSocketServer, type RawData, type WebSocket } from 'ws'
 import { env } from '../config/env.js'
-import { isAllowedOrigin } from '../lib/origins.js'
+import { DESKTOP_ORIGIN, isAllowedOrigin } from '../lib/origins.js'
 
 /*
  * DevTools for previews, built on Chii's two front-end pieces:
@@ -138,7 +138,7 @@ export const devtoolsRouter = Router()
 
 // The panel is framed by the web app; the page agent is loaded by preview pages.
 devtoolsRouter.use((_req, res, next) => {
-  res.setHeader('Content-Security-Policy', `frame-ancestors 'self' ${env.WEB_ORIGINS.join(' ')}`)
+  res.setHeader('Content-Security-Policy', `frame-ancestors 'self' ${[...env.WEB_ORIGINS, DESKTOP_ORIGIN].join(' ')}`)
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
   res.setHeader('X-Content-Type-Options', 'nosniff')
   next()

@@ -30,6 +30,7 @@ export default defineConfig({
         },
       },
       { resolve: { alias }, test: { name: 'web', root: here('./web'), environment: 'node' } },
+      { test: { name: 'desktop', root: here('./desktop'), environment: 'node' } },
       {
         resolve: { alias },
         test: {

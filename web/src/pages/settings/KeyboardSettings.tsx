@@ -44,7 +44,7 @@ type Pending = Editing & { key: string; taken: CommandId[]; reserved: boolean }
 
 /** The page's sections, by the part of the app a shortcut is for. */
 type Section = Area
-const SECTIONS: Section[] = ['app', 'chat', 'editor', 'terminal']
+const SECTIONS = (['app', 'chat', 'editor', 'terminal'] as const).filter((section) => AREAS.includes(section))
 const SECTION_TITLES: Record<Section, string> = { app: 'Across the app', chat: 'Chat', editor: 'Editor', terminal: 'Terminal' }
 
 /** The section a command is listed in: the chat's and the editor's own commands, then the rest. */

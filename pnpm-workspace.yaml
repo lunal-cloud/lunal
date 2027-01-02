@@ -6,6 +6,7 @@ packages:
   - landing
   - cli
   - mobile
+  - desktop
 
 onlyBuiltDependencies:
   - '@prisma/engines'

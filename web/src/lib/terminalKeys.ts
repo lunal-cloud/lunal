@@ -1,6 +1,17 @@
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
 /**
+ * ⌘F; Ctrl+F where there's no ⌘, but not in a full-screen app, which has its
+ * own use for that (a page down in vim).
+ */
+export const isFind = (event: KeyboardEvent, fullScreen: boolean) =>
+  event.type === 'keydown' &&
+  event.key.toLowerCase() === 'f' &&
+  !event.shiftKey &&
+  !event.altKey &&
+  (isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey && !fullScreen)
+
+/**
  * Text-editing shortcuts people expect, as the keys a shell understands.
  * xterm.js leaves these out: on a Mac, Cmd+←/→ send nothing and
  * Cmd+Backspace deletes one character. Option+←/→ and Option+Backspace

@@ -1,3 +1,4 @@
+import { watchWindowFocus } from '@/lib/windowFocus'
 import { useEffect, useRef, type RefObject } from 'react'
 import { cx } from '@/components/ui/cx'
 import { CHIMNEY_SIZE, createSanta, SANTA_SIZE, SEAT, TEAM_HEIGHT, teamWidth } from '@/components/ui/santa'
@@ -591,8 +592,10 @@ export default function SnowField({
       draw(WAVE_FOR)
     }
 
+    /** Whether the window is in front: see lib/windowFocus. */
+    let focused = true
     const tick = (now: number) => {
-      frame = requestAnimationFrame(tick)
+      frame = focused ? requestAnimationFrame(tick) : 0
       if (pausedRef.current && last) pausedFor += now - last
       if (!visible || still.matches) {
         last = now
@@ -727,8 +730,18 @@ export default function SnowField({
     window.addEventListener('touchstart', keep, { passive: false })
     window.addEventListener('mousedown', keep)
     document.addEventListener('pointerleave', onLeave)
+    const watched = watchWindowFocus((now) => {
+      focused = now
+      if (!focused || frame) return
+      // Picks up where it stopped.
+      if (last) pausedFor += performance.now() - last
+      last = performance.now()
+      frame = requestAnimationFrame(tick)
+    })
+    focused = watched.focused
     frame = requestAnimationFrame(tick)
     return () => {
+      watched.stop()
       cancelAnimationFrame(frame)
       sized.disconnect()
       seen.disconnect()

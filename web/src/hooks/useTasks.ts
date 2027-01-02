@@ -718,6 +718,9 @@ const taskDirQuery = (taskId: string, path: string) => ({
   retryDelay: wakingRetryDelay,
 })
 
+/** The repo's root folder, and every changed file. */
+export const taskChangesQuery = (taskId: string) => taskDirQuery(taskId, '')
+
 export const useTaskDir = (taskId: string, path: string, enabled = true) => useQuery({ ...taskDirQuery(taskId, path), enabled })
 
 /** Loads a folder ahead of time (a fresh copy is left alone), so opening it is instant. */
@@ -733,15 +736,15 @@ export const useTaskChanges = (task: Task) => {
   return { changes, root }
 }
 
-export const useTaskFile = (taskId: string, path: string | null) =>
-  useQuery({
-    queryKey: [...taskFilesKey(taskId), 'file', path],
-    queryFn: async () => (await api.get(`/tasks/${taskId}/files/content`, { params: { path } })).data.data as FileContent,
-    enabled: path !== null,
-    staleTime: 15_000,
-    retry: retryWhileWaking,
-    retryDelay: wakingRetryDelay,
-  })
+export const taskFileQuery = (taskId: string, path: string | null) => ({
+  queryKey: [...taskFilesKey(taskId), 'file', path],
+  queryFn: async () => (await api.get(`/tasks/${taskId}/files/content`, { params: { path } })).data.data as FileContent,
+  staleTime: 15_000,
+  retry: retryWhileWaking,
+  retryDelay: wakingRetryDelay,
+})
+
+export const useTaskFile = (taskId: string, path: string | null) => useQuery({ ...taskFileQuery(taskId, path), enabled: path !== null })
 
 export const useSaveTaskFile = (taskId: string) => {
   const queryClient = useQueryClient()

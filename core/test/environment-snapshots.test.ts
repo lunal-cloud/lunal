@@ -118,6 +118,7 @@ const run = (id: string, command: string, env: object = {}) =>
   })
 vi.mock('../src/services/daemon-service.js', () => ({
   BINARY: 'lunal-daemon',
+  SHELLS: 'lunal-shells',
   DAEMON_LOG: '/tmp/lunal-daemon.log',
   ensureDaemon: async () => {},
   callSandbox: async (_user: string, id: string, _method: string, input: { command: string; env?: object }) => {

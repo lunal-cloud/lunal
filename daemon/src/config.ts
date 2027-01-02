@@ -3,6 +3,9 @@ import pkg from '../package.json' with { type: 'json' }
 
 export const VERSION: string = pkg.version
 
+/** The program's argument that makes it the terminals' shells (shell-host.ts). */
+export const SHELLS_ARG = 'lunal-shells-1'
+
 export interface Config {
   /** core's WebSocket endpoint for daemons. */
   url: string

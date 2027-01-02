@@ -1,4 +1,4 @@
-import { isClerkAPIResponseError, isReverificationCancelledError } from '@clerk/react/errors'
+import { isReverificationCancelledError } from '@clerk/react/errors'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocation } from 'react-router-dom'
 import { cardClass, rowsClass, SettingRow, SettingsSection } from '@/components/settings/SettingsFrame'
@@ -11,7 +11,7 @@ import PhoneText from '@/components/ui/PhoneText'
 import Skeleton from '@/components/ui/Skeleton'
 import { useSchoolEmail, useStudent, useSubmitDocument, type Student } from '@/hooks/useStudent'
 import { IconClose, IconFileText, IconImage, IconUpload } from '@/icons'
-import { apiErrorMessage } from '@/lib/apiError'
+import { accountErrorMessage as messageOf } from '@/lib/clerkError'
 import { formatBytes } from '@/lib/formatBytes'
 import { toast } from '@/lib/toast'
 
@@ -20,12 +20,6 @@ export const shortDate = (date: string) => new Date(date).toLocaleDateString(und
 
 const MAX_BYTES = 10 * 1024 * 1024
 const FILE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'application/pdf']
-
-/** Clerk's errors, ours, or a plain one thrown here. */
-const messageOf = (error: unknown) =>
-  isClerkAPIResponseError(error)
-    ? (error.errors[0]?.longMessage ?? error.errors[0]?.message ?? 'Something went wrong.')
-    : apiErrorMessage(error, error instanceof Error && !('response' in error) ? error.message : undefined)
 
 const started = () => toast.success('You have Self-host free for a year', { description: 'Start your first task.' })
 

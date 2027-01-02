@@ -1,7 +1,7 @@
 /*
  * Full-screen loading: the Lunal coin, turning on its vertical axis. A 3D
- * coin: two faces with a rim of darkened slices between them, so it has
- * thickness edge-on. `message` is for screen readers only.
+ * coin: two faces with a rim of dark slices between them, so it has thickness
+ * edge-on. The rim is its own picture: a CSS filter per slice costs a texture each. `message` is for screen readers only.
  */
 
 const THICKNESS = 14
@@ -16,11 +16,11 @@ export default function AppLoader({ message = 'Loading…' }: { message?: string
         {SLICES.map((z) => (
           <img
             key={z}
-            src="/coin.webp"
+            src="/coin-rim.webp"
             alt=""
             draggable={false}
             className={layer}
-            style={{ transform: `translateZ(${z}px) scale(0.985)`, filter: 'brightness(0.42) sepia(0.5) saturate(1.4)' }}
+            style={{ transform: `translateZ(${z}px) scale(0.985)` }}
           />
         ))}
         <Face src="/coin.webp" transform={`translateZ(${THICKNESS / 2 + 0.5}px)`} />

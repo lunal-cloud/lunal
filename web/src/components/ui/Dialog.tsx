@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { IconButton } from './Button'
 import { cx } from './cx'
@@ -33,6 +33,10 @@ export default function Dialog({
   footer?: ReactNode
   children?: ReactNode
 }) {
+  // Nothing in the page until it first opens: lists hold a closed one per row.
+  const [used, setUsed] = useState(open)
+  if (open && !used) setUsed(true)
+  if (!used) return null
   return createPortal(
     <AnimatePresence>
       {open && (
@@ -71,7 +75,8 @@ function DialogPanel({
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
-    panelRef.current?.focus()
+    // A field with autoFocus keeps it.
+    if (!panelRef.current?.contains(previous)) panelRef.current?.focus()
     return () => previous?.focus?.()
   }, [])
 

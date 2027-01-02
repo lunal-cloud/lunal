@@ -15,8 +15,14 @@ const wildcard = (entry: string) => {
 const exact = env.WEB_ORIGINS.filter((o) => !o.includes('*'))
 const patterns = env.WEB_ORIGINS.map(wildcard).filter((r): r is RegExp => !!r)
 
+/**
+ * The desktop app's own origin (desktop/src/addresses.ts), the same on every server.
+ * No website can have it: browsers don't serve pages from a scheme like this one.
+ */
+export const DESKTOP_ORIGIN = 'lunal-desktop://app'
+
 export const isAllowedOrigin = (origin: string | undefined | null): boolean =>
-  !!origin && (exact.includes(origin) || patterns.some((r) => r.test(origin)))
+  !!origin && (origin === DESKTOP_ORIGIN || exact.includes(origin) || patterns.some((r) => r.test(origin)))
 
 /**
  * The `azp` values to accept for a request from `origin`: that origin when it's
@@ -29,13 +35,21 @@ export const authorizedPartiesFor = (origin: string | undefined | null): string[
  * The parties to hand Clerk for a request. The mobile app is native: it sends no
  * Origin, and Clerk mints its tokens without `azp`, which Clerk's own check
  * refuses. So with no Origin Clerk checks nothing (`[]`) and `requireAuth`
- * checks the claim with `isAzpAllowedWithoutOrigin` instead.
+ * checks the claim with `isAzpAllowedFrom` instead. The desktop app is native
+ * too, though its pages do send an Origin.
  */
-export const clerkPartiesFor = (origin: string | undefined | null): string[] => (origin ? authorizedPartiesFor(origin) : [])
+export const clerkPartiesFor = (origin: string | undefined | null): string[] =>
+  origin && origin !== DESKTOP_ORIGIN ? authorizedPartiesFor(origin) : []
 
 /** No Origin: a native app's token (no `azp`), or one minted for an exact origin, as before. */
 export const isAzpAllowedWithoutOrigin = (azp: unknown): boolean =>
   azp === undefined || azp === null || (typeof azp === 'string' && exact.includes(azp))
+
+/** The `azp` check for requests Clerk makes none for (`clerkPartiesFor`). True for the rest: Clerk has checked them. */
+export const isAzpAllowedFrom = (azp: unknown, origin: string | undefined): boolean => {
+  if (!origin) return isAzpAllowedWithoutOrigin(azp)
+  return origin !== DESKTOP_ORIGIN || azp === undefined || azp === null || azp === DESKTOP_ORIGIN
+}
 
 const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])(?=:|$)/
 
@@ -47,7 +61,7 @@ const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])(?=:|$)/
  * (a page can set neither). Its token still says who it's for: see `isNativeAzp`.
  */
 export const isNativeSocket = (origin: string | undefined, ...hosts: (string | string[] | undefined)[]): boolean => {
-  if (origin === undefined) return true
+  if (origin === undefined || origin === DESKTOP_ORIGIN) return true
   if (!URL.canParse(origin)) return false
   const { protocol, host: from } = new URL(origin)
   if (protocol !== 'https:' && protocol !== 'http:') return false

@@ -5,6 +5,8 @@
 /* A touch screen with no mouse (phones, tablets): `hover:` never applies there, so
    anything shown on hover needs `touch:` too. Same query as TOUCH in lib/media.ts. */
 @custom-variant touch (@media (hover: none) and (pointer: coarse));
+/* The Mac app while its window's close, minimize and zoom buttons sit on the page (lib/desktop.ts). */
+@custom-variant window-buttons (&:where(.window-buttons, .window-buttons *));
 
 :root {
   /* Calm grayscale; color only for meaning. See design.md. */
@@ -303,6 +305,34 @@
     scrollbar-width: thin;
     scrollbar-color: color-mix(in srgb, var(--foreground) 22%, transparent) transparent;
   }
+}
+
+/* A terminal's scrollbar is its own, drawn over its text: as slim as the rest. */
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  left: auto !important;
+  right: 3px;
+  width: 6px !important;
+  border-radius: 3px;
+}
+
+/* ---- The Mac app: the page is also the window's title bar ---- */
+/* The window moves by its top edge, and by the rows marked as title bars. */
+.page-titlebar body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: 10px;
+  -webkit-app-region: drag;
+}
+.page-titlebar [data-titlebar] {
+  -webkit-app-region: drag;
+}
+/* Not by what's there to press, nor by what lies on top. The window takes a press before the page
+   sees it, whatever the z-index: of two areas in one spot, the later in the page wins. */
+.page-titlebar [data-titlebar] :is(a, button, input, [role="tab"]),
+.page-titlebar [data-titlebar-cover],
+.page-titlebar :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]) {
+  -webkit-app-region: no-drag;
 }
 
 @media (prefers-reduced-motion: reduce) {

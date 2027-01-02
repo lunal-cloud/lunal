@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { IconClose } from '@/icons'
 
@@ -10,6 +10,10 @@ const EASE = [0.22, 1, 0.36, 1] as const
  * Escape or a click outside the picture closes it.
  */
 export default function ImageViewer({ src, alt, open, onClose }: { src: string; alt: string; open: boolean; onClose: () => void }) {
+  // Nothing in the page until it first opens: every picture in a chat has one.
+  const [used, setUsed] = useState(open)
+  if (open && !used) setUsed(true)
+  if (!used) return null
   return createPortal(<AnimatePresence>{open && <Viewer src={src} alt={alt} onClose={onClose} />}</AnimatePresence>, document.body)
 }
 

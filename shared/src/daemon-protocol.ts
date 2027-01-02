@@ -1,3 +1,4 @@
+import type { TerminalPlace, TerminalState } from './terminal-stream.js'
 import type { AgentCommand, AgentEvent, AgentInput, AgentModel, RequestReply } from './agent-stream.js'
 /*
  * How core and the daemon talk. The daemon runs inside a sandbox and dials
@@ -101,6 +102,20 @@ export type FsReadResult =
   | { type: 'dir' | 'other' }
   | { type: 'missing' }
 
+/**
+ * A browser comes to a shell: with this, `terminal.open` and `terminal.attach`
+ * answer by a `terminal.screen` event, in its place among the output, before
+ * their own. Daemons that say `terminalSync` in their hello take it.
+ */
+export interface TerminalSync {
+  /** Names the `terminal.screen` that answers it. */
+  tag: string
+  /** The browser's name for itself, which its keystrokes are numbered under. */
+  client?: string
+  /** What it shows already: with that it gets only what it missed. */
+  have?: TerminalPlace
+}
+
 /** Methods core can call on the daemon: their params and results. Paths are absolute. */
 export interface TerminalOpenParams {
   id: string
@@ -121,6 +136,9 @@ export interface TerminalOpenParams {
   waitFor?: string
   /** Opened only the first time since the daemon started; later calls answer `skipped`. */
   once?: boolean
+  /** Nobody is looking at it yet: its output stays in the sandbox until the first `terminal.attach`. */
+  unseen?: boolean
+  sync?: TerminalSync
 }
 
 export interface TerminalInfo {
@@ -146,17 +164,21 @@ export interface DaemonMethods {
   'fs.write': { params: { path: string; base64: string }; result: { size: number } }
   /** Replace a regular file only if its contents still match the SHA-256 from the read. */
   'fs.replace': { params: { root: string; path: string; base64: string; originalHash: string }; result: { size: number } }
-  /** Opens a shell in a PTY; its output comes back as `terminal.data` events. */
+  /** Opens a shell in a PTY; its output comes back as `terminal.data` events. With `sync`, one that's open already is picked up, as by `terminal.attach`. */
   'terminal.open': { params: TerminalOpenParams; result: { pid: number | null; skipped?: boolean } }
   'terminal.close': { params: { id: string }; result: null }
   /** What each open shell is doing: its folder and running command (from its last prompt), and with `history` its recent output. */
   'terminal.list': { params: { history?: boolean }; result: TerminalInfo[] }
   /**
-   * Picks up a shell the daemon kept through a lost link (or a core restart):
-   * resizes it and answers with its recent output (base64) to replay. Fails
-   * with `not_found` when there's no such shell.
+   * Picks up a shell the daemon kept through a lost link (or a core restart),
+   * and resizes it. Answers by a `terminal.screen`; without `sync` (an older
+   * core), with what to draw it from (base64). Fails with `not_found` when
+   * there's no such shell.
    */
-  'terminal.attach': { params: { id: string; cols: number; rows: number }; result: { pid: number; data: string } }
+  'terminal.attach': {
+    params: { id: string; cols: number; rows: number; sync?: TerminalSync }
+    result: { pid: number | null; data: string }
+  }
   /**
    * An HTTP request to a server on localhost in the sandbox (the preview
    * browser). Answers with the response's head; the body follows as
@@ -300,8 +322,11 @@ export type DaemonMethod = keyof DaemonMethods
 
 /** Calls with no answer, for traffic too frequent to wait on. */
 export interface DaemonNotifications {
-  'terminal.input': { id: string; data: string }
+  /** Keystrokes. Numbered by the browser (`client`, `n`), each goes in once however often it's sent. */
+  'terminal.input': { id: string; data: string; client?: string; n?: number }
   'terminal.resize': { id: string; cols: number; rows: number }
+  /** Nobody at core is looking at it: none of its output is sent until the next `terminal.attach`. */
+  'terminal.unwatch': { id: string }
   /** Stop a response's body (the browser went away). */
   'http.cancel': { id: string }
   'ws.send': { id: string; data: string; binary: boolean }
@@ -321,6 +346,8 @@ export interface DaemonEvents {
   /** Terminal output, base64: it's raw bytes and may split a character. */
   'terminal.data': { id: string; data: string }
   'terminal.exit': { id: string; code: number | null }
+  /** Brings a browser up to date, in answer to a `sync`: the output before it is in it, the output after follows it. */
+  'terminal.screen': TerminalState & { id: string; tag: string; data: string }
   /**
    * A browser connected straight to the daemon for this shell (see
    * DAEMON_TERMINAL_PORT): its output from here on also goes there. Sent after
@@ -329,6 +356,8 @@ export interface DaemonEvents {
   'terminal.direct': { id: string }
   /** Someone is typing in a shell connected straight to the daemon (at most every so often): the sandbox is in use. */
   'terminal.active': { id: string }
+  /** A command is at work in some shell (about once a minute while it is): the sandbox is in use, though nobody types. */
+  'terminal.busy': Record<string, never>
   /** Someone is using the desktop on a stream straight from the daemon (at most every so often): the sandbox is in use. */
   'desktop.active': Record<string, never>
   /** A piece of an `http.request` response's body, base64. */
@@ -375,6 +404,8 @@ export interface HelloMessage {
   version: string
   /** The port it serves terminals on for browsers to connect to straight (DAEMON_TERMINAL_PORT). Older daemons leave it out. */
   terminalPort?: number
+  /** It keeps each shell's screen, and takes `sync` (see TerminalSync). Older daemons leave it out. */
+  terminalSync?: boolean
   /** Daemon takes preview WebSocket messages (`ws.send`) as binary frames (see encodeWsMessage). Older daemons leave it out. */
   binaryPreview?: boolean
 }
@@ -468,6 +499,7 @@ export const parseDaemonMessage = (raw: string): DaemonMessage | null => {
             protocol: message.protocol,
             version: message.version,
             ...(isNumber(message.terminalPort) && { terminalPort: message.terminalPort }),
+            ...(message.terminalSync === true && { terminalSync: true }),
             ...(message.binaryPreview === true && { binaryPreview: true }),
           }
         : null
@@ -598,20 +630,24 @@ export const decodeTerminalData = (frame: Uint8Array): { id: string; data: Uint8
  * crosses the world twice for a sandbox far from core; where the provider
  * gives a public URL for a port, the browser also connects to the daemon
  * itself, on DAEMON_TERMINAL_PORT, and the shell's bytes go that way. Core
- * still opens the shell and carries everything else (resize, exit, close).
+ * still opens the shell and carries its end, and all of it if that link drops.
  *
  * Core offers it ({ type: 'direct', url, ticket } on its terminal socket);
- * the browser connects to `url` and sends { type: 'auth', ticket }, a ticket
- * core signed with the sandbox's daemon token (only core and that daemon know
- * it) naming the shell. The daemon answers { type: 'ready' }, and tells core
- * (`terminal.direct`) after all the output core has had: core sends the
- * browser { type: 'switched' } after all of it too, so the browser draws
- * core's stream up to there, then the daemon's. Keystrokes typed meanwhile wait.
+ * the browser connects to `url` and sends { type: 'auth', ticket, sync }, a
+ * ticket core signed with the sandbox's daemon token (only core and that
+ * daemon know it) naming the shell. The daemon answers with what the browser
+ * is missing ({ type: 'screen' }, then bytes: see terminal-stream.ts) and the
+ * output after it, and tells core (`terminal.direct`), which sends no more.
+ * Output may come both ways for a moment: it's told apart by its place.
  *
- * Browser → daemon: { type: 'auth', ticket, flow? }, { type: 'input', data }, { type: 'ack', bytes }
- * Daemon → browser: binary output, { type: 'ready' }, { type: 'reset' } (a flood skipped ahead:
- * what follows is the shell's recent output). It closes when the shell ends.
- * If it drops, the browser tells core { type: 'direct-off' } and core takes over again.
+ * Browser → daemon: { type: 'auth', ticket, flow?, sync: { client, have? } }, { type: 'input', data, n },
+ * { type: 'resize', cols, rows }, { type: 'sync', have? } (ask for the screen), { type: 'ack', bytes }, { type: 'ping' }
+ * Daemon → browser: { type: 'screen', … } + binary, binary output, { type: 'pong' }. It closes when the shell ends.
+ * If it drops, the browser tells core { type: 'direct-off', have } and core takes over again.
+ *
+ * A browser from before that sends no `sync`: it gets { type: 'ready' }, then
+ * the output after `terminal.direct`, which core sends it all the output
+ * before ({ type: 'switched' }); and { type: 'reset' } before a screen.
  */
 export const DAEMON_TERMINAL_PORT = 47680
 /** The path the daemon serves terminals at. */

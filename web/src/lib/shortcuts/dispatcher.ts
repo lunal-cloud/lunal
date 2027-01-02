@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { COMMANDS, commandInfo, type Area, type CommandId, type ShortcutContext } from '@/lib/shortcuts/commands'
+import { COMMAND_IDS, commandInfo, type Area, type CommandId, type ShortcutContext } from '@/lib/shortcuts/commands'
 import { hasCommandModifier, matchesShortcut, typesText, type Shortcut } from '@/lib/shortcuts/keys'
 import { allBindings, type Binding } from '@/lib/shortcuts/store'
 
@@ -92,7 +92,7 @@ export const handlerFor = (command: CommandId): CommandHandler | undefined => {
 }
 
 /** The commands some part of the page can run now. */
-export const availableCommands = (): CommandId[] => (Object.keys(COMMANDS) as CommandId[]).filter((id) => handlerFor(id))
+export const availableCommands = (): CommandId[] => COMMAND_IDS.filter((id) => handlerFor(id))
 
 /** Runs a command as if chosen (the command palette, a menu). */
 export const runCommand = (command: CommandId) => handlerFor(command)?.(null)

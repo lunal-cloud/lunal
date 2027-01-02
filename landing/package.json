@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@astrojs/sitemap": "^3.7.8",
-    "@fontsource-variable/inter": "^5.3.1",
+    "@fontsource-variable/inter": "^6.0.1",
     "@tailwindcss/vite": "^4.3.5",
     "astro": "^7.4.14",
     "jiggicons": "^0.1.3",

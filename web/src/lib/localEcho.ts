@@ -57,6 +57,8 @@ const HOLD_MS = 300
 const QUIET_MS = 100
 /** Never hold longer than this, even if output keeps coming. */
 const MAX_HOLD_MS = 2000
+/** Full terminal reset (RIS). */
+const RESET_SCREEN = '\x1bc'
 /** How long to wait for the rest of an escape sequence split across chunks. */
 const CARRY_MS = 50
 /**
@@ -432,6 +434,22 @@ export class LocalEcho {
     this.receive(text)
   }
 
+  /** Call with a whole screen to draw in place of what's there. */
+  replace(screen: string, drawn?: () => void) {
+    clearTimeout(this.carryTimer)
+    this.carry = ''
+    this.decoder.decode() // drops half a character
+    this.clearTimer()
+    this.forget() // the guess goes with the screen under it
+    if (drawn) this.onDrawn.push(drawn)
+    this.receive(RESET_SCREEN + screen)
+  }
+
+  /** Whether all the output handed in is on screen, and nothing but it: no guess, no half a sequence. */
+  get still() {
+    return !this.carry && !this.drawn && !this.inFlight && !this.incoming.length
+  }
+
   private takeCarry() {
     const carry = this.carry
     this.carry = ''
@@ -716,7 +734,7 @@ export class LocalEcho {
   }
 
   private trackSgr(text: string) {
-    if (text.includes('\x1bc')) this.shellSgr = [] // full terminal reset
+    if (text.includes(RESET_SCREEN)) this.shellSgr = [] // full terminal reset
     for (const [sequence, params] of text.matchAll(SGR)) {
       const first = params!.split(/[;:]/)[0]
       if (first === '' || first === '0') this.shellSgr = []

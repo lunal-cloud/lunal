@@ -1,3 +1,4 @@
+import { BLOB_GC_MS } from '@/lib/blobQueries'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/lib/api'
 
@@ -103,7 +104,7 @@ export const useBackgroundImage = (id: string | null | undefined) =>
     queryKey: ['background-image', id],
     enabled: Boolean(id),
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: BLOB_GC_MS,
     queryFn: async () =>
       URL.createObjectURL((await api.get(`/settings/background-image/${id}`, { responseType: 'blob', timeout: 60_000 })).data as Blob),
   })

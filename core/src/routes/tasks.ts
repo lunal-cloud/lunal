@@ -43,6 +43,7 @@ import {
   updateTask,
 } from '../services/task-service.js'
 import { layoutState, saveTaskLayout } from '../services/task-layout.js'
+import { watchAlerts } from '../services/user-alerts.js'
 
 export const tasksRouter = Router()
 tasksRouter.use(requireAuth)
@@ -78,6 +79,23 @@ tasksRouter.get('/search', async (req, res) => {
     .object({ q: z.string().trim().min(2).max(SEARCH_QUERY_MAX), limit: z.coerce.number().int().min(1).max(50).default(30) })
     .parse(req.query)
   res.json({ data: await searchTasks(req.user!.id, q, limit) })
+})
+
+/** Server-sent `alert` events for the web app's sounds: an agent in any of their threads finished, or needs their input. */
+tasksRouter.get('/alerts', (req, res) => {
+  res.writeHead(200, {
+    'content-type': 'text/event-stream',
+    'cache-control': 'no-cache, no-transform',
+    connection: 'keep-alive',
+    'x-accel-buffering': 'no',
+  })
+  res.write(': \n\n')
+  const heartbeat = setInterval(() => res.write(': \n\n'), 15_000)
+  const stop = watchAlerts(req.user!.id, (alert) => res.write(`event: alert\ndata: ${JSON.stringify(alert)}\n\n`))
+  res.on('close', () => {
+    clearInterval(heartbeat)
+    stop()
+  })
 })
 
 /** Creates the task and starts getting its sandbox ready in the background. Poll GET /:id while it's RUNNING. */

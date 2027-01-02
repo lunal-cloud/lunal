@@ -5,7 +5,7 @@ import { prisma } from '../lib/prisma.js'
 import type { MachineSize } from '../sandbox/types.js'
 import { installAgentAhead } from './agent-run-service.js'
 import { requireLicense } from './billing-service.js'
-import { BINARY, callSandbox, DAEMON_LOG, ensureDaemon } from './daemon-service.js'
+import { BINARY, callSandbox, DAEMON_LOG, ensureDaemon, SHELLS } from './daemon-service.js'
 import { environmentRepos, hasSetupScript, repoEnvironmentVars, setupHash } from './environment-service.js'
 import type { RepoRef } from './github-service.js'
 import { historyFetched, prepareProject, prepareRepos, quote, sandboxRepos, writeRepoEnvFiles } from './repo-service.js'
@@ -171,7 +171,10 @@ const build = async (environment: Environment, row: Row, hash: string, agentCred
     const first = sandboxRepos(sandbox)[0]
     const head =
       first && (await callSandbox(userId, id, 'exec', { command: `git -C ${quote(first.path)} rev-parse HEAD`, timeoutMs: 15_000 }))
-    await execOnProvider(userId, id, { command: `pkill -x ${BINARY}; rm -f ${DAEMON_LOG}; sync; exit 0`, timeoutMs: 30_000 })
+    await execOnProvider(userId, id, {
+      command: `pkill -x ${BINARY}; pkill -x ${SHELLS}; rm -f ${DAEMON_LOG}; sync; exit 0`,
+      timeoutMs: 30_000,
+    })
     const externalId = await snapshotOnProvider(userId, id, `lunal-${environment.id}-${startedAt.toString(36)}`)
 
     const { count } = await prisma.environmentSnapshot.updateMany({

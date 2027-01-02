@@ -23,7 +23,7 @@ export default function DiffCodeEditor({
 }: {
   path: string
   original: string
-  /** The right side as saved; edits come back through onChange. */
+  /** The right side, with any unsaved edits; changes come back through onChange. */
   modified: string
   readOnly: boolean
   sideBySide: boolean
@@ -102,7 +102,7 @@ export default function DiffCodeEditor({
           publishStatus(right)
         }
       }}
-      loading={<CodeSkeleton />}
+      loading={<CodeSkeleton split={sideBySide} />}
       options={options}
     />
   )

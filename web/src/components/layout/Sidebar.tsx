@@ -31,6 +31,7 @@ import {
   IconUnarchive,
   IconUnpin,
 } from '@/icons'
+import Avatar from '@/components/ui/Avatar'
 import Button, { IconButton } from '@/components/ui/Button'
 import { cx } from '@/components/ui/cx'
 import Dialog from '@/components/ui/Dialog'
@@ -79,11 +80,11 @@ export default function Sidebar({ onCollapse, onNavigate }: { onCollapse?: () =>
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-2 pr-2 pl-3.5 md:mt-2">
+      <div data-titlebar className="flex h-12 shrink-0 items-center gap-2 pr-2 pl-3.5 md:mt-2">
         <Link
           to="/tasks/new"
           onClick={onNavigate}
-          className="flex h-8 items-center gap-2 rounded-lg px-0.5 text-[15px] font-semibold tracking-[-0.015em]"
+          className="flex h-8 items-center gap-2 rounded-lg px-0.5 text-[15px] font-semibold tracking-[-0.015em] window-buttons:hidden"
         >
           <img
             src="/logo-48.webp"
@@ -98,7 +99,7 @@ export default function Sidebar({ onCollapse, onNavigate }: { onCollapse?: () =>
         </Link>
         <span className="flex-1" />
         {onCollapse && (
-          <IconButton label="Hide sidebar" shortcut={sidebarHint} onClick={onCollapse}>
+          <IconButton label="Hide sidebar" shortcut={sidebarHint} onClick={onCollapse} className="md:window-buttons:hidden">
             <IconPanelLeftClose />
           </IconButton>
         )}
@@ -946,13 +947,7 @@ export function UserRow() {
             {...props}
             className="flex h-10 w-full items-center gap-2.5 rounded-[6px] px-1.5 text-left transition-colors hover:bg-wash aria-expanded:bg-wash"
           >
-            {user.imageUrl ? (
-              <img src={user.imageUrl} alt="" className="size-7 shrink-0 rounded-[6px] shadow-control" />
-            ) : (
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-[6px] bg-muted text-[12px] font-medium">
-                {name[0]?.toUpperCase()}
-              </span>
-            )}
+            <Avatar src={user.imageUrl} name={name} className="size-7 rounded-[6px] text-[12px]" />
             <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium">{name}</span>
             <IconChevronUpDown className="size-3.5 shrink-0 text-fg-subtle" />
           </button>

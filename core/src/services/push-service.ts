@@ -23,10 +23,14 @@ interface EndedMessage {
   run: unknown
 }
 
+/** Whether the agent ended by itself, done or failed: not when its user stopped it. */
+export const endedByItself = ({ status, run }: Pick<EndedMessage, 'status' | 'run'>) =>
+  // Stopped: the run says so, or there's none yet (stopped while its sandbox was set up).
+  status === 'FAILED' || (run as RunState | null)?.status === 'done'
+
 /** Tells the task's owner that the agent finished, or couldn't. Not when they stopped it themselves. */
 export const notifyRunEnded = async ({ taskId, chatId, status, run }: EndedMessage) => {
-  // Stopped: the run says so, or there's none yet (stopped while its sandbox was set up).
-  if (status !== 'FAILED' && (run as RunState | null)?.status !== 'done') return
+  if (!endedByItself({ status, run })) return
   const chat = await prisma.taskChat.findUnique({
     where: { id: chatId },
     select: {

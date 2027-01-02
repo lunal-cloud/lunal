@@ -21,9 +21,10 @@ For anything bigger than a small fix, please [open an issue](https://github.com/
 | `core/`   | The API server (Express, Prisma, Postgres) on `localhost:4000`. Starts sandboxes and talks to their daemons. | Node |
 | `daemon/` | Runs inside each sandbox: drives the coding agents, terminals and files for core.              | Bun                  |
 | `shared/` | Types and protocol code shared by web, core and the daemon (`@lunal/shared`).                  | Anywhere             |
-| `cli/`    | `lunal-cli` on npm: signs agents in with your own plans.                                       | Node                 |
+| `cli/`    | `lunal-cli` on npm: `lunal` opens the app in a terminal; signs agents in with your own plans. | Node                 |
 | `landing/`| The website, lunal.cloud (Astro).                                                              | Cloudflare           |
 | `mobile/` | The mobile app (Expo, React Native). Start it with `pnpm dev:mobile`.                          | iOS and Android      |
+| `desktop/`| The desktop app: `web/` in Electron. Start it with `pnpm dev:desktop`, beside `pnpm dev`.      | macOS, Windows and Linux |
 
 ## Local setup
 
@@ -94,7 +95,7 @@ Run individual checks with `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, a
 
 ### Tests
 
-Tests use [Vitest](https://vitest.dev), with one config at the root (`vitest.config.mts`) and a project for each of `shared`, `core`, `web`, `daemon` and `scripts` (the contributor scripts).
+Tests use [Vitest](https://vitest.dev), with one config at the root (`vitest.config.mts`) and a project for each of `shared`, `core`, `web`, `daemon`, `desktop` and `scripts` (the contributor scripts).
 
 - Put tests in the package's `test/` folder, named `*.test.ts`. They stay out of `src/`, so no build ships them.
 - `pnpm test` runs everything once; `pnpm test:watch` reruns on change; `pnpm test --project core` runs one package. Run them from the repo root (or with `pnpm -w test`).

@@ -38,7 +38,8 @@ import { callSandbox, ensureDaemon } from './daemon-service.js'
 import { environmentRepos, getEnvironment } from './environment-service.js'
 import { refreshSavedMachine } from './environment-snapshots.js'
 import type { RepoRef } from './github-service.js'
-import { notifyRunEnded } from './push-service.js'
+import { endedByItself, notifyRunEnded } from './push-service.js'
+import { alertUser } from './user-alerts.js'
 import { sandboxRepos } from './repo-service.js'
 import {
   environmentScriptsDone,
@@ -1378,7 +1379,7 @@ const endRun = (
       })
       if (!changed.count) return null
       await tx.taskChat.update({ where: { id: chatId }, data: { status: outcome.status === 'DONE' ? 'IDLE' : 'FAILED' } })
-      return tx.taskMessage.findUniqueOrThrow({ where: { id: messageId } })
+      return tx.taskMessage.findUniqueOrThrow({ where: { id: messageId }, include: { task: { select: { userId: true } } } })
     })
     .then(async (message) => {
       dropHeldSteers(messageId)
@@ -1388,6 +1389,7 @@ const endRun = (
         return
       }
       closeAwaiting(chatId)
+      if (endedByItself(message)) alertUser(message.task.userId, { kind: 'done', taskId, chatId })
       void notifyRunEnded(message).catch((error: unknown) => console.warn('[push]', error instanceof Error ? error.message : error))
       await settleTask(taskId, outcome.status === 'DONE' ? 'IDLE' : 'FAILED')
       refreshSlackThreadCard(taskId, chatId)

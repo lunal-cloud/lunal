@@ -2,11 +2,12 @@ import { Router } from 'express'
 import { z } from 'zod'
 import type { User } from '../generated/prisma/client.js'
 import { githubConfigured } from '../lib/github.js'
-import { badRequest } from '../lib/http-error.js'
+import { badRequest, unauthorized } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
-import { requireAuth } from '../middleware/auth.js'
+import { requireAuth, requireBrowser } from '../middleware/auth.js'
 import { deleteUserCompletely } from '../services/account-service.js'
 import { hasEmptyProject } from '../services/environment-service.js'
+import { syncUserFromClerk } from '../services/user-service.js'
 
 export const authRouter = Router()
 
@@ -27,11 +28,18 @@ authRouter.get('/me', requireAuth, (req, res) => {
   res.json({ data: toMeDto(req.user!) })
 })
 
+/** They changed their name, picture or email in Clerk: reads it again now, not when its webhook comes. */
+authRouter.post('/me/sync', requireAuth, async (req, res) => {
+  const user = await syncUserFromClerk(req.user!.clerkId)
+  if (!user) throw unauthorized()
+  res.json({ data: toMeDto(user) })
+})
+
 /** `appleCode`: a fresh authorization code from Apple's sheet, for people who sign in with Apple. */
 const deleteSchema = z.object({ appleCode: z.string().min(1).max(2000).optional() })
 
 /** Deletes their own account and everything it has, its sign-in included. The apps ask first. */
-authRouter.delete('/me', requireAuth, async (req, res) => {
+authRouter.delete('/me', requireAuth, requireBrowser, async (req, res) => {
   const { appleCode } = deleteSchema.parse(req.body ?? {})
   await deleteUserCompletely(req.user!.id, appleCode)
   res.json({ data: { deleted: true } })

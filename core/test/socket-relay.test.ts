@@ -27,9 +27,24 @@ vi.mock('../src/services/sandbox-service.ts', () => ({
 }))
 const { daemonToken } = await import('../src/lib/crypto.ts')
 const { previewOrigin } = await import('../src/lib/preview-url.ts')
-const { disconnectDaemon, handleDaemonUpgrade, waitForDaemon } = await import('../src/services/daemon-gateway.ts')
+const { disconnectDaemon, followDaemon, handleDaemonUpgrade, waitForDaemon } = await import('../src/services/daemon-gateway.ts')
 const { desktopLinkPrefix, DESKTOP_PORT } = await import('../src/services/desktop-access.ts')
-const { handlePreviewUpgrade, serveDesktopActivity } = await import('../src/services/preview-gateway.ts')
+const { handlePreviewUpgrade, serveSandboxActivity } = await import('../src/services/preview-gateway.ts')
+
+test('stopping immediately cancels the queued disconnect for a missing daemon', async () => {
+  const onDisconnect = vi.fn()
+  const stop = followDaemon('missing', { onEvent: vi.fn(), onDisconnect })
+  stop()
+  await Promise.resolve()
+  expect(onDisconnect).not.toHaveBeenCalled()
+})
+
+test('a missing daemon reports a disconnect to an active listener', async () => {
+  const onDisconnect = vi.fn()
+  followDaemon('missing', { onEvent: vi.fn(), onDisconnect })
+  await Promise.resolve()
+  expect(onDisconnect).toHaveBeenCalledTimes(1)
+})
 
 const http = createServer()
 http.on(
@@ -150,9 +165,12 @@ test('using the desktop keeps its sandbox up; a viewer left open doesn’t', asy
   expect(touch).toHaveBeenCalledTimes(2)
 
   // On a stream core doesn't see, the daemon says so.
-  serveDesktopActivity()
+  serveSandboxActivity()
   daemon.send(JSON.stringify({ type: 'event', event: 'desktop.active', data: {} }))
   await vi.waitFor(() => expect(touch).toHaveBeenCalledTimes(3))
+  // So does a command at work in a terminal nobody types in.
+  daemon.send(JSON.stringify({ type: 'event', event: 'terminal.busy', data: {} }))
+  await vi.waitFor(() => expect(touch).toHaveBeenCalledTimes(4))
   clock.mockRestore()
   browser.terminate()
 })

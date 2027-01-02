@@ -6,6 +6,7 @@ import { useGetMe } from '@/hooks/useMe'
 import { isBuying } from '@/lib/buyLink'
 import { isOnboardingDismissed } from '@/hooks/useOnboarding'
 import { toast } from '@/lib/toast'
+import { rememberAuthReturnTo } from '@/lib/authReturn'
 import { confirmSignIn } from '@/lib/lastSignIn'
 import { useAuth, useClerk } from '@clerk/react'
 import { useEffect } from 'react'
@@ -51,8 +52,11 @@ export default function ProtectedRoute({
       return
     }
 
-    if (!user) navigate('/auth', { replace: true })
-  }, [user, isLoading, isSessionSettling, isError, isRejected, clerk, navigate])
+    if (user) return
+    // Letting a terminal in: back to its code once they're signed in.
+    if (location.pathname === '/cli') rememberAuthReturnTo(window.location.href)
+    navigate('/auth', { replace: true })
+  }, [user, isLoading, isSessionSettling, isError, isRejected, clerk, navigate, location.pathname])
 
   if (isLoading || isSessionSettling) {
     return <AppLoader message="Signing you in…" />

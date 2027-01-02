@@ -16,6 +16,7 @@ import {
   PROTOCOL_VERSION,
   type CoreMessage,
   type DaemonError,
+  type HelloMessage,
   type DaemonEvent,
   type DaemonMethod,
   type DaemonMethods,
@@ -56,6 +57,8 @@ interface DaemonConnection {
   protocol: number
   /** The port it serves shells on straight to browsers, if it does. */
   terminalPort: number | null
+  /** Whether it keeps each shell's screen (see TerminalSync in @lunal/shared). */
+  terminalSync: boolean
   /** Whether the daemon accepts binary preview WebSocket frames (`ws.send`). */
   binaryPreview: boolean
   /** The token version it connected with (null: a legacy token), to key its terminal tickets. */
@@ -159,7 +162,7 @@ const accept = (socket: WebSocket) => {
     if (!connection) {
       if (message.type !== 'hello' || greeting) return
       greeting = true
-      void greet(socket, message.token, message.protocol, message.version, message.terminalPort, message.binaryPreview).then(
+      void greet(socket, message).then(
         (accepted) => {
           clearTimeout(helloTimer)
           connection = accepted
@@ -210,14 +213,7 @@ const accept = (socket: WebSocket) => {
 }
 
 /** Checks a hello and registers the daemon. Null when it was turned away (the socket is closed). */
-const greet = async (
-  socket: WebSocket,
-  token: string,
-  protocol: number,
-  version: string,
-  terminalPort?: number,
-  binaryPreview?: boolean,
-) => {
+const greet = async (socket: WebSocket, { token, protocol, version, terminalPort, terminalSync, binaryPreview }: HelloMessage) => {
   const load = (id: string) => prisma.sandbox.findUnique({ where: { id }, select: { id: true, status: true, tokenVersion: true } })
   const current = await verifyDaemonToken(token, load)
   const sandbox = current ?? (await verifyLegacyDaemonToken(token, load))
@@ -252,6 +248,7 @@ const greet = async (
     version,
     protocol,
     terminalPort: terminalPort ?? null,
+    terminalSync: terminalSync === true,
     binaryPreview: binaryPreview === true,
     tokenVersion: current ? sandbox.tokenVersion : null,
     connectedAt: new Date(),
@@ -280,7 +277,13 @@ const daemonError = (error: DaemonError) => new HttpError(502, `daemon_${error.c
 export const daemonStatus = (sandboxId: string) => {
   const connection = connections.get(sandboxId)
   return connection
-    ? { connected: true as const, version: connection.version, connectedAt: connection.connectedAt, terminalPort: connection.terminalPort }
+    ? {
+        connected: true as const,
+        version: connection.version,
+        connectedAt: connection.connectedAt,
+        terminalPort: connection.terminalPort,
+        terminalSync: connection.terminalSync,
+      }
     : { connected: false as const }
 }
 
@@ -356,18 +359,22 @@ export const waitForDaemon = (sandboxId: string, timeoutMs: number) =>
  */
 export const followDaemon = (sandboxId: string, listeners: { onEvent(event: string, data: unknown): void; onDisconnect(): void }) => {
   const socket = connections.get(sandboxId)?.socket
+  let stopped = false
   const onEvent = (event: string, data: unknown) => listeners.onEvent(event, data)
   const onDisconnect = (closed: WebSocket) => {
-    if (closed !== socket) return
+    if (stopped || closed !== socket) return
     stop()
     listeners.onDisconnect()
   }
   const stop = () => {
+    stopped = true
     bus.off(`event:${sandboxId}`, onEvent)
     bus.off(`disconnect:${sandboxId}`, onDisconnect)
   }
   if (!socket) {
-    queueMicrotask(() => listeners.onDisconnect())
+    queueMicrotask(() => {
+      if (!stopped) listeners.onDisconnect()
+    })
     return stop
   }
   bus.on(`event:${sandboxId}`, onEvent)

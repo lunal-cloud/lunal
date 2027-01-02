@@ -34,6 +34,22 @@ for (const defaults of [monaco.languages.typescript.typescriptDefaults, monaco.l
 
 loader.config({ monaco })
 
+// The TypeScript worker holds the whole compiler (about 65 MB) and, unlike the CSS, HTML and JSON
+// ones, never stops by itself. A while after the last file closes it's let go; the next file starts
+// a new one. Setting its options, even to the same, is what stops it.
+const RELEASE_AFTER_MS = 60_000
+let release: ReturnType<typeof setTimeout> | undefined
+monaco.editor.onDidCreateModel(() => clearTimeout(release))
+monaco.editor.onWillDisposeModel(() => {
+  clearTimeout(release)
+  release = setTimeout(() => {
+    if (monaco.editor.getModels().length) return
+    for (const defaults of [monaco.languages.typescript.typescriptDefaults, monaco.languages.typescript.javascriptDefaults]) {
+      defaults.setCompilerOptions(defaults.getCompilerOptions())
+    }
+  }, RELEASE_AFTER_MS)
+})
+
 // The app's grays, so the editor sits in the page instead of on top of it.
 monaco.editor.defineTheme('lunal-light', {
   base: 'vs',

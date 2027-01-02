@@ -42,7 +42,8 @@ export default function AuthPage() {
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-6 px-4">
-      <nav className="fixed top-4 right-4 flex items-center gap-1">
+      <div data-titlebar aria-hidden className="fixed inset-x-0 top-0 h-12" />
+      <nav data-titlebar className="fixed top-4 right-4 flex items-center gap-1">
         {LINKS.map(({ label, href, Icon }) => (
           <a
             key={label}

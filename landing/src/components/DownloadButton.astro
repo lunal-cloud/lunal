@@ -33,7 +33,7 @@ const { class: className } = Astro.props
       {
         downloads.map((platform) => (
           <li>
-            <a class="flex h-8 items-center gap-[9px] rounded-[6px] px-2.5 text-[13.5px] font-medium text-ink transition-colors duration-150 hover:bg-ink/[0.06] pointer-coarse:h-10" href={platform.href} target="_blank" rel="noopener">
+            <a class="flex h-8 items-center gap-[9px] rounded-[6px] px-2.5 text-[13.5px] font-medium text-ink transition-colors duration-150 hover:bg-ink/[0.06] pointer-coarse:h-10" href={platform.href} {...(platform.href.startsWith('/') ? {} : { target: '_blank', rel: 'noopener' })}>
               <PlatformIcon platform={platform} class="shrink-0" />
               {platform.name}
               <span class="ml-auto text-[12px] font-normal text-muted">{platform.store}</span>

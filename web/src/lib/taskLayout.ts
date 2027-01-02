@@ -11,6 +11,16 @@ import api from '@/lib/api'
 export type TaskView = 'chat' | 'editor' | 'browser' | 'desktop'
 export type SidebarTab = 'files' | 'search' | 'changes' | 'terminal'
 
+/** What the task's right panel can open. */
+export type PanelTool = SidebarTab | Exclude<TaskView, 'chat'>
+
+export interface TaskPanel {
+  open: boolean
+  /** The tab showing. Null with none open. */
+  tool: PanelTool | null
+  tabs: PanelTool[]
+}
+
 export interface SavedPage {
   id: string
   label: string
@@ -35,6 +45,8 @@ export interface TaskLayout {
   /** The desktop was on. */
   desktop: boolean
   sidebar: { open: boolean; tab: SidebarTab }
+  /** The right panel and its tabs. Absent from before it had them: then `view` and `sidebar` say what was open. */
+  panel?: TaskPanel
 }
 
 /** As the server sends it with a task. */
@@ -84,6 +96,10 @@ export const cleanLayout = (value: unknown): TaskLayout | null => {
   const keptTerminals = terminals.slice(0, 10)
   // A view with nothing in it would open empty: the chat instead.
   const view = VIEWS.includes(raw.view) && !(raw.view === 'browser' && !keptPages.length) ? (raw.view as TaskView) : 'chat'
+  const rawPanel = raw.panel && typeof raw.panel === 'object' ? (raw.panel as Record<string, unknown>) : null
+  const panelTabs = [...new Set(Array.isArray(rawPanel?.tabs) ? (rawPanel.tabs as unknown[]) : [])].filter(
+    (tab): tab is PanelTool => tab !== 'chat' && (VIEWS.includes(tab) || TABS.includes(tab)) && !(tab === 'browser' && !keptPages.length),
+  )
   return {
     view,
     chatId: text(raw.chatId, 100),
@@ -96,6 +112,9 @@ export const cleanLayout = (value: unknown): TaskLayout | null => {
       : null,
     desktop: raw.desktop === true,
     sidebar: { open: sidebar.open === true, tab: TABS.includes(sidebar.tab) ? (sidebar.tab as SidebarTab) : 'files' },
+    ...(rawPanel && {
+      panel: { open: rawPanel.open === true, tool: activeOf(panelTabs, (tab) => tab, rawPanel.tool) ?? null, tabs: panelTabs },
+    }),
   }
 }
 

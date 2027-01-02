@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
-// Not in the Jiggicons this project has (keyboard is in the paid set).
-import { LuKeyboard as IconKeyboard } from 'react-icons/lu'
+// Not in the Jiggicons this project has (both are in the paid set).
+import { LuKeyboard as IconKeyboard, LuUser as IconUser } from 'react-icons/lu'
 import {
   IconArrowRight,
   IconBot,
@@ -21,7 +21,20 @@ import { useShortcutHint } from '@/lib/shortcuts/store'
 
 /** The settings pages, in groups, with words a search finds each by. */
 export const SETTINGS_PAGES = [
-  { group: null, to: '/settings', label: 'General', icon: IconSettings, keywords: 'defaults new task harness model effort delete account' },
+  {
+    group: null,
+    to: '/settings',
+    label: 'General',
+    icon: IconSettings,
+    keywords: 'defaults new task harness model effort sounds notifications',
+  },
+  {
+    group: null,
+    to: '/settings/account',
+    label: 'Account',
+    icon: IconUser,
+    keywords: 'profile name picture photo avatar email password sign in delete account',
+  },
   {
     group: null,
     to: '/settings/appearance',
@@ -104,7 +117,7 @@ export default function SettingsSidebar({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center pr-2 pl-2 md:mt-2">
+      <div data-titlebar className="flex h-12 shrink-0 items-center pr-2 pl-2 md:mt-2 window-buttons:pl-[calc(var(--window-buttons)+32px)]">
         <Link
           to={backTo}
           onClick={onNavigate}
@@ -117,7 +130,7 @@ export default function SettingsSidebar({
         <h1 className="ml-2.5 text-[15px] font-semibold tracking-[-0.015em]">Settings</h1>
         <span className="flex-1" />
         {onCollapse && (
-          <IconButton label="Hide sidebar" shortcut={sidebarHint} onClick={onCollapse}>
+          <IconButton label="Hide sidebar" shortcut={sidebarHint} onClick={onCollapse} className="md:window-buttons:hidden">
             <IconPanelLeftClose />
           </IconButton>
         )}

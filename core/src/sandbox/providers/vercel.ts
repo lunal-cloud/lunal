@@ -134,7 +134,7 @@ export const vercelProvider: SandboxProvider = {
   create: (credentials, input) =>
     call(async () => {
       const source = vercelSource(input.template, input.snapshot)
-      const content = source.runtime === DEFAULT_RUNTIME ? await prepareDaemon() : undefined
+      const content = source.template === DEFAULT_RUNTIME ? await prepareDaemon() : undefined
       const { snapshot } = input
       const snapshotRegions = snapshot
         ? await Snapshot.get({ ...auth(credentials), snapshotId: snapshot }).then(
@@ -145,7 +145,7 @@ export const vercelProvider: SandboxProvider = {
       const region = vercelRegion(credentials.region, snapshotRegions)
       const sandbox = await Sandbox.create({
         ...auth(credentials),
-        ...source,
+        ...source.params,
         ...(region && { region }),
         ...(input.size && VCPUS[input.size] && { resources: { vcpus: VCPUS[input.size]! } }),
         // Our id makes the name unique within the project and traceable back to us.
@@ -168,7 +168,7 @@ export const vercelProvider: SandboxProvider = {
           throw error
         }
       }
-      return { externalId: sandbox.name, state: toState(sandbox.status), template: source.runtime ?? source.image }
+      return { externalId: sandbox.name, state: toState(sandbox.status), template: source.template }
     }),
 
   snapshot: (credentials, externalId) =>

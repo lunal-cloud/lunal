@@ -9,12 +9,17 @@ import Markdown from '@/components/tasks/Markdown'
 import Button from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/Card'
 import Segmented from '@/components/ui/Segmented'
+import Skeleton from '@/components/ui/Skeleton'
+import { Loading } from '@/components/ui/Spinner'
 import { buttonClass } from '@/components/ui/classes'
+import { useFileDraft } from '@/hooks/useFileDraft'
 import { useSaveTaskFile, useTaskFile, type FileContent } from '@/hooks/useTasks'
 import { apiErrorMessage } from '@/lib/apiError'
 import { formatSize } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
+/** Shown as a picture, a page or a player, not as code. */
+const isMedia = (path: string) => /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg|pdf|mp4|webm|mov|mp3|wav|ogg|m4a)$/i.test(path)
 const isMarkdown = (path: string) => /\.(md|mdx|markdown)$/i.test(path)
 
 /** Object URL for the file's bytes, revoked when the file changes or the viewer closes. */
@@ -65,7 +70,7 @@ export default function FileViewer({
   const canToggle = editable && (file.data!.mime === 'image/svg+xml' || isMarkdown(path))
   const [mode, setMode] = useState<'preview' | 'code'>('preview')
   /** Unsaved edits; null = matches the file. */
-  const [draft, setDraft] = useState<string | null>(null)
+  const { draft, onEdit, dropDraft } = useFileDraft(file.data?.content ?? null)
   const dirty = draft !== null && draft !== file.data?.content
 
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
@@ -82,7 +87,7 @@ export default function FileViewer({
     if (!dirty || readOnly || save.isPending || draft === null) return
     try {
       await save.mutateAsync({ path, content: draft })
-      setDraft(null)
+      dropDraft()
       toast.success('Saved', { description: path })
     } catch (error) {
       toast.error("Couldn't save", { description: apiErrorMessage(error) })
@@ -99,7 +104,13 @@ export default function FileViewer({
           {actions}
         </div>
         <div className="min-h-0 flex-1">
-          <CodeSkeleton />
+          {isMarkdown(path) ? (
+            <Skeleton widths={[38, 92, 100, 74, 0, 26, 96, 88, 60]} className="mx-auto w-full max-w-3xl gap-4 px-6 py-8" />
+          ) : isMedia(path) ? (
+            <Loading className="h-full" />
+          ) : (
+            <CodeSkeleton />
+          )}
         </div>
       </div>
     )
@@ -123,7 +134,7 @@ export default function FileViewer({
         {!editable && <span className="shrink-0 tabular-nums">{formatSize(data.size)}</span>}
         {dirty && (
           <>
-            <Button variant="ghost" size="xs" onClick={() => setDraft(null)} disabled={save.isPending}>
+            <Button variant="ghost" size="xs" onClick={() => dropDraft()} disabled={save.isPending}>
               Revert
             </Button>
             <Button
@@ -170,7 +181,7 @@ export default function FileViewer({
       <div className="flex min-h-0 flex-1 flex-col overflow-auto">
         {editable && view === 'code' ? (
           <Suspense fallback={<CodeSkeleton />}>
-            <CodeEditor path={path} value={text} readOnly={readOnly} active={active} reveal={reveal} onChange={setDraft} onSave={onSave} />
+            <CodeEditor path={path} value={text} readOnly={readOnly} active={active} reveal={reveal} onChange={onEdit} onSave={onSave} />
           </Suspense>
         ) : (
           <Preview data={data} text={text} url={url} path={path} />
