@@ -37,7 +37,7 @@ export const addAppImageToDesktop = (env: NodeJS.ProcessEnv, home: string, schem
     const icon = join(icons, 'lunal.png')
     copyFileSync(join(APPDIR, '.DirIcon'), icon)
     writeFileSync(join(applications, 'lunal.desktop'), desktopEntry(APPIMAGE, icon, scheme))
-    execFile('update-desktop-database', [applications], () => {})
+    execFile('update-desktop-database', [applications], { env: outsideEnv(env) }, () => {})
   } catch (error) {
     console.error('Couldn’t add Lunal to the desktop:', error)
   }

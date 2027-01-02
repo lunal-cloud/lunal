@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeEach, expect, test, vi } from 'vitest'
@@ -73,7 +73,7 @@ test('files that differ only by case open together, each with its own text', asy
 })
 
 test('an old copy is thrown away at launch, unless it has edits the task doesn’t', async () => {
-  const [same, kept] = await open('d', { 'same.ts': 'one', 'kept.ts': 'one' })
+  const [same, kept] = await open('d', { 'src/lib/same.ts': 'one', 'kept.ts': 'one' })
   await edit(kept!, 'mine')
   await vi.waitFor(() => expect(saved).toHaveLength(1), 3000)
   settleCopy(saved[0]!.key, 'mine', 'kept')
@@ -81,6 +81,20 @@ test('an old copy is thrown away at launch, unless it has edits the task doesn�
   for (const [key, copy] of Object.entries(copies.get())) void copies.set({ [key]: { ...copy!, openedAt: 0 } })
   await launch()
   expect(existsSync(same!)).toBe(false)
+  // Nor its folders: the task may have a file called `src` by now.
+  expect(existsSync(join(data, 'copies/d/src'))).toBe(false)
   expect(readFileSync(kept!, 'utf8')).toBe('mine')
   expect(await keptCopies({ taskId: 'd', files: [{ path: 'kept.ts', content: 'two' }] })).toEqual(['kept.ts'])
+})
+
+test('a kept version that can’t be replaced is still known as kept', async () => {
+  const [file] = await open('e', { 'a.ts': 'old' })
+  await edit(file!, 'mine')
+  await vi.waitFor(() => expect(saved).toHaveLength(1), 3000)
+  settleCopy(saved[0]!.key, 'mine', 'kept')
+
+  chmodSync(file!, 0o400)
+  await expect(open('e', { 'a.ts': 'the agent’s' }, true)).rejects.toThrow()
+  chmodSync(file!, 0o600)
+  expect(await keptCopies({ taskId: 'e', files: [{ path: 'a.ts', content: 'the agent’s' }] })).toEqual(['a.ts'])
 })

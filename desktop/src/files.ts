@@ -1,5 +1,5 @@
 import { watch, type FSWatcher } from 'node:fs'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { app, Notification } from 'electron'
 import { copyKey, copyPath, copyState, folderOf, hashOf, KEEP_MS, MAX_COPY_BYTES, type Copy, type SavedCopy } from './copies.ts'
@@ -31,11 +31,13 @@ const noticed = new Map<string, string>()
 const read = (key: string) => readFile(copyPath(root(), key), 'utf8').catch(() => null)
 
 /** Hands the copy over if the editor saved it since it was last dealt with. */
-export const checkCopy = async (key: unknown) => {
+export const checkCopy = async (key: unknown): Promise<void> => {
   const copy = typeof key === 'string' ? copies.get()[key] : undefined
   if (typeof key !== 'string' || !copy || writing.has(key)) return
   const content = await read(key)
   if (content === null || writing.has(key)) return
+  // Dealt with or replaced during the read: this text may be one the user gave up.
+  if (copies.get()[key] !== copy) return checkCopy(key)
   const hash = hashOf(content)
   if (hash === copy.settled) return
   if (deliver({ key, taskId: copy.taskId, path: copy.path, content, base: copy.base }) || noticed.get(key) === hash) return
@@ -95,6 +97,7 @@ const writeCopy = async (taskId: unknown, input: unknown, replaceKept: boolean) 
   const file = copyPath(root(), key)
   if (state === 'replace' || (state === 'kept' && replaceKept)) {
     const hash = hashOf(content)
+    const last = copies.get()[key]
     writing.add(key)
     try {
       void copies.set({ [key]: { taskId: taskId as string, path, base: hash, settled: hash, openedAt: Date.now() } })
@@ -108,8 +111,9 @@ const writeCopy = async (taskId: unknown, input: unknown, replaceKept: boolean) 
         await writeFile(file, content, { mode: 0o600 })
       }
     } catch (error) {
-      // Half written, it would pass for an edit.
-      void copies.remove(key)
+      // Half written, it would pass for an edit. Untouched (Windows: another app has it locked), it's still the last one.
+      if (last && onDisk !== null && (await read(key)) === onDisk) void copies.set({ [key]: last })
+      else void copies.remove(key)
       throw error
     } finally {
       writing.delete(key)
@@ -161,17 +165,12 @@ export const settleCopy = (key: unknown, content: unknown, result: unknown) => {
   const copy = typeof key === 'string' ? copies.get()[key] : undefined
   if (typeof key !== 'string' || !copy || typeof content !== 'string') return
   const hash = hashOf(content)
-  void copies.set({ [key]: { ...copy, settled: hash, base: result === 'saved' ? hash : copy.base } })
+  void copies.set({ [key]: { ...copy, settled: hash, base: result === 'saved' ? hash : copy.base, openedAt: Date.now() } })
   void checkCopy(key)
 }
 
-/** Call once Electron is ready. */
-export const startCopies = async (give: typeof deliver, show: () => void) => {
-  deliver = give
-  openWindow = show
-  const all = copies.get()
-  if (!Object.keys(all).length) return
-  for (const [key, copy] of Object.entries(all)) {
+const dropOldCopies = async () => {
+  for (const [key, copy] of Object.entries(copies.get())) {
     if (!copy || Date.now() - copy.openedAt < KEEP_MS) continue
     const content = await read(key)
     const hash = content === null ? null : hashOf(content)
@@ -179,6 +178,21 @@ export const startCopies = async (give: typeof deliver, show: () => void) => {
     if (hash !== null && (hash !== copy.settled || hash !== copy.base)) continue
     await rm(copyPath(root(), key), { force: true })
     void copies.remove(key)
+    // Its folders too, once empty: the task may have a file by that name later.
+    try {
+      for (let folder = folderOf(key); folder; folder = folderOf(folder)) await rmdir(copyPath(root(), folder))
+    } catch {
+      // Not empty.
+    }
   }
+}
+
+/** Call once Electron is ready. */
+export const startCopies = async (give: typeof deliver, show: () => void) => {
+  deliver = give
+  openWindow = show
+  // Takes a turn too: a file opened right at launch isn't dropped as an old one.
+  lastTurn = dropOldCopies()
+  await lastTurn
   for (const key of Object.keys(copies.get())) watchFolder(folderOf(key))
 }

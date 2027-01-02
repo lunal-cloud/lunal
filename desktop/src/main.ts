@@ -91,11 +91,15 @@ app.on('window-all-closed', () => {
 })
 
 /** Quitting waits for what's still being saved (the window's place, the session). The windows are closed by now. */
+let ending = false
 app.on('will-quit', (event) => {
   event.preventDefault()
+  // Installing an update quits once more.
+  if (ending) return
+  ending = true
   // Not `quit()` again: with no window open, that does nothing the second time.
-  void Promise.allSettled([state.saved(), sessionToken.saved(), choice.saved(), copies.saved()]).then(() => {
-    installUpdate()
+  void Promise.allSettled([state.saved(), sessionToken.saved(), choice.saved(), copies.saved()]).then(async () => {
+    await installUpdate().catch((error: unknown) => console.error('update:', error))
     app.exit()
   })
 })

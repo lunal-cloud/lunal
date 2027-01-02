@@ -40,6 +40,7 @@ export const confirm = (options: ConfirmOptions) =>
 export function ConfirmHost() {
   /** The open question, then the ones waiting. */
   const queue = useRef<Request[]>([])
+  const answeredAt = useRef(-Infinity)
   /** When a waiting question took the place of the one just answered. */
   const replacedAt = useRef(-Infinity)
   const [request, setRequest] = useState<Request | null>(null)
@@ -54,7 +55,11 @@ export function ConfirmHost() {
         // A new question while one is open: the open one counts as cancelled.
         current.resolve(false)
         queue.current[0] = next
-      } else queue.current.push(next)
+      } else {
+        // Came in right after an answer, with that dialog still fading out.
+        if (!current && next.wait && performance.now() - answeredAt.current < 500) replacedAt.current = performance.now()
+        queue.current.push(next)
+      }
       setRequest(queue.current[0]!)
     }
     registry.__lunalConfirm = open
@@ -66,9 +71,10 @@ export function ConfirmHost() {
   const answer = (yes: boolean) => {
     // The second half of a double click isn't an answer to the next question, whose buttons are in the same place.
     if (performance.now() - replacedAt.current < 500) return
+    answeredAt.current = performance.now()
     queue.current.shift()?.resolve(yes)
     const next = queue.current[0] ?? null
-    if (next) replacedAt.current = performance.now()
+    if (next) replacedAt.current = answeredAt.current
     setRequest(next)
   }
 

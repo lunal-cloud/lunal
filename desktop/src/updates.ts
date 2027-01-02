@@ -9,6 +9,8 @@ declare const __RELEASES__: string
 
 const FIRST_MS = 30_000
 const EVERY_MS = 4 * 60 * 60_000
+/** How long a refused start takes to show. On Windows it's then tried another way, which needs Lunal a little longer. */
+const STARTING_MS = process.platform === 'win32' ? 1000 : 100
 
 /** The version that's downloaded, and starts with the next launch. */
 let ready: string | null = null
@@ -19,7 +21,7 @@ let asked = false
 let look: () => void = () => {}
 let restart: () => void = () => {}
 /** Outside a Mac: installs the new version and starts it, when Lunal is about to end. */
-let install: () => void = () => {}
+let install: () => Promise<void> = async () => {}
 /** This quit is the Restart button's. */
 let restarting = false
 
@@ -30,8 +32,8 @@ export const restartToUpdate = () => {
 }
 
 /** Call last when quitting, with the windows closed and everything saved. */
-export const installUpdate = () => {
-  if (restarting) install()
+export const installUpdate = async () => {
+  if (restarting) await install()
 }
 
 const tell = (message: string, detail?: string) => {
@@ -116,11 +118,13 @@ const useInstallers = async () => {
     app.quit()
     pressed = false
   }
-  install = () => {
+  install = async () => {
     let installed = true
     updater.once('error', () => (installed = false))
     app.releaseSingleInstanceLock()
     updater.quitAndInstall(true, true)
+    // Started, as far as it knows yet.
+    if (installed) await new Promise((resolve) => setTimeout(resolve, STARTING_MS))
     if (installed) return
     // Not allowed to, or no password given for a .deb: back to this version.
     updater.autoInstallOnAppQuit = false
@@ -142,7 +146,9 @@ const useInstallers = async () => {
       if (version === app.getVersion()) return upToDate()
       updater.setFeedURL({ provider: 'generic', url: `${__RELEASES__}/desktop-v${version}` })
       // Null where it can't update, as in an unpacked build. Its failures are also an 'error', told once.
-      if (!(await updater.checkForUpdates())) throw new Error('This build doesn’t update itself')
+      const result = await updater.checkForUpdates()
+      if (!result) throw new Error('This build doesn’t update itself')
+      await result.downloadPromise
     } catch (error) {
       if (checking) failed(error)
     }

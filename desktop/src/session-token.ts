@@ -30,7 +30,16 @@ export const sessionToken: TokenStorage & { saved: () => Promise<void> } = {
     if (known.get(key) === value) return
     known.set(key, value)
     if (!safeStorage.isEncryptionAvailable()) return
-    await store.set({ [key]: safeStorage.encryptString(value).toString('base64') })
+    // Without a keyring, Chromium may offer a key anyone can look up.
+    if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') return
+    let sealed: string
+    try {
+      sealed = safeStorage.encryptString(value).toString('base64')
+    } catch {
+      // The keychain or keyring was refused: signed in until Lunal quits.
+      return
+    }
+    await store.set({ [key]: sealed })
   },
   async removeItem(key) {
     known.delete(key)

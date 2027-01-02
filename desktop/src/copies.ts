@@ -14,6 +14,7 @@ export interface Copy {
   base: string
   /** Hash of the copy as last opened or dealt with. Different on disk: the editor saved since. */
   settled: string
+  /** When it was last opened, or a save of it dealt with. */
   openedAt: number
 }
 
@@ -28,7 +29,7 @@ export interface SavedCopy {
 
 /** Larger files can't be saved to a task. */
 export const MAX_COPY_BYTES = 1024 * 1024
-/** Opened this long ago, a copy with nothing the task doesn't have is thrown away. */
+/** Last used this long ago, a copy with nothing the task doesn't have is thrown away. */
 export const KEEP_MS = 14 * 24 * 60 * 60_000
 
 export const hashOf = (content: string) => createHash('sha256').update(content, 'utf8').digest('hex')
@@ -65,7 +66,7 @@ export const copyKey = (taskId: unknown, path: unknown, copies: Partial<Record<s
 export const copyPath = (root: string, key: string) => join(root, ...key.split('/'))
 
 /** The folder a copy is in, as a key. */
-export const folderOf = (key: string) => key.slice(0, key.lastIndexOf('/'))
+export const folderOf = (key: string) => key.slice(0, Math.max(0, key.lastIndexOf('/')))
 
 /**
  * What opening the task's `content` may do to the copy on disk. `replace`: it has nothing the task

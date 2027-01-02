@@ -41,40 +41,44 @@ export default function FileSync({ desktop }: { desktop: Desktop }) {
 
     const save = async ({ key, taskId, path, content, base }: SavedFile) => {
       const name = path.split('/').pop()!
-      const current = await api.get(`/tasks/${taskId}/files/content`, { params: { path } }).then(
-        // Not text any more: changed, whatever it is now.
-        ({ data }) => (data.data as FileContent).content ?? '',
-        async (error: unknown) => {
-          if (!isAxiosError(error) || error.response?.status !== 404) throw error
-          // The file is gone, or the whole task: this throws for the task.
-          await api.get(`/tasks/${taskId}`)
-          return null
-        },
-      )
-      if (current !== content) {
-        if (current === null || (await hashOf(current)) !== base) {
-          // Asked once the agent is done: until then the file can't be saved, and may change again.
-          const task = (await api.get(`/tasks/${taskId}`)).data.data as Task
-          if (task.status === 'RUNNING') throw new AgentWorking()
-          const replace = await confirm({
-            title: current === null ? `${name} was deleted in the task` : `${name} also changed in the task`,
-            description:
-              current === null
-                ? 'You saved it in your editor since. Put it back with your changes?'
-                : 'You saved it in your editor since. Replacing it drops the changes made in the task, such as the agent’s.',
-            confirmLabel: current === null ? 'Put it back' : 'Replace with mine',
-            cancelLabel: current === null ? 'Leave it deleted' : 'Keep the task’s',
-            danger: current !== null,
-            wait: true,
-          })
-          if (!replace) {
-            desktop.settleFile(key, content, 'kept')
-            toast.info(`Kept the task’s ${name}`, { description: 'Your version stays on this computer.' })
-            return
-          }
+      /** The task's version: null when it's deleted, undefined when it isn't text any more. */
+      const read = () =>
+        api.get(`/tasks/${taskId}/files/content`, { params: { path } }).then(
+          ({ data }) => (data.data as FileContent).content ?? undefined,
+          async (error: unknown) => {
+            if (!isAxiosError(error) || error.response?.status !== 404) throw error
+            // The file is gone, or the whole task: this throws for the task.
+            await api.get(`/tasks/${taskId}`)
+            return null
+          },
+        )
+      let current = await read()
+      while (current !== content && (typeof current !== 'string' || (await hashOf(current)) !== base)) {
+        // Asked once the agent is done: until then the file can't be saved, and may change again.
+        const task = (await api.get(`/tasks/${taskId}`)).data.data as Task
+        if (task.status === 'RUNNING') throw new AgentWorking()
+        const replace = await confirm({
+          title: current === null ? `${name} was deleted in the task` : `${name} also changed in the task`,
+          description:
+            current === null
+              ? 'You saved it in your editor since. Put it back with your changes?'
+              : 'You saved it in your editor since. Replacing it drops the changes made in the task, such as the agent’s.',
+          confirmLabel: current === null ? 'Put it back' : 'Replace with mine',
+          cancelLabel: current === null ? 'Leave it deleted' : 'Keep the task’s',
+          danger: current !== null,
+          wait: true,
+        })
+        if (!replace) {
+          desktop.settleFile(key, content, 'kept')
+          toast.info(`Kept the task’s ${name}`, { description: 'Your version stays on this computer.' })
+          return
         }
-        await api.put(`/tasks/${taskId}/files/content`, { path, content }, { timeout: 60_000 })
+        // The question can wait for hours: the answer is only about the version it was asked for.
+        const asked = current
+        current = await read()
+        if (current === asked) break
       }
+      if (current !== content) await api.put(`/tasks/${taskId}/files/content`, { path, content }, { timeout: 60_000 })
       desktop.settleFile(key, content, 'saved')
       void queryClient.invalidateQueries({ queryKey: taskFilesKey(taskId) })
       toast.success('Saved to the task', { description: path })
