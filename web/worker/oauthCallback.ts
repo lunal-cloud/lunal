@@ -32,14 +32,24 @@ export function prepareCallback(request: Request): { request: Request; provider:
   return { request: new Request(url, request), provider }
 }
 
-export function finishCallback(request: Request, response: Response, provider: Provider | null): Response {
+async function isAuthorizationInvalid(response: Response): Promise<boolean> {
+  if (response.status !== 403) return false
+  try {
+    const body = await response.clone().json()
+    return Array.isArray(body?.errors) && body.errors.some((error) => error?.code === 'authorization_invalid')
+  } catch {
+    return false
+  }
+}
+
+export async function finishCallback(request: Request, response: Response, provider: Provider | null): Promise<Response> {
   const url = new URL(request.url)
   const location = response.headers.get('location')
   const next = location ? new URL(location, url) : null
   const isCallback = next?.origin === url.origin && next.pathname === CALLBACK_PATH
 
   const refused = isCallback ? next.searchParams.get('err_code') : url.searchParams.get('err_code')
-  if (refused === 'authorization_invalid') {
+  if (refused === 'authorization_invalid' || (await isAuthorizationInvalid(response))) {
     const auth = new URL('/auth', url)
     auth.searchParams.set('interrupted', provider ?? 'unknown')
     return new Response(null, { status: 303, headers: { Location: auth.href, 'Cache-Control': 'no-store' } })
