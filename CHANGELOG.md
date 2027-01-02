@@ -9,6 +9,8 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## Unreleased
 
+- Closing an OpenCode chat no longer stops the other agents and terminals in its sandbox. A message whose sandbox restarted now says to send it again, instead of showing as working for ever.
+
 ## web 0.1.0-beta.48 - 2027-01-03
 
 ### Connections and visit counts

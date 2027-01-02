@@ -265,7 +265,7 @@ const catchUp = (run: LiveRun): Promise<void> => {
       const { events } = await callDaemon(run.sandboxId, 'agent.replay', { runId: run.runId, after: run.seq })
       for (const envelope of events) receive(run, envelope)
     } catch (error) {
-      if (error instanceof HttpError && error.code === 'not_found')
+      if (error instanceof HttpError && error.code === 'daemon_not_found')
         abandon(run, 'The sandbox restarted, and the run with it. Send the message again.')
     } finally {
       run.catchingUp = null
@@ -293,7 +293,8 @@ const follow = (run: LiveRun) => {
         if (run.ended) return
         if (Date.now() >= deadline) return abandon(run, 'Lost the sandbox while the agent was working.')
         follow(run)
-        await catchUp(run)
+        // One still being started is caught up once it has: until then the daemon doesn't know it.
+        if (run.started) await catchUp(run)
       })()
     },
   })
