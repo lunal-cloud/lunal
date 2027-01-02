@@ -1,6 +1,6 @@
 import type { CaptureResult } from 'posthog-js'
 import { expect, test } from 'vitest'
-import { cleanEvent, cleanPath } from '../src/lib/analytics'
+import { cleanEvent, cleanPath, cleanVisit } from '../src/lib/analytics'
 
 test('ids are taken out of addresses, and pages keep their names', () => {
   expect(cleanPath('/tasks/cmya0k2zu0005')).toBe('/tasks/:id')
@@ -54,4 +54,15 @@ test('ad networks’ click ids are left out, and campaign names are kept', () =>
 test('anything that isn’t a visit is dropped', () => {
   for (const event of ['$autocapture', '$snapshot', '$exception', '$identify', 'custom'])
     expect(cleanEvent({ uuid: 'u', event, properties: {} } as unknown as CaptureResult)).toBeNull()
+})
+
+test('Umami gets the page without ids or the query, and keeps campaign tags', () => {
+  expect(
+    cleanVisit('https://app.lunal.cloud/github/callback?code=SECRET&utm_source=x#SECRET', 'https://github.com/login?code=SECRET'),
+  ).toEqual({
+    url: '/github/callback?utm_source=x',
+    referrer: 'https://github.com/login',
+  })
+  expect(cleanVisit('https://app.lunal.cloud/tasks/SECRET?x=SECRET', '')).toEqual({ url: '/tasks/:id', referrer: '' })
+  expect(cleanVisit('https://app.lunal.cloud/', 'https://app.lunal.cloud/tasks/SECRET').referrer).toBe('https://app.lunal.cloud/tasks/:id')
 })

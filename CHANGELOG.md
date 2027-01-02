@@ -11,6 +11,13 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 - Closing an OpenCode chat no longer stops the other agents and terminals in its sandbox. A message whose sandbox restarted now says to send it again, instead of showing as working for ever.
 
+## web 0.1.0-beta.48 - 2027-01-03
+
+### Connections and visit counts
+
+- Self-hosted Postgres connections through a local TLS tunnel keep their hostname and connection pool.
+- lunal.cloud and app.lunal.cloud also count visits with Umami, which we host ourselves, to see which countries they come from. Like before, there are no cookies, nothing is linked to your account, and task and environment ids are never sent. A self-hosted app sends nothing.
+
 ## web 0.1.0-beta.47 - 2027-01-02
 
 ### Security and stability fixes

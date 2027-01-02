@@ -14,6 +14,7 @@ pnpm start:core
 | Variable | Needed | What it's for |
 | --- | --- | --- |
 | `DATABASE_URL` | Yes | Postgres. |
+| `DATABASE_POOL_MAX` | No | Maximum Postgres connections per core process. Use a positive integer. The default is 10, or 1 for the local database started by `pnpm db:start`. |
 | `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY` | Yes | Sign-in. |
 | `CREDENTIALS_ENCRYPTION_KEY` | Yes | 32 random bytes, base64. Encrypts provider keys and agent logins. Never rotate it without re-encrypting. |
 | `WEB_ORIGINS` | Yes | The app's origin first, then the website's if it sells licenses. |
