@@ -22,7 +22,7 @@ pnpm --filter desktop measure     # its memory and startup time
 | Session's key | keychain | Windows' own encryption (DPAPI) | GNOME's or KDE's keyring |
 | Editors | `src/editors.ts` asks macOS | `src/known-editors.ts` looks where they install | the same |
 
-On a Linux without a keyring, the session isn't saved: you sign in again each time. An AppImage adds itself to the apps menu when it starts (`src/linux.ts`), so links from the browser find it.
+On a Linux without a keyring, the session isn't saved: you sign in again each time. An AppImage adds itself to the apps menu when it starts (`src/linux.ts`), so links from the browser find it. On Ubuntu 24.04 and later it runs without Chromium's sandbox, which Ubuntu only lets installed apps have: there, the `.deb` is the one to recommend.
 
 ## Before sign-in works
 

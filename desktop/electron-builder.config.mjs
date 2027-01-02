@@ -52,7 +52,8 @@ export default {
     publish,
   },
   deb: { packageName: 'lunal' },
-  // Newer than the builder's own pick. AppImage: Chromium's sandbox stays on, and it runs without libfuse2.
+  // Newer than the builder's own pick. AppImage: Chromium's sandbox stays on where the
+  // system lets any program make one (Ubuntu 24.04 and later don't), and it runs without libfuse2.
   // NSIS: builds on Apple silicon without Rosetta.
   toolsets: { appimage: '1.0.3', nsis: '1.2.1' },
   // Turns off ways to run other code as Lunal (and reach its session). Before signing, which seals them.

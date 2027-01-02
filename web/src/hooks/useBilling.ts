@@ -27,12 +27,16 @@ export interface Billing {
 
 export const BILLING_KEY = ['billing'] as const
 
+/** The desktop app: when checkout last opened in the browser. Nothing says how it went, so the plan is checked for a while. */
+let checkoutOpenedAt = -Infinity
+const CHECKOUT_MS = 15 * 60_000
+
 /** While `waiting` (back from checkout, before Polar's webhook lands), it checks every 2s. */
 export const useBilling = (waiting = false) =>
   useQuery({
     queryKey: BILLING_KEY,
     queryFn: async () => (await api.get('/billing')).data.data as Billing,
-    refetchInterval: (query) => (waiting && !query.state.data?.licensed ? 2000 : false),
+    refetchInterval: (query) => ((waiting || Date.now() - checkoutOpenedAt < CHECKOUT_MS) && !query.state.data?.licensed ? 2000 : false),
   })
 
 /** The app's theme, for Tiun's overlay. */
@@ -60,6 +64,7 @@ export const useCheckout = () => {
       if (!desktop) return url
       // Opens in the browser; this page stays, ready to ask again.
       window.location.assign(url)
+      checkoutOpenedAt = Date.now()
       return null
     },
     onSuccess: (url) => {

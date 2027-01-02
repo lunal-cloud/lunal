@@ -174,7 +174,9 @@ export const startCopies = async (give: typeof deliver, show: () => void) => {
   for (const [key, copy] of Object.entries(all)) {
     if (!copy || Date.now() - copy.openedAt < KEEP_MS) continue
     const content = await read(key)
-    if (content !== null && hashOf(content) !== copy.settled) continue
+    const hash = content === null ? null : hashOf(content)
+    // Edits the task doesn't have stay, whether it's still to be given them or the user kept them only here.
+    if (hash !== null && (hash !== copy.settled || hash !== copy.base)) continue
     await rm(copyPath(root(), key), { force: true })
     void copies.remove(key)
   }

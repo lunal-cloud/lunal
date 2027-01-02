@@ -40,6 +40,8 @@ export const confirm = (options: ConfirmOptions) =>
 export function ConfirmHost() {
   /** The open question, then the ones waiting. */
   const queue = useRef<Request[]>([])
+  /** When a waiting question took the place of the one just answered. */
+  const replacedAt = useRef(-Infinity)
   const [request, setRequest] = useState<Request | null>(null)
   // Keeps the last question on screen while the dialog animates out.
   const [shown, setShown] = useState<Request | null>(null)
@@ -62,8 +64,12 @@ export function ConfirmHost() {
   }, [])
 
   const answer = (yes: boolean) => {
+    // The second half of a double click isn't an answer to the next question, whose buttons are in the same place.
+    if (performance.now() - replacedAt.current < 500) return
     queue.current.shift()?.resolve(yes)
-    setRequest(queue.current[0] ?? null)
+    const next = queue.current[0] ?? null
+    if (next) replacedAt.current = performance.now()
+    setRequest(next)
   }
 
   const danger = shown?.danger ?? true

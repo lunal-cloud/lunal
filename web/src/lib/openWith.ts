@@ -53,7 +53,7 @@ export const openInEditor = async (queryClient: QueryClient, taskId: string, pat
       kept.length > 0 &&
       (await confirm({
         title: kept.length === 1 ? `You kept your own ${kept[0]!.split('/').pop()}` : `You kept your own version of ${kept.length} files`,
-        description: 'It has changes you saved in your editor that aren’t in the task. Opening the task’s version drops them.',
+        description: `${kept.length === 1 ? 'It has' : 'They have'} changes you saved in your editor that aren’t in the task. Opening the task’s version drops them.`,
         confirmLabel: 'Open the task’s',
         cancelLabel: 'Open mine',
         wait: true,

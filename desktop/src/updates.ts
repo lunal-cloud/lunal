@@ -1,5 +1,7 @@
+import { spawn } from 'node:child_process'
 import { app, autoUpdater, dialog, net } from 'electron'
 import { CHANNELS } from './bridge.ts'
+import { outsideEnv } from './linux.ts'
 import { sendToPage } from './window.ts'
 
 /** Where releases are: set when building (scripts/releases.mjs). */
@@ -16,11 +18,20 @@ let asked = false
 /** How this system looks for a new version and downloads it, and how it restarts into it. */
 let look: () => void = () => {}
 let restart: () => void = () => {}
+/** Outside a Mac: installs the new version and starts it, when Lunal is about to end. */
+let install: () => void = () => {}
+/** This quit is the Restart button's. */
+let restarting = false
 
 export const readyUpdate = () => ready
 
 export const restartToUpdate = () => {
   if (ready) restart()
+}
+
+/** Call last when quitting, with the windows closed and everything saved. */
+export const installUpdate = () => {
+  if (restarting) install()
 }
 
 const tell = (message: string, detail?: string) => {
@@ -96,7 +107,31 @@ const useInstallers = async () => {
   updater.on('update-not-available', upToDate)
   updater.on('update-downloaded', ({ version }) => downloaded(version))
   updater.on('error', failed)
-  restart = () => updater.quitAndInstall(true, true)
+  // Quits first: the installer ends Lunal whether or not someone chose to keep editing, and an AppImage's
+  // new version gives up if it finds this one still open. A quit that was called off doesn't count later.
+  let pressed = false
+  app.on('before-quit', () => (restarting = pressed))
+  restart = () => {
+    pressed = true
+    app.quit()
+    pressed = false
+  }
+  install = () => {
+    let installed = true
+    updater.once('error', () => (installed = false))
+    app.releaseSingleInstanceLock()
+    updater.quitAndInstall(true, true)
+    if (installed) return
+    // Not allowed to, or no password given for a .deb: back to this version.
+    updater.autoInstallOnAppQuit = false
+    const { APPIMAGE } = process.env
+    // `relaunch` starts it with a helper from inside the AppImage, which is gone once this one ends.
+    if (APPIMAGE)
+      spawn(APPIMAGE, [], { detached: true, stdio: 'ignore', env: outsideEnv(process.env) })
+        .on('error', () => {})
+        .unref()
+    else app.relaunch()
+  }
   look = async () => {
     try {
       // First which version is current, then that version's own release, where its files are.

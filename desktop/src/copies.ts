@@ -28,7 +28,7 @@ export interface SavedCopy {
 
 /** Larger files can't be saved to a task. */
 export const MAX_COPY_BYTES = 1024 * 1024
-/** Untouched this long, a copy is thrown away. */
+/** Opened this long ago, a copy with nothing the task doesn't have is thrown away. */
 export const KEEP_MS = 14 * 24 * 60 * 60_000
 
 export const hashOf = (content: string) => createHash('sha256').update(content, 'utf8').digest('hex')

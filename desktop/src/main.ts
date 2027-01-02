@@ -10,7 +10,7 @@ import { addAppImageToDesktop } from './linux.ts'
 import { setMenu } from './menu.ts'
 import { allowPreviewCookies } from './previews.ts'
 import { sessionToken } from './session-token.ts'
-import { readyUpdate, restartToUpdate, startUpdates } from './updates.ts'
+import { installUpdate, readyUpdate, restartToUpdate, startUpdates } from './updates.ts'
 import { appWindow, isAppWindow, sendToPage, setAppearance, showWindow, state } from './window.ts'
 
 const mac = process.platform === 'darwin'
@@ -94,5 +94,8 @@ app.on('window-all-closed', () => {
 app.on('will-quit', (event) => {
   event.preventDefault()
   // Not `quit()` again: with no window open, that does nothing the second time.
-  void Promise.allSettled([state.saved(), sessionToken.saved(), choice.saved(), copies.saved()]).then(() => app.exit())
+  void Promise.allSettled([state.saved(), sessionToken.saved(), choice.saved(), copies.saved()]).then(() => {
+    installUpdate()
+    app.exit()
+  })
 })
