@@ -40,8 +40,7 @@ export interface AttachmentPayload {
 
 export const isImage = (mime: string) => mime.startsWith('image/')
 
-export const formatBytes = (bytes: number) =>
-  bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
+export { formatBytes } from './formatBytes'
 
 /** Read only when it's sent, so picking a big file doesn't hold it in memory. */
 const toBase64 = async (uri: string): Promise<string> => {
