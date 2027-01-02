@@ -455,6 +455,13 @@ function TaskView({ task, saved, requestLink }: { task: Task; saved: TaskLayout 
         .filter((message) => message.chatId === chatId)
         .flatMap((message) => (message.run?.steps ?? []).flatMap((step) => (step.kind === 'steer' ? [step.id] : []))),
     )
+  /** Whether a task's runs show the steer with this id (the server's copy, fresh off a send). */
+  const steerShown = (at: Task, chatId: string | undefined, steerId: string | undefined) =>
+    !!chatId &&
+    !!steerId &&
+    at.messages
+      .filter((message) => message.chatId === chatId)
+      .some((message) => message.run?.steps?.some((step) => step.kind === 'steer' && step.id === `steer-${steerId}`))
   /** Each chat keeps its own unsent draft. */
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const prompt = (chat && drafts[chat.id]) ?? ''
@@ -664,7 +671,16 @@ function TaskView({ task, saved, requestLink }: { task: Task; saved: TaskLayout 
         now: (now && !!steerId) || undefined,
       })
       // It started a run of its own instead (the agent had just finished): the conversation has it.
-      settle(sent.steered)
+      // Unless that run is over too and never showed the steer: it didn't reach the agent, so it goes back.
+      const shown = steerShown(sent.task, target, steerId)
+      const stillRunning = sent.task.chats.some((chat) => chat.id === target && chat.status === 'RUNNING')
+      if (sent.steered && !shown && !stillRunning) {
+        settle(false)
+        if (target) setDrafts((all) => ({ ...all, [target]: all[target]?.trim() ? `${all[target]}\n\n${text}` : text }))
+        toast.info('Your message didn’t reach the agent', { description: 'It’s back in the box, to send again.' })
+      } else {
+        settle(sent.steered)
+      }
     } catch (error) {
       settle(false)
       if (target) setDrafts((all) => ({ ...all, [target]: text }))

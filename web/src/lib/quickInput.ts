@@ -27,6 +27,8 @@ export interface QuickAsk {
   fuzzy?: boolean
   /** Typed text is an answer too (an input box, or a list that also takes a new name). */
   free?: boolean
+  /** Enter with nothing typed is an answer too (an optional message), not just dismissal. */
+  optional?: boolean
   /** Shown first before anything is typed; the rest of the list follows. */
   suggested?: QuickItem[]
   /** Most matches shown once something is typed. */

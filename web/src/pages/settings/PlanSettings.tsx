@@ -5,6 +5,7 @@ import StudentPlan, { shortDate } from '@/components/billing/StudentPlan'
 import { rowsClass, SettingRow, SettingsFrame, SettingsSection } from '@/components/settings/SettingsFrame'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
+import { EmptyState } from '@/components/ui/Card'
 import { Loading } from '@/components/ui/Spinner'
 import { IconCheck } from '@/icons'
 import { useBilling, useCheckout, usePortal } from '@/hooks/useBilling'
@@ -50,8 +51,10 @@ export default function PlanSettings() {
       title="Plan"
       description={<PhoneText phone="Lunal runs on your own keys.">Lunal runs on your own agent subscriptions and sandbox keys.</PhoneText>}
     >
-      {billing.isLoading || !data ? (
+      {billing.isLoading ? (
         <Loading />
+      ) : billing.isError || !data ? (
+        <EmptyState title="Couldn't load your plan" description="Refresh the page to try again." />
       ) : !data.enabled ? (
         <SettingsSection>
           <div className={rowsClass}>

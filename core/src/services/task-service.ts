@@ -179,6 +179,8 @@ export const toTaskDto = (
   size: task.size,
   os: (task.os ?? 'linux') as SandboxOs,
   sandbox: task.sandbox ? toSandboxDto(task.sandbox) : null,
+  /** The sandbox was deleted for being unused; the next message restores its saved workspace. */
+  hasSnapshot: task.snapshotId !== null,
   /** What its page had open. */
   layout: toLayoutDto(task.layout),
   slackOrigin: task.slackBinding

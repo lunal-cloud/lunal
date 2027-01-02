@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { environmentKey, savedVarKey, type EnvironmentFields } from '../src/lib/environmentChanges'
+import { environmentKey, savedVarKey, savedVarValue, type EnvironmentFields } from '../src/lib/environmentChanges'
 
 const form: EnvironmentFields = {
   name: 'app',
@@ -65,5 +65,22 @@ describe('whether an environment has changes to save', () => {
     expect(changed({ startScript: 'pnpm dev' })).toBe(true)
     expect(changed({ newBranchPerTask: true })).toBe(true)
     expect(changed({ startDuringSetup: true })).toBe(true)
+  })
+})
+
+describe('savedVarValue', () => {
+  test('a saved variable left untouched keeps its value, even blank', () => {
+    expect(savedVarValue({ key: 'A', value: '', saved: true, repo: '' }, loaded)).toBeNull()
+    expect(savedVarValue({ key: 'A', value: '1', saved: true, repo: '' }, loaded)).toBeNull()
+  })
+  test('a saved variable cleared on purpose is saved empty', () => {
+    expect(savedVarValue({ key: 'A', value: '', saved: false, repo: '' }, loaded)).toBe('')
+  })
+  test('a changed value is sent, and a new one too', () => {
+    expect(savedVarValue({ key: 'A', value: '9', saved: false, repo: '' }, loaded)).toBe('9')
+    expect(savedVarValue({ key: 'C', value: 'x', saved: false, repo: '' }, loaded)).toBe('x')
+  })
+  test('a variable whose saved value has not loaded yet is kept', () => {
+    expect(savedVarValue({ key: 'A', value: '', saved: true, repo: '' }, names)).toBeNull()
   })
 })

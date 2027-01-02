@@ -296,7 +296,7 @@ function RepoChanges({
   }
 
   const stash = async (mode: 'tracked' | 'untracked' | 'staged') => {
-    const text = await quickInput({ placeholder: 'Stash message (optional), Enter to stash', free: true })
+    const text = await quickInput({ placeholder: 'Stash message (optional), Enter to stash', free: true, optional: true })
     if (text === null) return
     await exec({ op: 'stash', message: text, untracked: mode === 'untracked', staged: mode === 'staged' }, 'Stash')
   }
@@ -314,7 +314,7 @@ function RepoChanges({
   const createTag = async () => {
     const name = await askName('Tag name')
     if (!name) return
-    const note = await quickInput({ placeholder: 'Tag message (optional), Enter to create', free: true })
+    const note = await quickInput({ placeholder: 'Tag message (optional), Enter to create', free: true, optional: true })
     if (note !== null) await exec({ op: 'createTag', name, message: note }, `Create Tag ${name}`)
   }
   const deleteTag = async () => {

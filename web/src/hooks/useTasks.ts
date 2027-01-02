@@ -102,13 +102,6 @@ export interface Task extends TaskSummary {
   messages: TaskMessage[]
 }
 
-export interface PullRequestResult {
-  url: string
-  number: number
-  created: boolean
-  commits: number
-}
-
 export const TASKS_KEY = ['tasks'] as const
 const taskKey = (id: string) => ['task', id] as const
 /** Changes to a task in flight: polls wait for them, so they don't undo the optimistic state. */
@@ -116,8 +109,6 @@ const taskMutationKey = (id: string) => ['task-change', id] as const
 
 // Creating a task only records it; the run happens in the background.
 const SLOW = { timeout: 60_000 }
-// Commit + push + PR.
-const GIT = { timeout: 300_000 }
 
 /**
  * The task list. With a limit, pinned and running tasks all come back and the limit counts only the
@@ -668,14 +659,6 @@ export const useStopRun = (taskId: string) => {
     },
     onError: (_error, _chatId, saved) => restore(queryClient, taskId, saved),
     onSuccess: store,
-  })
-}
-
-export const useOpenTaskPullRequest = (taskId: string) => {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async () => (await api.post(`/tasks/${taskId}/pull-request`, undefined, GIT)).data.data as PullRequestResult,
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: taskKey(taskId) }),
   })
 }
 

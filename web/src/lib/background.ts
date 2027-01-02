@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { storage } from './storage'
 
 /*
  * The new task page's background: the field of dots (the default), Christmas
@@ -45,7 +46,7 @@ let current: Background | null = null
 export const getBackground = (): Background => {
   if (current) return current
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Saved | null
+    const saved = JSON.parse(storage.get(KEY) ?? 'null') as Saved | null
     const leftover = saved?.style === 'christmas' && saved.season !== SEASON
     current = {
       style: saved?.style && STYLES.includes(saved.style) && !leftover ? saved.style : DEFAULT_BACKGROUND.style,
@@ -59,7 +60,7 @@ export const getBackground = (): Background => {
 
 export const setBackground = (change: Partial<Background>) => {
   current = { ...getBackground(), ...change }
-  localStorage.setItem(KEY, JSON.stringify({ ...current, season: SEASON } satisfies Saved))
+  storage.set(KEY, JSON.stringify({ ...current, season: SEASON } satisfies Saved))
   for (const listener of listeners) listener()
 }
 

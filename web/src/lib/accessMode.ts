@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { AccessMode } from '@lunal/shared'
+import { storage } from './storage'
 
 /** How much the agent may do without asking, remembered across tasks. */
 const KEY = 'lunal.access'
@@ -11,7 +12,7 @@ export const ACCESS_OPTIONS: { value: AccessMode; label: string; hint: string }[
 ]
 
 const read = (): AccessMode => {
-  const saved = localStorage.getItem(KEY)
+  const saved = storage.get(KEY)
   return ACCESS_OPTIONS.some((option) => option.value === saved) ? (saved as AccessMode) : 'full'
 }
 
@@ -20,7 +21,7 @@ export const useAccessMode = () => {
   return [
     access,
     (next: AccessMode) => {
-      localStorage.setItem(KEY, next)
+      storage.set(KEY, next)
       setAccess(next)
     },
   ] as const

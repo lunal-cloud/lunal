@@ -145,7 +145,8 @@ export function useAuth() {
       // ProtectedRoute retries the profile fetch on its own.
     }
 
-    navigate('/dashboard', { replace: true })
+    // Honour the website's redirect_url (goToDashboard falls back to the dashboard).
+    goToDashboard()
     return true
   }
 

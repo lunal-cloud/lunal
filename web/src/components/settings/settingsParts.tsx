@@ -9,6 +9,7 @@ import { cx } from '@/components/ui/cx'
 import PhoneText from '@/components/ui/PhoneText'
 import { fieldClass } from '@/components/ui/classes'
 import {
+  effortChoices,
   machineLabel,
   resolveModel,
   useAgentCatalog,
@@ -156,7 +157,9 @@ export function TaskDefaults({ settings, saved, onChange }: SettingsPartProps) {
   )
   const savedModel = resolveModel(agent, settings.defaults.model ?? '')
   const model = agent?.models.some((m) => m.id === savedModel) ? savedModel : resolveModel(agent, '')
-  const effort = agent?.efforts.includes(settings.defaults.effort ?? '') ? settings.defaults.effort! : (agent?.defaultEffort ?? '')
+  // The efforts of the model picked, not the agent's: a model can offer fewer (or more).
+  const { efforts, defaultEffort } = effortChoices(agent, model)
+  const effort = efforts.includes(settings.defaults.effort ?? '') ? settings.defaults.effort! : defaultEffort
 
   // The sandbox key, and the sizes it can start (those past its account's limits left out).
   const providers = useProviderCatalog()
@@ -189,7 +192,7 @@ export function TaskDefaults({ settings, saved, onChange }: SettingsPartProps) {
     change({ model: key?.id === wasKey?.id && next === shown ? was.model : next })
   }
   const pickEffort = (next: string) => {
-    const shown = agent?.efforts.includes(was.effort ?? '') ? was.effort : agent?.defaultEffort
+    const shown = efforts.includes(was.effort ?? '') ? was.effort : defaultEffort
     change({ effort: key?.id === wasKey?.id && next === shown ? was.effort : next })
   }
   const pickSandbox = (id: string) =>
@@ -258,7 +261,7 @@ export function TaskDefaults({ settings, saved, onChange }: SettingsPartProps) {
                   options={agent.models.map((m) => ({ value: m.id, label: m.label }))}
                 />,
               )}
-            {agent.efforts.length > 0 &&
+            {efforts.length > 0 &&
               row(
                 'Effort',
                 'How long the agent thinks before it acts. Higher is slower and uses more tokens.',
@@ -268,7 +271,7 @@ export function TaskDefaults({ settings, saved, onChange }: SettingsPartProps) {
                   value={effort}
                   onChange={pickEffort}
                   menuWidth="w-44"
-                  options={agent.efforts.map((level) => ({ value: level, label: effortLabel(level) }))}
+                  options={efforts.map((level) => ({ value: level, label: effortLabel(level) }))}
                 />,
               )}
           </>

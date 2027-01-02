@@ -44,7 +44,7 @@ import {
 import api from '@/lib/api'
 import { apiErrorMessage } from '@/lib/apiError'
 import { parseDotenv } from '@/lib/dotenv'
-import { environmentKey, savedVarKey, type SavedVars } from '@/lib/environmentChanges'
+import { environmentKey, savedVarKey, savedVarValue, type SavedVars } from '@/lib/environmentChanges'
 import { toast } from '@/lib/toast'
 
 /** /environments/new, or /environments/:id to edit one. */
@@ -280,8 +280,8 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
   const save = async () => {
     if (badVar) return toast.error(`${badVar.key} isn't a valid variable name`)
     if (twice) return toast.error(`${twice.key} is there twice${twice.repo ? ` for ${twice.repo}` : ''}`)
-    // A saved variable left blank keeps its value.
-    const entry = (row: VarRow) => [row.key.trim(), row.saved && !row.value ? null : row.value] as const
+    // A saved variable left as it was keeps its value; one cleared on purpose is saved empty.
+    const entry = (row: VarRow) => [row.key.trim(), savedVarValue(row, savedVars)] as const
     const named = vars.filter((row) => row.key.trim())
     const envVars = Object.fromEntries(named.filter((row) => !row.repo).map(entry))
     // Only for repos still in the environment.
@@ -303,8 +303,14 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
       startScript,
       newBranchPerTask,
       startDuringSetup,
-      // Only repos still in the environment (their roots and folders).
-      repoScripts: Object.fromEntries(Object.entries(repoScripts).filter(([key]) => repoNames.includes(key.split('#')[0]!))),
+      // Only repos still in the environment. With one repo, its root is the environment's own place
+      // (''), so only its folders are repo scripts: a root's would be hidden and left stale.
+      repoScripts: Object.fromEntries(
+        Object.entries(repoScripts).filter(([key]) => {
+          const repo = key.split('#')[0]!
+          return repoNames.includes(repo) && (repoNames.length > 1 || key.includes('#'))
+        }),
+      ),
       envVars,
       repoEnvVars,
     }
@@ -691,7 +697,7 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
                     />
                     <input
                       value={row.value}
-                      onChange={(event) => setVar(index, { value: event.target.value })}
+                      onChange={(event) => setVar(index, { value: event.target.value, saved: false })}
                       placeholder={row.saved ? 'Loading…' : 'value'}
                       spellCheck={false}
                       type={shown.has(rowId(row)) ? 'text' : 'password'}

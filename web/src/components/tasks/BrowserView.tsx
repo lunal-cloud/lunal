@@ -7,6 +7,7 @@ import type { Task } from '@/hooks/useTasks'
 import api from '@/lib/api'
 import { parseAddress } from '@/lib/localAddress'
 import { apiErrorMessage } from '@/lib/apiError'
+import { storage } from '@/lib/storage'
 
 type Devtools = { token: string; uiVersion: string }
 type Page = { address: string; url: string; devtools: Devtools | null }
@@ -195,7 +196,7 @@ export default function BrowserView({
   const [resizing, setResizing] = useState<'x' | 'y' | 'xy' | null>(null)
   // Opens where it was last docked (on the right at first), so it doesn't jump once DevTools reports its side.
   const [dockSide, setDockSide] = useState<DockSide>(() => {
-    const saved = localStorage.getItem(DOCK_KEY)
+    const saved = storage.get(DOCK_KEY)
     return saved && DOCK_SIDES.includes(saved) ? (saved as DockSide) : 'right'
   })
   const [split, setSplit] = useState(0.42)
@@ -596,7 +597,7 @@ export default function BrowserView({
                 deviceMode={deviceMode}
                 onDeviceModeChange={setDeviceMode}
                 onDockSideChange={(side) => {
-                  localStorage.setItem(DOCK_KEY, side)
+                  storage.set(DOCK_KEY, side)
                   setDockSide(side)
                 }}
                 onClose={() => setDevtoolsOpen(false)}

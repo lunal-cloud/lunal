@@ -67,7 +67,7 @@ function QuickBox({ ask }: { ask: QuickAsk }) {
   const submit = () => {
     const picked = items[active]
     if (picked) answerQuickInput(picked.value)
-    else if (ask.free && text.trim()) answerQuickInput(text.trim())
+    else if (ask.free && (text.trim() || ask.optional)) answerQuickInput(text.trim())
   }
 
   return (

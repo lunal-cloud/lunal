@@ -169,12 +169,3 @@ export const useDeleteEnvironment = () => {
     onSuccess: (_, id) => queryClient.removeQueries({ queryKey: itemKey(id) }),
   })
 }
-
-/** Starts building the environment's saved machine for a sandbox key. */
-export const useBuildEnvironment = (id: string) => {
-  const store = useStore()
-  return useMutation({
-    mutationFn: async (credentialId: string) => (await api.post(`/environments/${id}/build`, { credentialId })).data.data as Environment,
-    onSuccess: store,
-  })
-}

@@ -29,6 +29,17 @@ export interface EnvironmentFields {
 export type SavedVars = ReadonlyMap<string, string | undefined>
 export const savedVarKey = (repo: string, name: string) => `${repo}\n${name}`
 
+/**
+ * What a save sends for a variable: null keeps its saved value, else the value
+ * (an empty string clears it). A row left untouched is as it's saved, even
+ * blank; one edited to something else, empty included, is sent.
+ */
+export const savedVarValue = (row: VarRow, saved: SavedVars): string | null => {
+  const place = savedVarKey(row.repo, row.key.trim())
+  const same = saved.has(place) && ((row.saved && !row.value) || row.value === saved.get(place))
+  return same ? null : row.value
+}
+
 /** The form as one string: equal strings, nothing to save. */
 export const environmentKey = (fields: EnvironmentFields, saved: SavedVars) =>
   JSON.stringify({
@@ -43,11 +54,6 @@ export const environmentKey = (fields: EnvironmentFields, saved: SavedVars) =>
       .sort(([a], [b]) => a!.localeCompare(b!)),
     vars: fields.vars
       .filter((row) => row.key.trim())
-      .map((row) => {
-        const place = savedVarKey(row.repo, row.key.trim())
-        const same = saved.has(place) && ((row.saved && !row.value) || row.value === saved.get(place))
-        // Null: as it's saved.
-        return [place, same ? null : row.value]
-      })
+      .map((row) => [savedVarKey(row.repo, row.key.trim()), savedVarValue(row, saved)] as const)
       .sort(([a], [b]) => a!.localeCompare(b!)),
   })
