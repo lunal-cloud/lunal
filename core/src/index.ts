@@ -7,6 +7,7 @@ import { refreshAcpRegistry } from './agents/acp-registry.js'
 import { refreshModelList } from './agents/model-list.js'
 import { env } from './config/env.js'
 import { prisma } from './lib/prisma.js'
+import { routeUpgrades } from './lib/upgrades.js'
 import { closeDaemonConnections, handleDaemonUpgrade } from './services/daemon-gateway.js'
 import { serveAgentDesktops } from './services/desktop-service.js'
 import { startGoogleRefundCheck } from './services/google-purchase-service.js'
@@ -36,12 +37,7 @@ const server = app.listen(env.PORT, () => {
 const terminals = createTerminalServer()
 const devtools = createDevtoolsServer()
 usePreviewDevtools(devtools)
-server.on('upgrade', (req, socket, head) => {
-  if (handlePreviewUpgrade(req, socket, head) || handleDaemonUpgrade(req, socket, head)) return
-  if (terminals.handleUpgrade(req, socket, head) || devtools.handleUpgrade(req, socket, head)) return
-  socket.write('HTTP/1.1 404 Not Found\r\n\r\n')
-  socket.destroy()
-})
+server.on('upgrade', routeUpgrades([handlePreviewUpgrade, handleDaemonUpgrade, terminals.handleUpgrade, devtools.handleUpgrade]))
 
 const shutdown = (signal: string) => {
   console.log(`${signal} received, shutting down`)

@@ -2,23 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import type { RequestReply, UserRequest } from '@lunal/shared'
 import Button from '@/components/ui/Button'
 import { cx } from '@/components/ui/cx'
+import { answerFor, focusOf, isForCard } from '@/lib/requestKeys'
 
 /*
  * What the agent is waiting on, above the composer: a permission, a choice or
  * a question. Answerable from the keyboard: Enter allows, Esc denies, digits
- * pick an option.
+ * pick an option, while the card is on screen and the person is in its chat
+ * (lib/requestKeys.ts).
  */
 
 const PERMISSION_TITLE = { shell: 'Run this command?', edit: 'Make this change?', tool: 'Use this tool?', other: 'Allow this?' } as const
-
-/** Keys typed into a field are the field's. */
-const typing = (event: KeyboardEvent) => {
-  const target = event.target as HTMLElement | null
-  return (
-    !!target &&
-    (target.isContentEditable || ((target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') && !(target as HTMLInputElement).disabled))
-  )
-}
 
 // No keys to press on a touch screen.
 const Kbd = ({ children }: { children: string }) => (
@@ -48,27 +41,30 @@ export default function RequestCard({
     card.current?.focus()
   }, [focusRequest, request.kind])
 
+  /** One answer at a time. Not read from `sending`: a second key can come before that renders. */
+  const answering = useRef(false)
   const send = (key: string, reply: RequestReply) => {
-    if (sending) return
+    if (answering.current) return
+    answering.current = true
     setSending(key)
     // Cleared by the request closing; on failure it can be tried again.
-    void onReply(reply).catch(() => setSending(null))
+    void onReply(reply).catch(() => {
+      answering.current = false
+      setSending(null)
+    })
   }
 
   useEffect(() => {
     if (request.kind === 'text') input.current?.focus()
+    const shownAt = Date.now()
     const onKey = (event: KeyboardEvent) => {
-      if (typing(event) || event.metaKey || event.ctrlKey || event.altKey) return
-      if (request.kind === 'permission') {
-        if (event.key === 'Enter') send('allow', { kind: 'permission', decision: 'allow' })
-        else if (event.key === 'Escape') send('deny', { kind: 'permission', decision: 'deny' })
-        else return
-      } else if (request.kind === 'choice' && /^[1-9]$/.test(event.key)) {
-        const option = request.options[Number(event.key) - 1]
-        if (!option) return
-        if (request.multiple) setChosen((list) => (list.includes(option.id) ? list.filter((id) => id !== option.id) : [...list, option.id]))
-        else send(option.id, { kind: 'choice', chosen: [option.id] })
-      } else return
+      const answer = answerFor(event, request, focusOf(event.target))
+      if (!answer || !card.current || !isForCard(event, card.current, shownAt)) return
+      if (answer === 'allow' || answer === 'deny') send(answer, { kind: 'permission', decision: answer })
+      else if (request.kind === 'choice' && request.multiple) {
+        const { option } = answer
+        setChosen((list) => (list.includes(option) ? list.filter((id) => id !== option) : [...list, option]))
+      } else send(answer.option, { kind: 'choice', chosen: [answer.option] })
       event.preventDefault()
     }
     window.addEventListener('keydown', onKey)

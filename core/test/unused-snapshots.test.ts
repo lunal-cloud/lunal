@@ -368,3 +368,12 @@ test('deleting an account destroys its sandboxes before their snapshots, and wai
   expect(await done).toEqual({ sandboxes: 1, snapshots: 1 })
   expect(log).toEqual(['destroyed vm-s', 'deleted old', 'deleted current', 'sign-in gone', 'account gone'])
 })
+
+test('deleting an account with no sandboxes asks a provider that’s briefly down again', async () => {
+  db.saved = [{ environmentId: 'env', credentialId: 'key', externalId: 'current' }]
+  deleteSnapshot.mockRejectedValueOnce(new ProviderError('unknown', 'down', 'fake'))
+  const done = deleteUserCompletely('u')
+  await vi.advanceTimersByTimeAsync(MINUTE)
+  await done
+  expect(log).toEqual(['deleted current', 'sign-in gone', 'account gone'])
+})

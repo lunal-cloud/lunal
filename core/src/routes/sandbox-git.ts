@@ -20,7 +20,8 @@ export const sandboxGitRouter = Router()
 sandboxGitRouter.get('/credential', async (req, res) => {
   const header = req.get('authorization') ?? ''
   const sandbox = header.startsWith('Bearer ')
-    ? await verifyGitHelperToken(header.slice(7).trim(), (id) => prisma.sandbox.findUnique({ where: { id } }))
+    ? // Nobody signs in here: a blocked owner is turned away like a revoked token.
+      await verifyGitHelperToken(header.slice(7).trim(), (id) => prisma.sandbox.findUnique({ where: { id, user: { blocked: false } } }))
     : null
   if (!sandbox) return void res.status(401).type('text/plain').send('')
   if (sandbox.status === 'TERMINATED' || sandbox.status === 'ERROR') return void res.status(404).type('text/plain').send('')

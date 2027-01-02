@@ -22,6 +22,18 @@ const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'tra
 
 const streams = new Map<string, AbortController>()
 const sockets = new Map<string, WebSocket>()
+/** Responses core asked to hold, as their browser is behind: what they wait for, and what lets them go on. */
+const held = new Map<string, { free: Promise<void>; release: () => void }>()
+
+const hold = (id: string) => {
+  if (held.has(id)) return
+  const { promise, resolve } = Promise.withResolvers<void>()
+  held.set(id, { free: promise, release: resolve })
+}
+const release = (id: string) => {
+  held.get(id)?.release()
+  held.delete(id)
+}
 /** Sockets with a connection to core of their own: they live and end with it, not with the link. */
 let linkedSockets = 0
 const LINK_TIMEOUT_MS = 5000
@@ -33,9 +45,9 @@ const hostsFor = (preferred: string | undefined) => {
   return preferred ? [preferred, ...HOSTS.filter((h) => h !== preferred)] : HOSTS
 }
 
-const waitForBackpressure = async (rpc: Rpc, signal: AbortSignal) => {
-  while (!signal.aborted && rpc.linked && rpc.bufferedAmount > BACKPRESSURE_BYTES) {
-    await new Promise((resolve) => setTimeout(resolve, 10))
+const waitForBackpressure = async (rpc: Rpc, id: string, signal: AbortSignal) => {
+  while (!signal.aborted && rpc.linked && (held.has(id) || rpc.bufferedAmount > BACKPRESSURE_BYTES)) {
+    await (held.get(id)?.free ?? new Promise((resolve) => setTimeout(resolve, 10)))
   }
 }
 
@@ -179,7 +191,7 @@ export const registerPorts = (rpc: Rpc, coreUrl?: string) => {
           for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
             if (abort.signal.aborted) return
             for (let at = 0; at < chunk.length; at += CHUNK_BYTES) {
-              await waitForBackpressure(rpc, abort.signal)
+              await waitForBackpressure(rpc, id, abort.signal)
               if (abort.signal.aborted) return
               if (!rpc.emitHttpData(id, chunk.subarray(at, at + CHUNK_BYTES))) return
             }
@@ -189,7 +201,10 @@ export const registerPorts = (rpc: Rpc, coreUrl?: string) => {
       } catch (error) {
         if (!abort.signal.aborted) rpc.emit('http.end', { id, error: error instanceof Error ? error.message : String(error) })
       } finally {
-        if (streams.get(id) === abort) streams.delete(id)
+        if (streams.get(id) === abort) {
+          streams.delete(id)
+          release(id)
+        }
       }
     })
 
@@ -206,6 +221,18 @@ export const registerPorts = (rpc: Rpc, coreUrl?: string) => {
     const id = p.string(p.object(raw), 'id', 64)
     streams.get(id)?.abort()
     streams.delete(id)
+    release(id)
+  })
+
+  rpc.onNotify('stream.hold', (raw) => {
+    const params = p.object(raw)
+    const id = p.string(params, 'id', 64)
+    const on = params.on === true
+    if (streams.has(id)) return on ? hold(id) : release(id)
+    // Bun's WebSocket has these; the types don't.
+    const socket = sockets.get(id) as (WebSocket & { pause(): void; resume(): void }) | undefined
+    if (on) socket?.pause()
+    else socket?.resume()
   })
 
   rpc.on('ws.open', async (raw) => {
@@ -298,6 +325,7 @@ export const registerPorts = (rpc: Rpc, coreUrl?: string) => {
     wsHosts.clear()
     for (const abort of streams.values()) abort.abort()
     streams.clear()
+    for (const id of [...held.keys()]) release(id)
     for (const socket of sockets.values()) socket.close(1001)
     sockets.clear()
   })

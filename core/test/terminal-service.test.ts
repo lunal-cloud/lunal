@@ -85,7 +85,7 @@ vi.mock('../src/lib/origins.ts', () => ({
   isNativeSocket: () => false,
 }))
 
-const { createTerminalServer } = await import('../src/services/terminal-service.ts')
+const { createTerminalServer, endUserTerminals } = await import('../src/services/terminal-service.ts')
 let server: Server
 beforeAll(async () => {
   const terminals = createTerminalServer()
@@ -229,4 +229,19 @@ test('closed before it was even found, its shell still ends', async () => {
   say(auth(id, { sync: { client: 'me' } }))
   say({ type: 'close' })
   await vi.waitFor(() => expect(daemon.shells.has(id)).toBe(false))
+})
+
+test('all of someone’s shells can be ended, and whoever is at one is told why', async () => {
+  const id = crypto.randomUUID()
+  const { socket, heard, until, say } = await browser()
+  say(auth(id, { sync: { client: 'me' } }))
+  await until(2)
+  const closed = new Promise((resolve) => socket.on('close', resolve))
+  endUserTerminals('someone else', 'No.')
+  print(id, 'still here')
+  await until(3)
+  endUserTerminals('user', 'This account has been blocked.')
+  await closed
+  expect(heard.at(-1)).toMatchObject({ type: 'error', message: 'This account has been blocked.' })
+  expect(calls('terminal.close')).toContainEqual({ id })
 })

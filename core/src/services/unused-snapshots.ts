@@ -108,13 +108,13 @@ export const sweepUnusedSnapshots = async () => {
 /**
  * Deletes every snapshot Lunal made with a key, before the key itself goes:
  * nothing could after. Call it once the key's sandboxes are destroyed. With
- * `ending` some just were: the provider may still be at it, so it's tried for a
- * little while instead of once. What's refused even then stays in the account.
+ * `insist` it's tried for a little while instead of once: the provider may still
+ * be ending them, or be briefly down. What's refused even then stays in the account.
  */
-export const deleteSnapshotsOfKey = async (credentialId: string, ending: boolean) => {
+export const deleteSnapshotsOfKey = async (credentialId: string, insist: boolean) => {
   await prisma.$transaction((tx) => deleteMachineRows(tx, { credentialId }))
   const until = Date.now() + KEY_WAIT_MS
-  while ((await deleteUnusedSnapshots({ credentialId }, { until })) && ending && Date.now() < until) {
+  while ((await deleteUnusedSnapshots({ credentialId }, { until })) && insist && Date.now() < until) {
     await new Promise((resolve) => setTimeout(resolve, KEY_RETRY_MS))
   }
 }

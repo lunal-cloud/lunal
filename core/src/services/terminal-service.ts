@@ -281,6 +281,15 @@ const destroyShell = (shell: Shell, { ended = false } = {}) => {
   viewer?.socket.close(1000, 'closed')
 }
 
+/** Ends all of someone's shells, and tells whoever is attached why. */
+export const endUserTerminals = (userId: string, why: string) => {
+  for (const shell of [...shells.values()]) {
+    if (shell.userId !== userId) continue
+    if (shell.viewer) fail(shell.viewer.socket, why)
+    destroyShell(shell)
+  }
+}
+
 /** Brings the browser to where the shell is; its output follows from there. */
 const show = (shell: Shell, viewer: Viewer, { data, ...state }: Screen) => {
   const { socket, pacer } = viewer

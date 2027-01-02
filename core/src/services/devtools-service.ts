@@ -108,13 +108,13 @@ export const createDevtoolsServer = () => {
 
   /** A panel connecting (from our web app). Returns false for upgrades on other paths. */
   const handleUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    const url = new URL(req.url ?? '/', 'http://localhost')
-    const match = CLIENT_PATH.exec(url.pathname)
+    const url = URL.parse(req.url ?? '/', 'http://localhost')
+    const match = url && CLIENT_PATH.exec(url.pathname)
     if (!match) return false
     const [, token] = match as unknown as [string, string, string]
     const origin = req.headers.origin
     const host = req.headers.host
-    const ours = !!origin && (isAllowedOrigin(origin) || (!!host && new URL(origin).host === host))
+    const ours = !!origin && (isAllowedOrigin(origin) || (!!host && URL.parse(origin)?.host === host))
     if (!ours) {
       reject(socket, '403 Forbidden')
       return true

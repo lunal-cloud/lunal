@@ -15,6 +15,8 @@ import { WebSocketServer, type RawData, type WebSocket } from 'ws'
 import { devtoolsToken, previewSignature } from '../lib/crypto.js'
 import { localLocation, previewBase as base } from '../lib/preview-url.js'
 import { prisma } from '../lib/prisma.js'
+import { readResponseHead, wireText } from '../lib/response-head.js'
+import { MAX_QUEUED_BYTES, openQueue } from '../lib/sandbox-queue.js'
 import { callDaemon, daemonStatus, followDaemon, notifyDaemon, offerLink, onDaemonEvent, sendDaemonWsMessage } from './daemon-gateway.js'
 import { ensureDaemon } from './daemon-service.js'
 import { authorizeDesktopRequest, desktopAuthorization, DESKTOP_PORT, ECHO_PATH } from './desktop-access.js'
@@ -57,6 +59,8 @@ const MAX_REQUEST_BYTES = 10 * 1024 * 1024
 /** Larger pages are passed through without our scripts. */
 const MAX_INJECT_BYTES = 5 * 1024 * 1024
 const RESPONSE_HEAD_TIMEOUT_MS = 120_000
+/** Of a body that arrives before its head is dealt with. It's a moment: more isn't a daemon's doing. */
+const MAX_EARLY_BYTES = 1024 * 1024
 /** Sandbox owner and keep-awake, looked up once a minute per sandbox. */
 const CACHE_MS = 60_000
 
@@ -80,14 +84,21 @@ const previewLabel = (hostHeader: string | undefined): Preview | null => {
 
 const sandboxes = new Map<string, { touch: () => void; expires: number }>()
 
-/** Makes sure the sandbox is awake with its daemon connected; counts as use. False if it's gone. */
+/** Has the next request for the sandbox's previews or desktop look it and its owner up again. */
+export const forgetPreviews = (sandboxId: string) => void sandboxes.delete(sandboxId)
+
+/** Makes sure the sandbox is awake with its daemon connected; counts as use. False if it's gone, or its owner is blocked. */
 const reach = async (sandboxId: string) => {
   const cached = sandboxes.get(sandboxId)
   if (cached && cached.expires > Date.now() && daemonStatus(sandboxId).connected) {
     cached.touch()
     return true
   }
-  const sandbox = await prisma.sandbox.findUnique({ where: { id: sandboxId }, select: { userId: true, status: true } })
+  // A link to a preview or the desktop carries no sign-in, so a block is checked here.
+  const sandbox = await prisma.sandbox.findUnique({
+    where: { id: sandboxId, user: { blocked: false } },
+    select: { userId: true, status: true },
+  })
   if (!sandbox || sandbox.status === 'TERMINATED' || sandbox.status === 'ERROR') return false
   await withSandboxAwake(sandbox.userId, sandboxId, 60_000, () => ensureDaemon(sandbox.userId, sandboxId))
   const touch = await sandboxToucher(sandbox.userId, sandboxId)
@@ -185,7 +196,8 @@ const payloadBytes = (value: unknown): Buffer | null => {
 /**
  * An HTTP request to localhost:<port> in the sandbox. Calls back with the
  * response's head, then its body in pieces, then the end (with an error, if
- * it failed: "refused" when nothing listens there); `cancel` stops it.
+ * it failed: "refused" when nothing listens there); `cancel` stops it, and
+ * `hold` has the sandbox wait before it sends more.
  */
 const requestLocal = (
   preview: Preview,
@@ -197,17 +209,28 @@ const requestLocal = (
   let finished = false
   // Pieces can arrive before the head's promise settles: held until then.
   const early: [string, Record<string, unknown> | null][] = []
+  let earlyBytes = 0
   const finish = (error?: string) => {
     if (finished) return
     finished = true
+    early.length = 0
     unsubscribe()
     on.end(error)
   }
+  const stop = (why: string) => {
+    if (finished) return
+    notifyDaemon(preview.sandboxId, 'http.cancel', { id })
+    finish(why)
+  }
   const handle: StreamHandler = (event, data) => {
     if (finished) return
-    if (!started) return void early.push([event, data])
+    const bytes = event === 'http.data' ? payloadBytes(data?.data) : null
+    if (!started) {
+      earlyBytes += bytes?.length ?? 0
+      if (earlyBytes > MAX_EARLY_BYTES) return stop('The response came without a head.')
+      return void early.push([event, data])
+    }
     if (event === 'http.data') {
-      const bytes = payloadBytes(data?.data)
       if (bytes) on.data(bytes)
     } else if (event === 'http.end') finish(typeof data?.error === 'string' ? data.error : undefined)
     else if (event === 'disconnect') finish('The sandbox disconnected.')
@@ -226,24 +249,29 @@ const requestLocal = (
       body: request.body?.length ? request.body.toString('base64') : undefined,
     },
     { timeoutMs: RESPONSE_HEAD_TIMEOUT_MS },
-  ).then(
-    (head) => {
-      if (finished) return
-      on.head(head)
-      started = true
-      for (const [event, data] of early.splice(0)) handle(event, data)
-    },
-    (error: unknown) => {
-      const code = (error as { code?: string }).code ?? ''
-      finish(`${code} ${error instanceof Error ? error.message : String(error)}`)
-    },
   )
+    .then(
+      (answer) => {
+        if (finished) return
+        const head = readResponseHead(answer)
+        if (!head) return stop('That isn’t an HTTP response.')
+        on.head(head)
+        started = true
+        for (const [event, data] of early.splice(0)) handle(event, data)
+      },
+      (error: unknown) => {
+        const code = (error as { code?: string }).code ?? ''
+        finish(`${code} ${error instanceof Error ? error.message : String(error)}`)
+      },
+    )
+    .catch((error: unknown) => {
+      console.error('[preview] response not passed on', preview.sandboxId, error)
+      stop('The response couldn’t be passed on.')
+    })
+    .catch((error: unknown) => console.error('[preview] response not ended', preview.sandboxId, error))
   return {
-    cancel: () => {
-      if (finished) return
-      finish('cancelled')
-      notifyDaemon(preview.sandboxId, 'http.cancel', { id })
-    },
+    cancel: () => stop('cancelled'),
+    hold: (on: boolean) => void notifyDaemon(preview.sandboxId, 'stream.hold', { id, on }),
   }
 }
 
@@ -304,11 +332,13 @@ const page = (res: ServerResponse, status: number, title: string, detail: string
 }
 
 const outgoingHeaders = (head: HttpResponseHead, port: number) => {
-  const headers: Record<string, string | string[]> = {}
+  // No prototype: a header can be called `constructor`.
+  const headers = Object.create(null) as Record<string, string | string[]>
   for (const [rawName, value] of head.headers) {
     const name = rawName.toLowerCase()
     if (HOP_BY_HOP.includes(name)) continue
-    const next = name === 'location' ? localLocation(value, port) : value
+    const next = wireText(name === 'location' ? localLocation(value, port) : value, name)
+    if (next === null) continue
     const existing = headers[name]
     headers[name] = existing === undefined ? next : [...(Array.isArray(existing) ? existing : [existing]), next]
   }
@@ -326,9 +356,7 @@ const serveDevtoolsProxy = (preview: Preview, req: IncomingMessage, res: ServerR
   } catch {
     return void res.writeHead(400).end()
   }
-  const chunks: Buffer[] = []
-  let head: HttpResponseHead | null = null
-  requestLocal(
+  const request = requestLocal(
     preview,
     {
       method: 'GET',
@@ -339,16 +367,27 @@ const serveDevtoolsProxy = (preview: Preview, req: IncomingMessage, res: ServerR
       ],
     },
     {
-      head: (value) => void (head = value),
-      data: (chunk) => void chunks.push(chunk),
-      end: (error) => {
-        if (error || !head) return void res.writeHead(502).end()
-        const type = head.headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1]
+      head: (head) => {
+        const type = [outgoingHeaders(head, preview.port)['content-type']].flat()[0]
         res.writeHead(head.status, { 'access-control-allow-origin': '*', ...(type ? { 'content-type': type } : {}) })
-        res.end(Buffer.concat(chunks))
+      },
+      data: (chunk) => {
+        res.write(chunk, queue.taken)
+        queue.wrote()
+        if (!queue.fits()) request.cancel()
+      },
+      end: (error) => {
+        if (!error) return void res.end()
+        if (res.headersSent) return void res.destroy()
+        res.writeHead(502).end()
       },
     },
   )
+  const queue = openQueue(preview.sandboxId, () => res.writableLength, request.hold)
+  res.on('close', () => {
+    queue.close()
+    request.cancel()
+  })
 }
 
 /** The desktop's viewer's files being fetched from a sandbox: whoever asks for one meanwhile waits for it too. */
@@ -430,6 +469,7 @@ export const handlePreviewRequest = (req: IncomingMessage, res: ServerResponse) 
       }
       if (devtools[2] === 'proxy') {
         if (!(await reach(preview.sandboxId).catch(() => false))) return void res.writeHead(502).end()
+        if (res.destroyed) return
         return serveDevtoolsProxy(preview, req, res)
       }
       return void res.writeHead(404).end()
@@ -442,6 +482,8 @@ export const handlePreviewRequest = (req: IncomingMessage, res: ServerResponse) 
     }
     const body = await readBody(req).catch(() => null)
     if (body === null) return page(res, 413, 'Request too large', 'Requests to a preview can be up to 10 MB.')
+    // The browser left meanwhile: its going has been and gone, and nothing would end the request.
+    if (res.destroyed) return
 
     // A page load: asked for uncompressed, so our scripts can go in.
     // The browser view frames the page, so a load is an iframe's as often as a tab's (and old browsers don't say).
@@ -461,6 +503,7 @@ export const handlePreviewRequest = (req: IncomingMessage, res: ServerResponse) 
     let heldSize = 0
     let outHeaders: Record<string, string | string[]> = {}
     let status = 502
+    let reason: string | undefined
     const request = requestLocal(
       preview,
       { method: req.method ?? 'GET', path, headers, body },
@@ -478,12 +521,23 @@ export const handlePreviewRequest = (req: IncomingMessage, res: ServerResponse) 
             type.startsWith('text/html') &&
             encoding === 'identity' &&
             Number(outHeaders['content-length'] ?? 0) <= MAX_INJECT_BYTES
-          if (!inject) res.writeHead(head.status, head.statusText || undefined, outHeaders)
+          reason = wireText(head.statusText) || undefined
+          if (!inject) res.writeHead(status, reason, outHeaders)
         },
         data: (chunk) => {
-          if (!inject) return void res.write(chunk)
-          held.push(chunk)
-          heldSize += chunk.length
+          if (inject) {
+            held.push(chunk)
+            heldSize += chunk.length
+            if (heldSize > MAX_INJECT_BYTES) {
+              // Too large for our scripts after all: what came so far goes out, and the rest as it comes.
+              inject = false
+              heldSize = 0
+              res.writeHead(status, reason, outHeaders)
+              res.write(Buffer.concat(held.splice(0)), queue.taken)
+            }
+          } else res.write(chunk, queue.taken)
+          if (!inject) queue.wrote()
+          if (!queue.fits()) request.cancel()
         },
         end: (error) => {
           if (error && !res.headersSent) {
@@ -500,8 +554,9 @@ export const handlePreviewRequest = (req: IncomingMessage, res: ServerResponse) 
           }
           if (error) return void res.destroy()
           if (inject) {
-            const html = Buffer.concat(held)
-            const out = heldSize > MAX_INJECT_BYTES ? html : Buffer.from(withScripts(html.toString('utf8'), scriptTags(preview.sandboxId)))
+            const html = Buffer.concat(held.splice(0))
+            heldSize = 0
+            const out = Buffer.from(withScripts(html.toString('utf8'), scriptTags(preview.sandboxId)))
             delete outHeaders['content-length']
             res.writeHead(status, { ...outHeaders, 'content-length': String(out.length) })
             return void res.end(out)
@@ -510,7 +565,12 @@ export const handlePreviewRequest = (req: IncomingMessage, res: ServerResponse) 
         },
       },
     )
-    res.on('close', () => !res.writableFinished && request.cancel())
+    // Until the browser has it all, or has gone: a response that ended can still have most of it waiting here.
+    const queue = openQueue(preview.sandboxId, () => heldSize + res.writableLength, request.hold)
+    res.on('close', () => {
+      queue.close()
+      request.cancel()
+    })
   })().catch(() => page(res, 502, 'Preview unavailable', 'Something went wrong reaching the sandbox.'))
   return true
 }
@@ -607,13 +667,28 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
     let browser: WebSocket | null = null
     let closed: { code: number; reason?: string } | null = null
     const pending: { bytes: Uint8Array; binary: boolean }[] = []
+    let pendingBytes = 0
+    const queue = openQueue(
+      preview.sandboxId,
+      () => pendingBytes + (browser?.bufferedAmount ?? 0),
+      (on) => void notifyDaemon(preview.sandboxId, 'stream.hold', { id, on }),
+    )
+    socket.once('close', queue.close)
     const unsubscribe = subscribe(preview.sandboxId, id, (event, data) => {
       if (event === 'ws.message') {
         const bytes = payloadBytes(data?.data)
         if (!bytes) return
         const binary = data?.binary === true
-        if (!browser) return void pending.push({ bytes, binary })
-        if (browser.readyState === browser.OPEN) browser.send(bytes, { binary })
+        if (!browser) {
+          pendingBytes += bytes.length
+          if (pendingBytes > MAX_QUEUED_BYTES) return abandon()
+          return void pending.push({ bytes, binary })
+        }
+        if (browser.readyState !== browser.OPEN) return
+        browser.send(bytes, { binary }, queue.taken)
+        queue.wrote()
+        // A close would wait behind all of it.
+        if (!queue.fits()) browser.terminate()
       } else if (event === 'ws.close' || event === 'disconnect') {
         unsubscribe()
         closed = previewClose(data?.code, data?.reason, 1011)
@@ -654,19 +729,21 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
       if (!socket.destroyed) reject(socket, '502 Bad Gateway')
       return
     }
-    const linked = opened.linked === true
+    const linked = opened?.linked === true
     const link = offer?.take(linked && !socket.destroyed) ?? null
     if (socket.destroyed) return
     if (linked) unsubscribe()
     if (linked && !link) return reject(socket, '502 Bad Gateway')
-    if (opened.protocol) chosenProtocol.set(req, opened.protocol)
+    if (protocols.includes(opened?.protocol)) chosenProtocol.set(req, opened.protocol)
     let accepted = false
     sockets.handleUpgrade(req, socket, head, (ws) => {
       accepted = true
       socket.off('close', cancelOpen).off('end', abandon).off('error', abandon)
       browser = ws
       ws.on('error', () => ws.terminate())
-      for (const { bytes, binary } of pending.splice(0)) ws.send(bytes, { binary })
+      pendingBytes = 0
+      for (const { bytes, binary } of pending.splice(0)) ws.send(bytes, { binary }, queue.taken)
+      queue.wrote()
       if (closed && !link) return ws.close(closed.code, closed.reason)
       let activeAt = Date.now()
       if (link) join(ws, link)
@@ -690,6 +767,9 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
     })
     // Not a WebSocket after all, or gone: the rest ends with its connection.
     if (!accepted) link?.terminate()
-  })()
+  })().catch((error: unknown) => {
+    console.error('[preview] socket not opened', preview.sandboxId, error)
+    socket.destroy()
+  })
   return true
 }

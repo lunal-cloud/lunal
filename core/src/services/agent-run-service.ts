@@ -1,4 +1,5 @@
 import type { SlackMessageContext } from '@lunal/shared'
+import { readAgentEvent } from '../lib/agent-events.js'
 import { promptWithSlackContext } from '../lib/slack-context-prompt.js'
 import {
   emptyRun,
@@ -7,7 +8,6 @@ import {
   mergeLimits,
   type AccessMode,
   type AgentEvent,
-  type AgentEventEnvelope,
   type AgentCommand,
   type AgentLimits,
   type AgentModel,
@@ -171,7 +171,8 @@ const apply = (run: LiveRun, event: AgentEvent) => {
     void prisma.taskChat.update({ where: { id: run.chatId }, data: { agentSessionId: event.sessionId } }).catch(() => {})
   }
   keepForKey(run, event)
-  if (event.type === 'run.end') return finish(run)
+  if (event.type === 'run.end')
+    return finish(run).catch((error: unknown) => console.error('[agent] run not ended cleanly', run.runId, error))
   if (event.type === 'request.open') run.input.opened()
   if (event.type === 'request.close' && event.reply) run.input.answered()
   if (event.type === 'request.open' || event.type === 'request.close') refreshSlackInput(run)
@@ -242,15 +243,18 @@ const saveLimits = async (run: LiveRun, limits: AgentLimits) => {
 }
 
 /** Applies the daemon's events in order; a gap means some were missed, so catch up. */
-const receive = (run: LiveRun, envelope: AgentEventEnvelope) => {
-  if (envelope.event.runId !== run.runId || envelope.seq <= run.seq) return
+const receive = (run: LiveRun, data: unknown) => {
+  const received = readAgentEvent(data)
+  if (!received || received.runId !== run.runId || received.seq <= run.seq) return
+  const { seq, event } = received
   if (run.ended) {
-    run.seq = envelope.seq
-    return keepForKey(run, envelope.event)
+    run.seq = seq
+    if (event) keepForKey(run, event)
+    return
   }
-  if (envelope.seq > run.seq + 1) return void catchUp(run)
-  run.seq = envelope.seq
-  apply(run, envelope.event)
+  if (seq > run.seq + 1) return void catchUp(run)
+  run.seq = seq
+  if (event) void apply(run, event)
 }
 
 /** Asks the daemon for everything after the last event applied. */
@@ -274,7 +278,7 @@ const catchUp = (run: LiveRun): Promise<void> => {
 const follow = (run: LiveRun) => {
   run.unfollow = followDaemon(run.sandboxId, {
     onEvent: (name, data) => {
-      if (name === 'agent.event') receive(run, data as AgentEventEnvelope)
+      if (name === 'agent.event') receive(run, data)
       if (name === 'agent.login') void keepRefreshedLogin(run.userId, data as { id: string; content: string }).catch(() => {})
     },
     onDisconnect: () => {
@@ -827,10 +831,10 @@ export const titleFromAgent = async (input: {
     unfollow = followDaemon(input.sandboxId, {
       onEvent: (name, data) => {
         if (name === 'agent.login') void keepRefreshedLogin(input.userId, data as { id: string; content: string }).catch(() => {})
-        const envelope = data as AgentEventEnvelope
-        if (name !== 'agent.event' || envelope.event.runId !== runId) return
-        state = foldRun(state, envelope.event)
-        if (envelope.event.type === 'run.end') {
+        const event = name === 'agent.event' ? readAgentEvent(data)?.event : null
+        if (event?.runId !== runId) return
+        state = foldRun(state, event)
+        if (event.type === 'run.end') {
           clearTimeout(timer)
           resolve()
         }

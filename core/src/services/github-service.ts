@@ -172,7 +172,9 @@ export const completeGitHubConnection = async (userId: string, code: string, sta
 export const disconnectGitHub = async (userId: string) => {
   const connection = await getConnection(userId)
   if (!connection) return
-  await revokeUserGrant(readTokens(connection).accessToken)
+  // GitHub only takes a token that still works, and one lasts 8 hours: renewed if it's past that.
+  const token = await userToken(userId).catch(() => readTokens(connection).accessToken)
+  await revokeUserGrant(token)
   await prisma.gitHubConnection.delete({ where: { id: connection.id } })
 }
 

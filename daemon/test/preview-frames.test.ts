@@ -94,6 +94,58 @@ test('a paused HTTP response resumes in bounded, ordered chunks', async () => {
   expect(events).toHaveBeenCalledWith('http.end', { id: 'two' })
 })
 
+test('a response core holds back waits, without being read, until it may go on', async () => {
+  vi.useFakeTimers()
+  let read = 0
+  const body = () =>
+    new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (++read > 5) controller.close()
+          else controller.enqueue(new Uint8Array(1000))
+        },
+      },
+      { highWaterMark: 0 },
+    )
+  vi.stubGlobal('fetch', async () => new Response(body()))
+  const rpc = new Rpc()
+  registerPorts(rpc)
+  const events = vi.fn().mockReturnValue(true)
+  let passed = 0
+  rpc.attach(events, null, () => {
+    // Behind from the first piece on.
+    if (++passed === 1) rpc.notify('stream.hold', { id: 'slow', on: true })
+    return true
+  })
+  const params = { id: 'slow', port: 10106, method: 'GET', path: '/', headers: [] }
+  expect((await rpc.call('http.request', params)).ok).toBe(true)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(passed).toBe(1)
+  expect(read).toBeLessThan(4)
+  expect(events).not.toHaveBeenCalled()
+  rpc.notify('stream.hold', { id: 'slow', on: false })
+  await vi.advanceTimersByTimeAsync(20)
+  expect(passed).toBe(5)
+  expect(events).toHaveBeenCalledWith('http.end', { id: 'slow' })
+
+  // Given up on while it waits: it ends there.
+  passed = read = 0
+  events.mockClear()
+  expect((await rpc.call('http.request', params)).ok).toBe(true)
+  await vi.advanceTimersByTimeAsync(20)
+  rpc.notify('http.cancel', { id: 'slow' })
+  await vi.advanceTimersByTimeAsync(20)
+  expect(passed).toBe(1)
+  expect(events).not.toHaveBeenCalled()
+  // Its id is free again, and isn't held.
+  passed = 1
+  read = 0
+  expect((await rpc.call('http.request', params)).ok).toBe(true)
+  await vi.advanceTimersByTimeAsync(20)
+  expect(passed).toBe(6)
+  rpc.attach(null)
+})
+
 test('a pending WebSocket cannot join the next daemon connection', async () => {
   const close = vi.fn()
   let finish!: () => void
