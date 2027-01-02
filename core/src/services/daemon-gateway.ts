@@ -356,18 +356,22 @@ export const waitForDaemon = (sandboxId: string, timeoutMs: number) =>
  */
 export const followDaemon = (sandboxId: string, listeners: { onEvent(event: string, data: unknown): void; onDisconnect(): void }) => {
   const socket = connections.get(sandboxId)?.socket
+  let stopped = false
   const onEvent = (event: string, data: unknown) => listeners.onEvent(event, data)
   const onDisconnect = (closed: WebSocket) => {
-    if (closed !== socket) return
+    if (stopped || closed !== socket) return
     stop()
     listeners.onDisconnect()
   }
   const stop = () => {
+    stopped = true
     bus.off(`event:${sandboxId}`, onEvent)
     bus.off(`disconnect:${sandboxId}`, onDisconnect)
   }
   if (!socket) {
-    queueMicrotask(() => listeners.onDisconnect())
+    queueMicrotask(() => {
+      if (!stopped) listeners.onDisconnect()
+    })
     return stop
   }
   bus.on(`event:${sandboxId}`, onEvent)

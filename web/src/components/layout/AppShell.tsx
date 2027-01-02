@@ -13,6 +13,7 @@ import { IconButton } from '@/components/ui/Button'
 import { cx } from '@/components/ui/cx'
 import QuickInputHost from '@/components/tasks/QuickInput'
 import SidebarResizer from '@/components/tasks/SidebarResizer'
+import { useAgentSounds } from '@/hooks/useAgentSounds'
 import { useSettings } from '@/hooks/useSettings'
 import { useCommands } from '@/lib/shortcuts/dispatcher'
 import { setKeybindingOverrides, useShortcutHint } from '@/lib/shortcuts/store'
@@ -121,6 +122,8 @@ export default function AppShell() {
   useEffect(() => {
     if (keybindings) setKeybindingOverrides(keybindings)
   }, [keybindings])
+
+  useAgentSounds()
 
   const navigate = useNavigate()
   const sidebarHint = useShortcutHint('sidebar.toggle')

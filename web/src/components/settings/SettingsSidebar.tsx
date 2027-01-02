@@ -21,7 +21,13 @@ import { useShortcutHint } from '@/lib/shortcuts/store'
 
 /** The settings pages, in groups, with words a search finds each by. */
 export const SETTINGS_PAGES = [
-  { group: null, to: '/settings', label: 'General', icon: IconSettings, keywords: 'defaults new task harness model effort delete account' },
+  {
+    group: null,
+    to: '/settings',
+    label: 'General',
+    icon: IconSettings,
+    keywords: 'defaults new task harness model effort sounds notifications delete account',
+  },
   {
     group: null,
     to: '/settings/appearance',

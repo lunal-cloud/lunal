@@ -2,6 +2,7 @@ import AccountSection from '@/components/settings/AccountSection'
 import EditorSetting from '@/components/settings/EditorSetting'
 import { desktop } from '@/lib/desktop'
 import { SettingsFrame } from '@/components/settings/SettingsFrame'
+import SoundSettings from '@/components/settings/SoundSettings'
 import { BranchSettings, TaskDefaults } from '@/components/settings/settingsParts'
 import { EmptyState } from '@/components/ui/Card'
 import SaveBar from '@/components/ui/SaveBar'
@@ -25,6 +26,7 @@ export default function GeneralSettings() {
         </>
       )}
       {desktop && <EditorSetting />}
+      <SoundSettings />
       <AccountSection />
     </SettingsFrame>
   )

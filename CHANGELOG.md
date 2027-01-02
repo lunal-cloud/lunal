@@ -10,6 +10,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 ## Unreleased
 
 - New sandbox provider: Cubicle. Its sandboxes are virtual machines in Europe with Docker inside, which pause with their memory when idle and resume on use. Sizes your plan doesn't include are locked.
+- The web app makes a sound when an agent is done (a ting), and another when it needs your input (a double ting), for any of your threads and also while you're on another browser tab. Settings → General → **Agent sounds** turns it off.
 - `lunal-cli login`: Ctrl-C now always cleans up and exits.
 - Replace All edits only the files you confirm and shows which ones it couldn't save. Bulk Git actions handle the selected paths in batches.
 - Menus stay open while an agent is writing, and the sign-in page is smoother.

@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process'
+import { performance } from 'node:perf_hooks'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { SandboxProvider } from '../src/sandbox/types.js'
 
@@ -138,11 +140,24 @@ afterEach(() => {
 })
 
 describe('Blaxel keepAwake', () => {
+  test('the shell holds for one second and exits within five', async () => {
+    const sandbox = fakeSandbox()
+    await keepAwake(1_000)
+    const start = performance.now()
+    const result = spawnSync('/bin/sh', ['-c', sandbox.posts[0]!.command], { timeout: 5_000, killSignal: 'SIGKILL' })
+    const elapsed = performance.now() - start
+    expect(result.status).toBe(0)
+    expect(elapsed).toBeGreaterThanOrEqual(1_000)
+  }, 6_000)
+
   test('keeps the sandbox up for as long as asked, then lets it go', async () => {
     const sandbox = fakeSandbox()
     await keepAwake(16 * MINUTE)
     expect(sandbox.awakeFor()).toBe(16 * MINUTE)
-    vi.advanceTimersByTime(16 * MINUTE)
+    vi.advanceTimersByTime(16 * MINUTE - 1)
+    expect(sandbox.isRunning(sandbox.posts[0]!.name)).toBe(true)
+    vi.advanceTimersByTime(1)
+    expect(sandbox.isRunning(sandbox.posts[0]!.name)).toBe(false)
     expect(sandbox.awakeFor()).toBe(0)
   })
 
@@ -163,6 +178,10 @@ describe('Blaxel keepAwake', () => {
     vi.advanceTimersByTime(4 * MINUTE)
     await keepAwake(5 * MINUTE)
     expect(sandbox.awakeFor()).toBe(5 * MINUTE)
+    vi.advanceTimersByTime(2 * MINUTE)
+    expect(sandbox.awakeFor()).toBe(3 * MINUTE)
+    vi.advanceTimersByTime(3 * MINUTE)
+    expect(sandbox.awakeFor()).toBe(0)
   })
 
   test('a later call shortens it', async () => {
@@ -170,6 +189,8 @@ describe('Blaxel keepAwake', () => {
     await keepAwake(60 * MINUTE)
     await keepAwake(2 * MINUTE)
     expect(sandbox.awakeFor()).toBe(2 * MINUTE)
+    vi.advanceTimersByTime(2 * MINUTE)
+    expect(sandbox.awakeFor()).toBe(0)
   })
 
   test.each([
@@ -180,7 +201,10 @@ describe('Blaxel keepAwake', () => {
     const calls = Promise.all([keepAwake(first * MINUTE), keepAwake(second * MINUTE)])
     await vi.advanceTimersByTimeAsync(1_000)
     await calls
+    expect(sandbox.posts.map(({ command }) => command)).toEqual([`sleep ${second * 60}`, `sleep ${first * 60}`])
     expect(sandbox.awakeFor()).toBe(second * MINUTE - 1_000)
+    vi.advanceTimersByTime(second * MINUTE - 1_000)
+    expect(sandbox.awakeFor()).toBe(0)
   })
 
   test('an older call that lands after the latest hold has ended does not bring it back', async () => {

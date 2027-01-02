@@ -117,6 +117,11 @@ What the app actually does. Where these differ from the general notes below, **t
 - An agent at work shows **three bouncing dots** (`components/ui/BouncingDots.tsx`), not a spinner.
 - Loading placeholders are `Skeleton` (`components/ui/Skeleton.tsx`): lines in a clear gray, 14% of the text color (`color-mix`), pulsing. Never a dark block: the washes read as near black on dark surfaces.
 
+**Sounds** (`web/src/lib/ting.ts`, `hooks/useAgentSounds.ts`)
+- **One ting** when an agent is done (or couldn't finish), **a double ting** only when it's waiting on you (a question or a permission). Any thread, also from a hidden browser tab. Nothing when you stop it yourself, and no second double ting for the next of several questions.
+- A short, soft bell made in the browser, no sound file. With several Lunal tabs open only one rings. Browsers allow sound only after a click or key press in the tab.
+- Settings → General → **Sounds**, above Account: one row, **Agent sounds** (an On / Off segmented control), on by default. Kept in the browser, so it changes at once without the page's Save bar; turning it on plays the ting.
+
 **Settings pages**
 - **Empty projects:** an environment without repos starts each task in an empty folder with git, on no GitHub repo, so it needs no GitHub account. On the new task page its chip has a folder icon, there's no branch chip, the box says "Describe what you want to build…", and GitHub isn't asked for. Where an environment's repos show, it says **No repo** with a folder ("no repo" as the picker's hint); a task's header says **Empty project** where the repo would be. In Source Control, Pull and Publish are hidden and the menus' push, pull, sync and fetch are off until the project has a remote.
 - A page header's action ("New environment", a small primary button) sits on the right, level with the bottom of the title and description, like a section's actions. Each environment row shows its name, its repos, and on the right, faint, what else it has ("Scripts · 12 variables").
