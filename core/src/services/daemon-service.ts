@@ -25,6 +25,8 @@ import { execOnProvider, withSandboxAwake, type HeldSandbox } from './sandbox-se
  */
 
 export const BINARY = 'lunal-daemon'
+/** The process its terminals run in, which outlives it (daemon/src/shell-host.ts). */
+export const SHELLS = 'lunal-shells'
 export const DAEMON_LOG = '/tmp/lunal-daemon.log'
 const LOG = DAEMON_LOG
 /** Where a downloaded daemon goes: the image's own user may not write to /usr/local/bin. */

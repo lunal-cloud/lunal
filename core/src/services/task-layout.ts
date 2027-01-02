@@ -10,6 +10,8 @@ import { prisma } from '../lib/prisma.js'
  * task, which orders the sidebar. The web app's side is web/src/lib/taskLayout.ts.
  */
 
+const PANEL_TOOLS = ['files', 'search', 'changes', 'editor', 'browser', 'desktop', 'terminal'] as const
+
 export const layoutState = z.object({
   view: z.enum(['chat', 'editor', 'browser', 'desktop']),
   chatId: z.string().max(100).nullable(),
@@ -38,6 +40,10 @@ export const layoutState = z.object({
     .nullable(),
   desktop: z.boolean(),
   sidebar: z.object({ open: z.boolean(), tab: z.enum(['files', 'search', 'changes', 'terminal']) }),
+  /** The right panel and its tabs. Not sent by pages from before it had them. */
+  panel: z
+    .object({ open: z.boolean(), tool: z.enum(PANEL_TOOLS).nullable(), tabs: z.array(z.enum(PANEL_TOOLS)).max(PANEL_TOOLS.length) })
+    .optional(),
 })
 
 export const toLayoutDto = (layout: TaskLayout | null | undefined) =>

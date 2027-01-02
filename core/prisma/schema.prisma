@@ -90,8 +90,62 @@ model User {
   slackAuditTargets        SlackAdminAuditEvent[]  @relation("SlackAuditTarget")
   slackTaskBindings       SlackTaskBinding[]
   pushDevices             PushDevice[]
+  announcementViews       AnnouncementView[]
+  cliLogins               CliLogin[]
+  cliSessions             CliSession[]
 
   @@index([email])
+}
+
+/// A terminal waiting to be signed in with `lunal`: it shows the code, and the web app approves it. Gone once used.
+model CliLogin {
+  id         String   @id @default(cuid())
+  /// SHA-256 of the secret only that terminal has.
+  deviceHash String   @unique
+  /// What both sides show, to compare: "BCDF-GHJK".
+  userCode   String   @unique
+  /// The computer's name, as it says.
+  name       String
+  /// Who approved it. Null = nobody yet.
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
+/// A terminal signed in with `lunal`. It ends when it's signed out, or goes unused too long.
+model CliSession {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// SHA-256 of its token.
+  tokenHash  String   @unique
+  name       String
+  lastUsedAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// One person and one announcement card of the web app (web/src/lib/announcements.ts has the cards).
+model AnnouncementView {
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// The card's id in the web app ("ios-app").
+  announcementId String
+  /// Page loads it was on screen in.
+  views          Int       @default(0)
+  firstSeenAt    DateTime  @default(now())
+  lastSeenAt     DateTime  @default(now())
+  /// Its button was pressed.
+  clickedAt      DateTime?
+  /// Closed with its ×.
+  dismissedAt    DateTime?
+
+  @@id([userId, announcementId])
+  @@index([announcementId])
 }
 
 /// A phone told when an agent finishes. It's one account's at a time: whoever signed in on it last.

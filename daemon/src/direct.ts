@@ -1,9 +1,16 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { DAEMON_DESKTOP_PATH, DAEMON_ECHO_PATH, DAEMON_TERMINAL_PATH, DAEMON_TERMINAL_PORT, TerminalPacer } from '@lunal/shared'
+import {
+  DAEMON_DESKTOP_PATH,
+  DAEMON_ECHO_PATH,
+  DAEMON_TERMINAL_PATH,
+  DAEMON_TERMINAL_PORT,
+  TerminalPacer,
+  type TerminalPlace,
+} from '@lunal/shared'
 import type { ServerWebSocket } from 'bun'
 import { desktopStreamClosed, desktopStreamInput, desktopStreamOpened, openDesktopStream, type DesktopStream } from './desktop-direct.ts'
 import { log } from './log.ts'
-import { viewTerminal } from './terminal.ts'
+import { viewTerminal, type ShellState, type View } from './terminal.ts'
 import { WINDOWS } from './windows.ts'
 
 /*
@@ -33,7 +40,42 @@ const MAX_ECHO_SOCKETS = 20
 const KEEPALIVE_MS = 25_000
 
 /** The shell a socket shows, once it has shown its ticket. */
-type Shown = NonNullable<ReturnType<typeof viewTerminal>> & { ack(bytes: number): void }
+interface Shown extends View {
+  ack(bytes: number): void
+  /** Sends the screen again, or what's missing from `have` on. */
+  catchUp(have?: TerminalPlace): void
+}
+
+interface Message {
+  type?: unknown
+  ticket?: unknown
+  flow?: unknown
+  sync?: unknown
+  have?: unknown
+  data?: unknown
+  n?: unknown
+  bytes?: unknown
+  cols?: unknown
+  rows?: unknown
+}
+
+const within = (value: unknown, min: number, max: number): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
+
+const sizeOf = ({ cols, rows }: Message) => (within(cols, 10, 500) && within(rows, 5, 200) ? { cols, rows } : undefined)
+
+const placeOf = (have: unknown): TerminalPlace | undefined => {
+  if (typeof have !== 'object' || have === null) return undefined
+  const { stream, at } = have as Partial<Record<keyof TerminalPlace, unknown>>
+  return typeof stream === 'string' && within(at, 0, Number.MAX_SAFE_INTEGER) ? { stream, at } : undefined
+}
+
+/** What a browser that tells places apart says of itself. Undefined from an older one. */
+const syncOf = ({ sync }: Message) => {
+  if (typeof sync !== 'object' || sync === null) return undefined
+  const { client, have } = sync as { client?: unknown; have?: unknown }
+  return typeof client === 'string' && client.length > 0 && client.length <= 64 ? { client, have: placeOf(have) } : undefined
+}
 
 interface Socket {
   kind: 'terminal'
@@ -91,38 +133,45 @@ export const serveTerminals = (token: string): number | null => {
   let echoes = 0
   const send = (ws: ServerWebSocket<Socket>, message: object) => ws.send(JSON.stringify(message))
 
-  const authenticate = (ws: ServerWebSocket<Socket>, ticket: unknown, flow: boolean) => {
-    const id = typeof ticket === 'string' ? checkTicket(ticket, token) : null
+  const authenticate = (ws: ServerWebSocket<Socket>, message: Message) => {
+    const id = typeof message.ticket === 'string' ? checkTicket(message.ticket, token) : null
     if (!id) return ws.close(4003, 'bad ticket')
+    const sync = syncOf(message)
     let closed = false
-    const pacer = flow
-      ? new TerminalPacer({
-          send: (chunk) => ws.send(chunk),
-          resync: () => {
-            send(ws, { type: 'reset' })
-            pacer!.reset()
-            for (const chunk of shell?.history() ?? []) {
-              ws.send(chunk)
-              pacer!.replayed(chunk.length)
-            }
-          },
-        })
-      : null
-    const shell = viewTerminal(id, {
-      output: (chunk) => {
-        if (closed) return
-        if (pacer) pacer.push(chunk)
-        else ws.send(chunk)
+    const show = ({ data, ...state }: ShellState) => {
+      if (closed) return
+      if (sync) send(ws, { type: 'screen', ...state })
+      else send(ws, { type: 'reset' })
+      pacer?.reset()
+      ws.send(data)
+      pacer?.replayed(data.length)
+    }
+    const catchUp = (have?: TerminalPlace) => ws.data.shell?.refresh(have, show)
+    const pacer = message.flow === true ? new TerminalPacer({ send: (chunk) => ws.send(chunk), resync: () => catchUp() }) : null
+    viewTerminal(
+      id,
+      {
+        output: (chunk) => {
+          if (closed) return
+          if (pacer) pacer.push(chunk)
+          else ws.send(chunk)
+        },
+        close: (reason) => {
+          closed = true
+          ws.close(reason === 'ended' ? 1000 : 4001, reason)
+        },
       },
-      close: (reason) => {
-        closed = true
-        ws.close(reason === 'ended' ? 1000 : 4001, reason)
+      sync ? { ...sync, size: sizeOf(message) } : { placeOnly: true },
+      (view) => {
+        if (!view) return ws.close(4004, 'no such terminal')
+        // Gone while it was asked for.
+        if (ws.readyState !== WebSocket.OPEN) return view.detach()
+        ws.data.shell = { ...view, ack: (bytes) => pacer?.ack(bytes), catchUp }
+        ws.data.keepalive = setInterval(() => ws.ping(), KEEPALIVE_MS)
+        if (sync) show(view.state)
+        else send(ws, { type: 'ready' })
       },
-    })
-    if (!shell) return ws.close(4004, 'no such terminal')
-    ws.data.shell = { ...shell, ack: (bytes) => pacer?.ack(bytes) }
-    ws.data.keepalive = setInterval(() => ws.ping(), KEEPALIVE_MS)
-    send(ws, { type: 'ready' })
+    )
   }
 
   try {
@@ -169,7 +218,7 @@ export const serveTerminals = (token: string): number | null => {
           if (!isTerminal(ws)) return
           if (typeof raw !== 'string') return
           if (raw.length > MAX_MESSAGE_BYTES) return ws.close(1009, 'too big')
-          let message: { type?: unknown; ticket?: unknown; flow?: unknown; data?: unknown; bytes?: unknown }
+          let message: Message
           try {
             message = JSON.parse(raw)
           } catch {
@@ -181,10 +230,17 @@ export const serveTerminals = (token: string): number | null => {
             clearTimeout(ws.data.timer)
             ws.data.timer = null
             unauthed--
-            return authenticate(ws, message.ticket, message.flow === true)
+            return authenticate(ws, message)
           }
-          if (message.type === 'input' && typeof message.data === 'string') shell.input(message.data)
+          if (message.type === 'input' && typeof message.data === 'string')
+            shell.input(message.data, within(message.n, 1, Number.MAX_SAFE_INTEGER) ? message.n : undefined)
           else if (message.type === 'ack' && typeof message.bytes === 'number' && message.bytes >= 0) shell.ack(message.bytes)
+          else if (message.type === 'ping') send(ws, { type: 'pong' })
+          else if (message.type === 'sync') shell.catchUp(placeOf(message.have))
+          else if (message.type === 'resize') {
+            const size = sizeOf(message)
+            if (size) shell.resize(size.cols, size.rows)
+          }
         },
         close(ws) {
           if (isDesktop(ws)) return desktopStreamClosed(ws)

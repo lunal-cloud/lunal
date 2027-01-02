@@ -1,3 +1,4 @@
+import { BLOB_GC_MS } from '@/lib/blobQueries'
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { IconClose, IconFile, IconImage } from '@/icons'
@@ -179,7 +180,7 @@ function FileChip({ name, size, mime, className }: { name: string; size: number;
 }
 
 /** A sent message's files, under its text. */
-/** A sent picture's bytes, as a local URL: fetched with the session (an <img> can't send it), kept for the visit. */
+/** A sent picture's bytes, as a local URL: fetched with the session (an <img> can't send it), kept a while after it's last shown. */
 const useAttachmentUrl = (taskId: string, file: AttachmentInfo) =>
   useQuery({
     queryKey: ['attachment', taskId, file.id],
@@ -187,7 +188,7 @@ const useAttachmentUrl = (taskId: string, file: AttachmentInfo) =>
       URL.createObjectURL((await api.get(`/tasks/${taskId}/attachments/${file.id}`, { responseType: 'blob' })).data as Blob),
     enabled: !file.preview,
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: BLOB_GC_MS,
   })
 
 /** A sent picture, as itself: no name or size. Opens full size in a new tab. */

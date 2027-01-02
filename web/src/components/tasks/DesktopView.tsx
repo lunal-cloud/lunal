@@ -319,7 +319,6 @@ export default function DesktopView({
   const state = on ? status.state : 'idle'
   const connected = state === 'connected'
   const busy = state === 'starting' || state === 'connecting'
-  const tone = connected ? 'bg-success' : busy ? 'bg-warning animate-pulse' : state === 'closed' ? 'bg-danger' : 'bg-fg-faint'
   const label = connected
     ? `Connected, ${hosted ? 'in the provider’s viewer' : straight ? 'straight from the sandbox' : 'through Lunal'}`
     : state === 'starting'
@@ -332,17 +331,12 @@ export default function DesktopView({
 
   return (
     <div className="flex h-full flex-col bg-background">
-      <div className="flex h-11 shrink-0 items-center gap-0.5 border-b border-border bg-tray px-1.5">
-        {/* Just the status dot; its state is in the tooltip. */}
-        <span
-          role="status"
-          aria-label={`Desktop: ${label}`}
-          title={`Desktop: ${label}`}
-          className="ml-1.5 flex size-7 items-center justify-center"
-        >
-          <span className={`size-2 rounded-full ${tone}`} />
+      <div className="flex h-9 shrink-0 items-center gap-0.5 bg-background px-1.5">
+        {/* For screen readers only: on screen, the view itself shows it. */}
+        <span role="status" className="sr-only">
+          Desktop: {label}
         </span>
-        {connected && soon && <span className="text-[12px] text-fg-subtle">Getting a faster screen ready…</span>}
+        {connected && soon && <span className="ml-1.5 text-[12px] text-fg-subtle">Getting a faster screen ready…</span>}
         <span className="flex-1" />
         {connected && (
           <>
@@ -455,7 +449,7 @@ export default function DesktopView({
                     <p className="text-[15px] font-medium text-fg-muted">
                       {state === 'closed' ? 'Desktop disconnected' : 'Desktop is off'}
                     </p>
-                    <p className="text-[13px] text-fg-subtle">
+                    <p className="text-[12px] text-fg-subtle">
                       {state === 'closed'
                         ? status.state === 'closed' && status.message
                         : ownScreen
@@ -466,15 +460,13 @@ export default function DesktopView({
                   <Button
                     variant="primary"
                     size="sm"
-                    icon={state === 'closed' ? <IconReload /> : <IconPower />}
-                    onClick={() => void start()}
+                    onClick={turnOn}
                     disabled={!task.sandbox}
-                    aria-label={state === 'closed' ? 'Reconnect' : 'Start desktop'}
-                    title={
-                      task.sandbox ? (state === 'closed' ? 'Reconnect' : 'Start desktop') : 'Send a message first to start the sandbox'
-                    }
-                    className="mt-2 size-11 rounded-[10px] px-0 [&_svg]:size-5"
-                  />
+                    title={task.sandbox ? undefined : 'Send a message first to start the sandbox'}
+                    className="mt-1"
+                  >
+                    {state === 'closed' ? 'Reconnect' : 'Start'}
+                  </Button>
                 </>
               )}
             </div>
@@ -486,7 +478,7 @@ export default function DesktopView({
 }
 
 const TOOLBAR_BUTTON =
-  'flex size-8 shrink-0 items-center justify-center rounded-full text-fg-muted transition-colors hover:bg-wash-strong hover:text-foreground disabled:text-fg-faint disabled:hover:bg-transparent aria-pressed:bg-wash-strong aria-pressed:text-foreground [&_svg]:size-[18px]'
+  'flex size-8 shrink-0 items-center justify-center rounded-[6px] text-fg-muted transition-colors hover:bg-wash-strong hover:text-foreground disabled:text-fg-faint disabled:hover:bg-transparent aria-pressed:bg-wash-strong aria-pressed:text-foreground [&_svg]:size-[18px]'
 
 function ToolbarButton({
   label,

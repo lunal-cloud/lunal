@@ -1,11 +1,14 @@
-import { ClerkProvider } from '@clerk/react'
+import { freeBlobs } from '@/lib/blobQueries'
 import { ThemeProvider } from 'next-themes'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import ClerkRoot from '@/components/shared/ClerkRoot'
 import ClerkTokenSync from '@/components/shared/ClerkTokenSync'
 import { ConfirmHost } from '@/components/ui/ConfirmDialog'
 import ToastHost from '@/components/shared/ToastHost'
+import { DesktopSync } from '@/components/shared/DesktopSync'
+import { desktop } from '@/lib/desktop'
 import { isWaking, wakingRetryDelay } from '@/lib/waking'
 
 const clerkPublishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY
@@ -23,8 +26,8 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 
 function ThemedApp({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate()
-  const [queryClient] = useState(
-    () =>
+  const [queryClient] = useState(() =>
+    freeBlobs(
       new QueryClient({
         defaultOptions: {
           queries: {
@@ -36,6 +39,7 @@ function ThemedApp({ children }: { children: React.ReactNode }) {
           },
         },
       }),
+    ),
   )
 
   if (!clerkPublishableKey || clerkPublishableKey === 'pk_test_xxx') {
@@ -57,7 +61,7 @@ function ThemedApp({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <ClerkProvider
+    <ClerkRoot
       publishableKey={clerkPublishableKey}
       proxyUrl={clerkProxyUrl}
       routerPush={(to) => navigate(to)}
@@ -68,9 +72,10 @@ function ThemedApp({ children }: { children: React.ReactNode }) {
     >
       <QueryClientProvider client={queryClient}>
         <ClerkTokenSync />
+        {desktop && <DesktopSync desktop={desktop} />}
         {children}
         <ConfirmHost />
       </QueryClientProvider>
-    </ClerkProvider>
+    </ClerkRoot>
   )
 }

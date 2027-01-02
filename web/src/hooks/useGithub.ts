@@ -35,6 +35,7 @@ export interface GithubRepo {
 
 const STATUS_KEY = ['github-status'] as const
 const REPOS_KEY = ['github-repos'] as const
+export const GITHUB_KEYS = [STATUS_KEY, REPOS_KEY]
 
 export const useGithubStatus = () =>
   useQuery({

@@ -21,16 +21,65 @@ const versionFile = (): Plugin => ({
   },
 })
 
-export default defineConfig({
-  plugins: [react(), tailwindcss(), versionFile()],
+/**
+ * The desktop app's build (`--mode desktop`, see desktop/): the same app, served from
+ * the app itself. Its fonts come with it, so nothing waits on the network to paint,
+ * and Clerk goes through Electron.
+ */
+const desktopBuild = (): Plugin => ({
+  name: 'lunal-desktop',
+  enforce: 'pre',
+  transformIndexHtml: {
+    order: 'pre',
+    // Google Fonts, and what only a public web page needs.
+    handler: (html) =>
+      html
+        .replace(/\s*<link rel="(?:preconnect|apple-touch-icon)"[^>]*>/g, '')
+        .replace(/\s*<link\s+rel="stylesheet"\s+href="https:\/\/fonts[^>]*>/, '')
+        .replace(/\s*<meta (?:property="og:|name="(?:twitter:|robots|description))[^>]*>/g, ''),
+  },
+  // Fontsource adds "Variable" to the names; the app's CSS, editor and terminal use the plain ones.
+  transform: (code, id) =>
+    id.includes('@fontsource-variable')
+      ? code.replaceAll("'Inter Variable'", "'Inter'").replaceAll("'JetBrains Mono Variable'", "'JetBrains Mono'")
+      : null,
+})
+
+export default defineConfig(({ mode }) => ({
+  plugins: [mode === 'desktop' && desktopBuild(), react(), tailwindcss(), versionFile()],
   define: {
     __APP_VERSION__: JSON.stringify(version),
     __APP_BUILD__: JSON.stringify(build),
     __ICONS_VERSION__: JSON.stringify(iconsVersion),
   },
   resolve: {
-    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+    alias: [
+      ...(mode === 'desktop'
+        ? [
+            // Files and pages open in the user's own editor and browser: none of Monaco comes along.
+            ...Object.entries({
+              BrowserView: 'NotInApp',
+              EditorArea: 'NotInApp',
+              TaskSidebar: 'TaskSidebar',
+              QuickInput: 'QuickInput',
+            }).map(([file, instead]) => ({
+              find: `@/components/tasks/${file}`,
+              replacement: fileURLToPath(new URL(`./src/components/tasks/${instead}.desktop.tsx`, import.meta.url)),
+            })),
+            // Clerk without its loaders for remote scripts, which the app's CSP refuses anyway: half the size.
+            { find: /^@clerk\/clerk-js$/, replacement: '@clerk/clerk-js/no-rhc' },
+            {
+              find: '@/components/shared/ClerkRoot',
+              replacement: fileURLToPath(new URL('./src/components/shared/ClerkRoot.desktop.tsx', import.meta.url)),
+            },
+          ]
+        : []),
+      { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
+    ],
+    // Clerk's Electron package has to share the app's copies, or its session wouldn't reach the app.
+    dedupe: ['@clerk/react', 'react', 'react-dom'],
   },
+  ...(mode === 'desktop' && { build: { outDir: '../desktop/dist/renderer', emptyOutDir: true, target: 'chrome150' } }),
   server: {
     port: 3000,
     // Same-origin API in dev: /api → core (WebSockets too, for terminals).
@@ -57,4 +106,4 @@ export default defineConfig({
   preview: {
     port: 3000,
   },
-})
+}))

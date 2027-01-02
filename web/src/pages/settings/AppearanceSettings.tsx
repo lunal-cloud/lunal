@@ -1,3 +1,4 @@
+import { computer, desktop } from '@/lib/desktop'
 import { cardClass, rowsClass, SettingRow, SettingsFrame, SettingsSection } from '@/components/settings/SettingsFrame'
 import { BackgroundSettings } from '@/components/settings/settingsParts'
 import SwatchPicker from '@/components/settings/SwatchPicker'
@@ -9,7 +10,7 @@ import { setBrand, useBrand } from '@/lib/colorTheme'
 export default function AppearanceSettings() {
   const brand = useBrand()
   return (
-    <SettingsFrame title="Appearance" description="How Lunal looks in this browser.">
+    <SettingsFrame title="Appearance" description={desktop ? `How Lunal looks on this ${computer}.` : 'How Lunal looks in this browser.'}>
       <SettingsSection>
         <div className={rowsClass}>
           <SettingRow

@@ -25,18 +25,25 @@ export class TerminalPacer {
   private held: Uint8Array[] = []
   private heldBytes = 0
   private skipped = false
+  /** A new screen was asked for, and isn't here yet. */
+  private resyncing = false
 
   constructor(
     private readonly out: {
       /** Sends output on to the browser. */
       send(chunk: Uint8Array): void
-      /** Skips ahead: the browser's screen reset, then the shell's recent output (through `replayed`). */
+      /**
+       * Skips ahead: the browser's screen drawn afresh as it is now. At once or a
+       * moment later; either way it calls `reset`, then `replayed` with what it sent,
+       * and output until then is dropped: the new screen has it.
+       */
       resync(): void
     },
   ) {}
 
   /** Output as the shell prints it: sent, or held while the browser is behind. */
   push(chunk: Uint8Array) {
+    if (this.resyncing) return
     if (this.behind) {
       if (this.skipped) return
       this.held.push(chunk)
@@ -65,17 +72,15 @@ export class TerminalPacer {
     this.held = []
     this.heldBytes = 0
     this.skipped = false
+    this.resyncing = false
   }
 
   /** The browser has drawn this much more. */
   ack(bytes: number) {
     this.unacked = Math.max(0, this.unacked - bytes)
-    if (!this.behind || this.unacked > LOW_WATER_BYTES) return
+    if (this.resyncing || !this.behind || this.unacked > LOW_WATER_BYTES) return
+    if (this.skipped) return this.skipAhead()
     this.behind = false
-    if (this.skipped) {
-      this.skipped = false
-      return this.out.resync()
-    }
     const held = this.held
     this.held = []
     this.heldBytes = 0
@@ -85,10 +90,16 @@ export class TerminalPacer {
 
   /** Sends everything held back now, however far behind the browser is (output switching to another path). */
   drain() {
-    const { held, skipped } = this
+    if (this.resyncing) return
+    if (this.skipped) return this.skipAhead()
+    const { held } = this
     this.reset()
-    if (skipped) return this.out.resync()
     for (const chunk of held) this.out.send(chunk)
+  }
+
+  private skipAhead() {
+    this.resyncing = true
+    this.out.resync()
   }
 
   private count(bytes: number) {

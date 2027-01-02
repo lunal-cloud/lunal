@@ -9,10 +9,33 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## Unreleased
 
-- New sandbox provider: Cubicle. Its sandboxes are virtual machines in Europe with Docker inside, which pause with their memory when idle and resume on use. Sizes your plan doesn't include are locked.
 - An environment's old snapshot that a sandbox still uses is now deleted from your provider's account once it can be, instead of staying there.
+
+## web 0.1.0-beta.46 - 2027-01-02
+
+### Terminals that feel local
+
+- **The chat stays put.** In a task, the editor, browser and desktop now open in the panel on the right, with your files, changes and terminals, so you can use them while you talk to the agent. Each is a tab: press **+** to open one, or make the panel full screen. Drag the panel wider and the editor sits beside the file list.
+- **Terminals that feel local.** Switch tabs or tasks and a terminal is there at once, exactly as you left it, even after a refresh. If your connection drops, the screen stays, what you type still gets there, and you miss nothing that was printed. What runs in one goes on through Lunal's own updates. New ones open faster. **⌘F** finds text in a terminal, and copying from vim or tmux reaches your clipboard. A long build or test run no longer gets paused for being idle: it keeps its sandbox up, for up to two hours after you last typed in it.
+
+## cli 0.2.0 - 2027-01-02
+
+### Lunal in your terminal
+
+- **Lunal in your terminal.** `npm install -g lunal-cli`, then type `lunal`: start tasks, follow and steer agents as they work, answer what they ask, review and commit changes, browse and edit files in your own editor, open a live terminal in the sandbox, and manage agents, sandboxes, environments and settings. Ctrl+K has everything. You sign in by approving a code in your browser; Settings → Account lists the terminals you're signed in on.
 - `lunal-cli login`: Ctrl-C now always cleans up and exits.
+
+## web 0.1.0-beta.45 - 2027-01-02
+
+### Your account, in Settings
+
+- Settings → **Account**: change your name, picture, email and password. Deleting your account is there now too.
+- Lunal's terminal app signs in by asking you to approve a code in your browser. Settings → Account lists the terminals you're signed in on, and signs them out.
+- What's new shows as a small card in the corner of the web app, once in a while and gone for good when you close it. First up: Lunal on iPhone, with a code to scan.
+- New sandbox provider: Cubicle. Its sandboxes are virtual machines in Europe with Docker inside, which pause with their memory when idle and resume on use. Sizes your plan doesn't include are locked.
+- The web app makes a sound when an agent is done (a ting), and another when it needs your input (a double ting), for any of your threads and also while you're on another browser tab. Settings → General → **Agent sounds** turns it off.
 - Replace All edits only the files you confirm and shows which ones it couldn't save. Bulk Git actions handle the selected paths in batches.
+- Menus stay open while an agent is writing, and the sign-in page is smoother.
 
 ## web 0.1.0-beta.44 - 2027-01-01
 

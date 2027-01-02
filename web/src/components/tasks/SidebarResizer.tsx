@@ -13,6 +13,7 @@ export default function SidebarResizer({
   onDragChange,
   edge = 'left',
   limits = TASK_SIDEBAR,
+  label = 'Resize sidebar',
 }: {
   width: number
   onResize: (width: number) => void
@@ -21,6 +22,7 @@ export default function SidebarResizer({
   /** The side of the sidebar it's on: left for one at the window's right, and the other way round. */
   edge?: 'left' | 'right'
   limits?: SidebarWidth
+  label?: string
 }) {
   const settling = useRef(0)
   const start = () => {
@@ -44,7 +46,7 @@ export default function SidebarResizer({
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label="Resize sidebar"
+      aria-label={label}
       aria-valuenow={width}
       aria-valuemin={limits.min}
       tabIndex={0}

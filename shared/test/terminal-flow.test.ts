@@ -32,6 +32,23 @@ describe('TerminalPacer', () => {
     expect(out.resync).not.toHaveBeenCalled()
   })
 
+  test('drops output until a new screen it asked for is there', () => {
+    const { out, pacer: p } = pacer()
+    p.push(chunk(257 * KB))
+    for (let i = 0; i < 11; i++) p.push(chunk(100 * KB))
+    p.ack(257 * KB)
+    // On its way: what's printed meanwhile is in it, and it's asked for once.
+    p.push(chunk(KB))
+    p.ack(KB)
+    p.drain()
+    expect(out.resync).toHaveBeenCalledTimes(1)
+    expect(out.send).toHaveBeenCalledTimes(1)
+    p.reset()
+    p.replayed(50 * KB)
+    p.push(chunk(2 * KB))
+    expect(out.send.mock.calls.map(([c]) => c.length)).toEqual([257 * KB, 2 * KB])
+  })
+
   test('skips ahead with a resync once too much is held', () => {
     const { out, pacer: p } = pacer()
     p.push(chunk(257 * KB))

@@ -95,8 +95,15 @@ const reach = async (sandboxId: string) => {
   return true
 }
 
-/** Using a desktop keeps its sandbox up: these are the streams that don't come through here (see below for the ones that do). */
-export const serveDesktopActivity = () => onDaemonEvent('desktop.active', (sandboxId) => void reach(sandboxId).catch(() => {}))
+/**
+ * What keeps a sandbox up without coming through here: using its desktop on a
+ * stream straight from the daemon, and a command at work in one of its
+ * terminals (a long build, with nobody typing).
+ */
+export const serveSandboxActivity = () => {
+  for (const event of ['desktop.active', 'terminal.busy'] as const)
+    onDaemonEvent(event, (sandboxId) => void reach(sandboxId).catch(() => {}))
+}
 
 /*
  * The daemon's events for preview traffic, routed by stream id: one listener

@@ -4,6 +4,7 @@
 // Brand logos (GitHub, Google) still come from react-icons.
 
 import type { JiggiconComponent, JiggiconProps, JiggiconVariant } from 'jiggicons-react'
+import { LuMaximize2, LuMinimize2 } from 'react-icons/lu'
 import * as J from './components/jiggicons'
 
 export type IconComponent = (props: JiggiconProps) => React.JSX.Element
@@ -58,6 +59,9 @@ export const IconFileText = icon(J.DocumentText)
 export const IconFolder = icon(J.Folder)
 export const IconFolderOpen = icon(J.FolderOpen)
 export const IconFullScreen = icon(J.FullScreenMaximize)
+// Two arrows apart and together: not in the set, so Lucide's, as thin as the rest.
+export const IconExpand = ({ className }: { className?: string }) => <LuMaximize2 strokeWidth={1.5} aria-hidden className={className} />
+export const IconContract = ({ className }: { className?: string }) => <LuMinimize2 strokeWidth={1.5} aria-hidden className={className} />
 export const IconGlobe = icon(J.Globe)
 export const IconImage = icon(J.Image)
 export const IconInfo = icon(J.Info)

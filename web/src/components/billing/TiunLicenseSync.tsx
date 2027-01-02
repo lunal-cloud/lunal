@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useBilling, useClaimTiun, useTiunAppearance } from '@/hooks/useBilling'
 import { apiErrorMessage } from '@/lib/apiError'
+import { desktop } from '@/lib/desktop'
 import { initTiun, tiun } from '@/lib/tiun'
 import { toast } from '@/lib/toast'
 
@@ -8,11 +9,11 @@ import { toast } from '@/lib/toast'
  * Claims a Tiun purchase for this account while it has no plan: right after
  * checkout, or on a later visit by someone who paid and left before that
  * (Tiun keeps its session). Only where Tiun sells; elsewhere its script never
- * loads. Renders nothing.
+ * loads, nor in the desktop app, where checkout is in the browser. Renders nothing.
  */
 export default function TiunLicenseSync() {
   const billing = useBilling()
-  const config = billing.data?.enabled && !billing.data.licensed ? billing.data.checkout : null
+  const config = !desktop && billing.data?.enabled && !billing.data.licensed ? billing.data.checkout : null
   const appearance = useTiunAppearance()
   const claim = useClaimTiun()
   const claimRef = useRef(claim.mutate)

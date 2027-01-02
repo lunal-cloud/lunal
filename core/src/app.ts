@@ -9,8 +9,10 @@ import { clerkPartiesFor, isAllowedOrigin } from './lib/origins.js'
 import { adminRoutes } from './admin/index.js'
 import { bodyLimitFor, configBodyLimitFor, FILE_LIMIT, JSON_LIMIT, PROMPT_LIMIT } from './middleware/body-limit.js'
 import { errorHandler, notFound } from './middleware/error.js'
+import { announcementsRouter } from './routes/announcements.js'
 import { authRouter } from './routes/auth.js'
 import { catalogRouter } from './routes/catalog.js'
+import { cliRouter } from './routes/cli.js'
 import { credentialsRouter } from './routes/credentials.js'
 import { githubRouter } from './routes/github.js'
 import { slackRouter } from './routes/slack.js'
@@ -27,6 +29,12 @@ import { devtoolsRouter } from './services/devtools-service.js'
 import { daemonBinaryRouter } from './services/daemon-binary.js'
 import { sandboxGitRouter } from './routes/sandbox-git.js'
 import { handlePreviewRequest } from './services/preview-gateway.js'
+import { cliTokenOf } from './services/cli-session-service.js'
+
+const skipForCli =
+  (middleware: express.RequestHandler): express.RequestHandler =>
+  (req, res, next) =>
+    cliTokenOf(req.headers.authorization) ? next() : middleware(req, res, next)
 
 export const app = express()
 
@@ -86,12 +94,15 @@ app.use(
     parsers.get(bodyLimitFor(req))!(req, res, next)
   },
   clerkEnabled
-    ? clerkMiddleware((req) => ({
-        clerkClient: clerk,
-        // Rejects tokens minted for any other origin (the `azp` claim). Native
-        // apps send no Origin: requireAuth checks their claim instead.
-        authorizedParties: clerkPartiesFor(req.headers.origin),
-      }))
+    ? // A terminal's token isn't Clerk's: requireAuth looks it up.
+      skipForCli(
+        clerkMiddleware((req) => ({
+          clerkClient: clerk,
+          // Rejects tokens minted for any other origin (the `azp` claim). Native
+          // apps are let through here: requireAuth checks their claim instead.
+          authorizedParties: clerkPartiesFor(req.headers.origin),
+        })),
+      )
     : // No Clerk keys: everything past this point needs a session, so say so plainly.
       (_req: express.Request, res: express.Response) => {
         res.status(503).json({ error: { code: 'auth_unavailable', message: 'Sign-in is not configured on this server.' } })
@@ -99,6 +110,7 @@ app.use(
 )
 
 app.use('/api/auth', authRouter)
+app.use('/api/cli', cliRouter)
 app.use('/api', catalogRouter)
 app.use('/api/credentials', credentialsRouter)
 app.use('/api/github', githubRouter)
@@ -110,6 +122,7 @@ app.use('/api/environments', environmentsRouter)
 app.use('/api/feedback', feedbackRouter)
 app.use('/api/billing', billingRouter)
 app.use('/api/student', studentRouter)
+app.use('/api/announcements', announcementsRouter)
 
 app.use(notFound)
 app.use(errorHandler)

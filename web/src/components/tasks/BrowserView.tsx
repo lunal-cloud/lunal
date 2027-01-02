@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Button from '@/components/ui/Button'
 import ChipSelect from '@/components/tasks/ChipSelect'
 import { toast } from '@/lib/toast'
-import { IconArrowRight, IconBug, IconGlobe, IconInfo, IconOpen, IconReload, IconRotate } from '@/icons'
+import { IconBug, IconChevronRight, IconGlobe, IconInfo, IconOpen, IconReload, IconRotate } from '@/icons'
 import type { Task } from '@/hooks/useTasks'
 import api from '@/lib/api'
 import { parseAddress } from '@/lib/localAddress'
@@ -388,13 +388,13 @@ export default function BrowserView({
           ;(document.activeElement as HTMLElement | null)?.blur()
           void go()
         }}
-        className="relative flex h-11 shrink-0 items-center gap-0.5 border-b border-border bg-tray px-1.5"
+        className="relative flex h-11 shrink-0 items-center gap-0.5 bg-background px-1.5"
       >
         <ToolbarButton label="Back" onClick={() => navigate('back')} disabled={!page || !nav.back}>
-          <IconArrowRight className="rotate-180" />
+          <IconChevronRight className="rotate-180" />
         </ToolbarButton>
         <ToolbarButton label="Forward" onClick={() => navigate('forward')} disabled={!page || !nav.forward}>
-          <IconArrowRight />
+          <IconChevronRight />
         </ToolbarButton>
         <ToolbarButton
           label="Reload"
@@ -407,12 +407,9 @@ export default function BrowserView({
           <IconReload />
         </ToolbarButton>
 
-        {/* The omnibox: a pill, the host bright and the rest dimmed until you click in. */}
-        <label className="group/omnibox mx-1.5 flex h-8 min-w-0 flex-1 cursor-text items-center gap-2 rounded-full bg-wash pr-3 pl-1 transition-colors hover:bg-wash-strong focus-within:bg-wash-strong focus-within:shadow-[inset_0_0_0_var(--hairline)_var(--border-strong)]">
-          <span
-            className="flex size-6 shrink-0 items-center justify-center rounded-full text-fg-muted"
-            title="Preview of a server in the sandbox"
-          >
+        {/* The omnibox: a box, the host bright and the rest dimmed until you click in. */}
+        <label className="group/omnibox mx-1.5 flex h-8 min-w-0 flex-1 cursor-text items-center gap-2 rounded-[6px] bg-wash pr-3 pl-1 transition-colors hover:bg-wash-strong focus-within:bg-wash-strong focus-within:shadow-[inset_0_0_0_var(--hairline)_var(--border-strong)]">
+          <span className="flex size-6 shrink-0 items-center justify-center text-fg-muted" title="Preview of a server in the sandbox">
             {page ? <IconInfo className="size-4" /> : <IconGlobe className="size-4" />}
           </span>
           <span className="relative flex min-w-0 flex-1 items-center">
@@ -474,7 +471,7 @@ export default function BrowserView({
 
         {/* Loading: a thin bar sweeping along the bottom edge, like a browser. */}
         {(loading || frameLoading) && (
-          <span aria-hidden className="pointer-events-none absolute inset-x-0 -bottom-px h-0.5 overflow-hidden">
+          <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden">
             <span className="block h-full w-1/4 animate-loading-bar rounded-full bg-info" />
           </span>
         )}
@@ -568,7 +565,7 @@ export default function BrowserView({
                   <p className="text-[15px] font-medium text-fg-muted">
                     {notRestored ? `Couldn’t open ${hostOf(notRestored)}` : 'No page open'}
                   </p>
-                  <p className="text-[13px]">
+                  <p className="text-[12px]">
                     {notRestored ? 'The sandbox may still be waking up' : 'Start a dev server in the Terminal, then open its address above'}
                   </p>
                 </div>
@@ -728,7 +725,7 @@ function ResizeHandle({
 }
 
 const TOOLBAR_BUTTON =
-  'flex size-8 shrink-0 items-center justify-center rounded-full text-fg-muted transition-colors hover:bg-wash-strong hover:text-foreground disabled:text-fg-faint disabled:hover:bg-transparent aria-pressed:bg-wash-strong aria-pressed:text-foreground [&_svg]:size-[18px]'
+  'flex size-8 shrink-0 items-center justify-center rounded-[6px] text-fg-muted transition-colors hover:bg-wash-strong hover:text-foreground disabled:text-fg-faint disabled:hover:bg-transparent aria-pressed:bg-wash-strong aria-pressed:text-foreground [&_svg]:size-[18px]'
 
 function ToolbarButton({
   label,

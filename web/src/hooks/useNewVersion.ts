@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react'
+import { desktop } from '@/lib/desktop'
 
 const EVERY_MS = 5 * 60_000
 
 /**
  * The version of the app now live, once it differs from the one running here:
- * read from /version.json every few minutes and when the tab comes back. Null
- * until then, and always in dev.
+ * read from /version.json every few minutes and when the tab comes back. In the
+ * desktop app, the version it has downloaded. Null until then, and always in dev.
  */
 export const useNewVersion = () => {
   const [live, setLive] = useState<string | null>(null)
 
   useEffect(() => {
+    if (desktop) return desktop.onUpdateReady(setLive)
     if (!import.meta.env.PROD) return
     let stopped = false
     const check = async () => {

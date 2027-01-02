@@ -1,6 +1,6 @@
 ---
-// Where to get Lunal: the iOS app, with a look at it, the web app, and the
-// platforms it's still coming to (so the closing card leaves those out here).
+// Where to get Lunal: the iOS app, with a look at it, the web app, the terminal
+// app with the commands that install it, and the platforms it's still coming to (so the closing card leaves those out here).
 import Sources from '../components/Sources.astro'
 import Base from '../layouts/Base.astro'
 import Button from '../components/Button.astro'
@@ -14,6 +14,11 @@ import { downloads, platforms } from '../data/platforms'
 import { appStore, tryUrl } from '../data/site'
 
 const ios = downloads.find((platform) => platform.name === 'iOS')!
+const cli = downloads.find((platform) => platform.name === 'CLI')!
+const commands = [
+  { label: 'Install it', command: 'npm install -g lunal-cli' },
+  { label: 'Open it', command: 'lunal' },
+]
 const points = ['Start a task and follow your agent', 'Read the changes and open the pull request', 'Get a notification when it’s done']
 ---
 
@@ -68,10 +73,38 @@ const points = ['Start a task and follow your agent', 'Read the changes and open
           <Button href={tryUrl} target="_self" rel={undefined} class="!bg-ink/10 !shadow-none hover:!bg-ink/15 max-mobile:w-full"><Globe />Try on Web</Button>
         </div>
 
+        <div id="cli" class="card mt-3 scroll-mt-24 p-6">
+          <div class="flex items-center gap-4">
+            <span class="tile"><PlatformIcon platform={{ ...cli, height: cli.height * 1.5 }} /></span>
+            <div class="min-w-0 flex-1">
+              <h2 class="text-[17px] leading-6 font-semibold tracking-[-0.01em]">Lunal in your terminal</h2>
+              <p class="mt-0.5 text-[14px] leading-6 text-pretty text-muted">Start tasks, follow your agents and review their changes without leaving it.</p>
+            </div>
+          </div>
+          <ol class="mt-6 grid grid-cols-2 gap-3 max-tablet:grid-cols-1">
+            {
+              commands.map(({ label, command }, index) => (
+                <li class="min-w-0">
+                  <p class="text-[13px] leading-5 font-medium text-body">{index + 1}. {label}</p>
+                  <div class="command mt-2 flex h-12 items-center gap-2 pr-1.5 pl-4">
+                    <code class="min-w-0 flex-1 overflow-x-auto text-[13.5px] whitespace-nowrap text-ink max-narrow:text-[12.5px]">{command}</code>
+                    <button type="button" class="copy grid size-9 shrink-0 place-items-center rounded-[0.625rem] text-muted transition-colors duration-150 hover:bg-ink/[0.06] hover:text-ink" data-copy={command} aria-label={`Copy ${command}`}>
+                      <JiggIcon name="copy" class="copy-icon size-[1.125rem]" />
+                      <JiggIcon name="checkmark" still class="done-icon size-[1.125rem]" />
+                    </button>
+                  </div>
+                </li>
+              ))
+            }
+          </ol>
+          <p class="mt-4 text-[13px] leading-5 text-pretty text-muted">The first time, it opens your browser to sign you in. Needs Node.js 22 or later.</p>
+          <p class="sr-only" role="status" data-copy-status></p>
+        </div>
+
         <div class="card mt-3 p-6">
           <h2 id="coming-to" class="text-[17px] leading-6 font-semibold tracking-[-0.01em]">Coming to</h2>
           <p class="mt-0.5 text-[14px] leading-6 text-pretty text-muted">We’re bringing Lunal to more platforms. Until then, use the web app on any device.</p>
-          <ul class="mt-6 grid grid-cols-5 gap-3 max-mobile:gap-x-1 max-[350px]:grid-cols-3 max-[350px]:gap-y-5" aria-labelledby="coming-to">
+          <ul class="mt-6 grid grid-cols-4 gap-3 max-mobile:gap-x-1 max-[350px]:grid-cols-2 max-[350px]:gap-y-5" aria-labelledby="coming-to">
             {
               platforms.map((platform) => (
                 <li class="flex flex-col items-center gap-2.5 text-[14px] font-medium text-body max-mobile:text-[13px]">
@@ -86,6 +119,27 @@ const points = ['Start a task and follow your agent', 'Read the changes and open
     </section>
   </div>
 </Base>
+
+<script>
+  const status = document.querySelector<HTMLElement>('[data-copy-status]')
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
+    let timer = 0
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy!)
+      } catch {
+        return // Not allowed here: the command can still be selected.
+      }
+      button.dataset.copied = ''
+      if (status) status.textContent = 'Copied'
+      clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        delete button.dataset.copied
+        if (status) status.textContent = ''
+      }, 1600)
+    })
+  }
+</script>
 
 <style>
   .ceiling {
@@ -117,6 +171,28 @@ const points = ['Start a task and follow your agent', 'Read the changes and open
     border-radius: 0.875rem;
     color: var(--ink);
     background: color-mix(in srgb, var(--ink) 8%, transparent);
+  }
+  .command {
+    border-radius: 0.875rem;
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
+  }
+  .command code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    scrollbar-width: none;
+  }
+  .copy {
+    cursor: pointer;
+  }
+  .copy:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+  .copy[data-copied] {
+    color: var(--ink);
+  }
+  .copy:not([data-copied]) :global(.done-icon),
+  .copy[data-copied] :global(.copy-icon) {
+    display: none;
   }
   /* The phone stands in the picture and runs off its bottom edge. */
   .picture {

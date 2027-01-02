@@ -1,30 +1,26 @@
 import { memo, useCallback, useMemo, type ReactNode } from 'react'
-import { IconCheck, IconCode, IconMore } from '@/icons'
+import { IconBranch, IconCheck, IconFile, IconFolder, IconMore, IconSearch } from '@/icons'
 import DiffViewer from '@/components/tasks/DiffViewer'
 import { EditorActionsContext } from '@/components/tasks/editorActions'
 import FileViewer from '@/components/tasks/FileViewer'
+import { PanelList } from '@/components/tasks/PanelBar'
 import Menu, { MenuItem, MenuSeparator } from '@/components/ui/Menu'
 import type { EditorTabs, OpenOptions, Reveal } from '@/hooks/useEditorTabs'
 import { useTaskChanges, type Task } from '@/hooks/useTasks'
 import { getActiveEditor, updateEditorSettings, useEditorSettings, useEditorStatus } from '@/lib/editorState'
 import { changeStyle, parseTarget } from '@/lib/gitStatus'
-import { useShortcutHint } from '@/lib/shortcuts/store'
-import { TOUCH, useMediaQuery } from '@/lib/media'
-import Button from '@/components/ui/Button'
+import { useKeys, useShortcutHint } from '@/lib/shortcuts/store'
 
 /*
  * The editor: the open file under its breadcrumbs, and a
- * status bar. Its tabs are in the page header, beside the chats. Every open tab stays mounted (hidden when
+ * status bar. Its tabs are above it (TaskPage). Every open tab stays mounted (hidden when
  * not showing), so each keeps its unsaved edits, undo history and scroll.
  */
 
-const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
-const MOD = isMac ? '⌘' : 'Ctrl+'
-
 /** The app's own shortcuts shown here, as the user has them (see lib/shortcuts). */
 const useAppHints = () => ({
-  quickOpen: useShortcutHint('file.quickOpen'),
-  search: useShortcutHint('panel.search'),
+  quickOpen: useShortcutHint('file.quickOpen', { typing: true }),
+  search: useShortcutHint('panel.search', { typing: true }),
   commands: useShortcutHint('editor.commandPalette'),
 })
 
@@ -34,12 +30,15 @@ export default function EditorArea({
   onOpenFile,
   onQuickOpen,
   onSearch,
+  onOpen,
 }: {
   task: Task
   tabs: EditorTabs
   onOpenFile: (target: string, options?: OpenOptions) => void
   onQuickOpen: () => void
   onSearch: () => void
+  /** Opens a file list. Not given when one is already beside the editor. */
+  onOpen?: (tool: 'files' | 'changes') => void
 }) {
   const readOnly = task.status === 'RUNNING' || task.archived
   const menu = useMemo(() => <EditorMenu tabs={tabs} onQuickOpen={onQuickOpen} onSearch={onSearch} />, [tabs, onQuickOpen, onSearch])
@@ -48,7 +47,7 @@ export default function EditorArea({
     <EditorActionsContext.Provider value={menu}>
       <div className="flex h-full flex-col bg-background">
         <div className="relative min-h-0 flex-1">
-          {tabs.tabs.length === 0 && <Welcome onQuickOpen={onQuickOpen} onSearch={onSearch} />}
+          {tabs.tabs.length === 0 && <Welcome onQuickOpen={onQuickOpen} onSearch={onSearch} onOpen={onOpen} />}
           {tabs.tabs.map((tab) => (
             <div key={tab.target} className={tab.target === tabs.active ? 'flex h-full flex-col' : 'hidden'}>
               <TabBody
@@ -240,68 +239,34 @@ function StatusItem({ title, onClick, children }: { title: string; onClick?: () 
   )
 }
 
-/** No file open: the empty editor, with its shortcuts (on a touch screen, buttons instead). */
-function Welcome({ onQuickOpen, onSearch }: { onQuickOpen: () => void; onSearch: () => void }) {
-  const hints = useAppHints()
-  const touch = useMediaQuery(TOUCH)
-  const rows: [string, string | undefined, (() => void) | undefined][] = [
-    ['Go to File', hints.quickOpen, onQuickOpen],
-    ['Search in Files', hints.search, onSearch],
-    ['Show All Commands', hints.commands, undefined],
-    ['Go to Line', isMac ? '⌃G' : 'Ctrl+G', undefined],
-    ['Find in File', `${MOD}F`, undefined],
-  ]
+/** No file open: what to do from here, as the panel's own list. */
+function Welcome({
+  onQuickOpen,
+  onSearch,
+  onOpen,
+}: {
+  onQuickOpen: () => void
+  onSearch: () => void
+  onOpen?: (tool: 'files' | 'changes') => void
+}) {
+  const quickOpen = useKeys('file.quickOpen')[0]
+  const search = useKeys('panel.search')[0]
+  const files = useKeys('panel.files')[0]
+  const changes = useKeys('panel.changes')[0]
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-7 px-6 text-fg-subtle select-none">
-      <div className="flex flex-col items-center gap-3 text-center">
-        <IconCode className="size-14 text-fg-faint opacity-70 [&_[stroke-width]]:[stroke-width:1]" />
-        <div className="flex flex-col gap-1">
-          <p className="text-[15px] font-medium text-fg-muted">No file open</p>
-          <p className="text-[13px]">
-            {touch ? 'Pick a file in the sidebar, or find one' : 'Pick a file in the sidebar, or use a shortcut'}
-          </p>
-        </div>
-      </div>
-      {touch ? (
-        <div className="flex flex-wrap justify-center gap-2">
-          <Button size="sm" onClick={onQuickOpen}>
-            Go to file
-          </Button>
-          <Button size="sm" onClick={onSearch}>
-            Search in files
-          </Button>
-        </div>
-      ) : (
-        <ul className="flex w-64 flex-col gap-0.5 text-[13px]">
-          {rows
-            .filter(([, keys]) => keys)
-            .map(([label, keys, action]) => {
-              const inner = (
-                <>
-                  <span>{label}</span>
-                  <kbd className="ml-auto rounded-[4px] border border-border bg-wash px-1.5 py-0.5 font-mono text-[11.5px] text-fg-muted">
-                    {keys}
-                  </kbd>
-                </>
-              )
-              return (
-                <li key={label}>
-                  {action ? (
-                    <button
-                      type="button"
-                      onClick={action}
-                      className="flex h-8 w-full items-center rounded-[6px] px-2.5 transition-colors duration-150 hover:bg-wash hover:text-foreground"
-                    >
-                      {inner}
-                    </button>
-                  ) : (
-                    <div className="flex h-8 items-center px-2.5">{inner}</div>
-                  )}
-                </li>
-              )
-            })}
-        </ul>
-      )}
+    <div className="flex h-full flex-col items-center justify-center overflow-y-auto px-6 select-none">
+      <PanelList
+        rows={[
+          { label: 'Go to file', icon: <IconFile />, shortcut: quickOpen, onSelect: onQuickOpen },
+          { label: 'Search in files', icon: <IconSearch />, shortcut: search, onSelect: onSearch },
+          ...(onOpen
+            ? [
+                { label: 'Browse files', icon: <IconFolder />, shortcut: files, onSelect: () => onOpen('files') },
+                { label: 'See changes', icon: <IconBranch />, shortcut: changes, onSelect: () => onOpen('changes') },
+              ]
+            : []),
+        ]}
+      />
     </div>
   )
 }

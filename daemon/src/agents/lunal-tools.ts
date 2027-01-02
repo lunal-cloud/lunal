@@ -67,8 +67,8 @@ const KEYS = {
 type Key = keyof typeof KEYS
 
 /** The terminal meant: by its id (or the start of it), or the only one there is. */
-const findShell = (id: string | undefined) => {
-  const shells = listShells()
+const findShell = async (id: string | undefined) => {
+  const shells = await listShells()
   if (!shells.length) throw new Error('The user has no terminal open in this task. Run commands with your own shell.')
   if (!id) {
     if (shells.length === 1) return shells[0]!
@@ -79,7 +79,7 @@ const findShell = (id: string | undefined) => {
   return found[0]!
 }
 
-const describeShell = (shell: ReturnType<typeof listShells>[number]) =>
+const describeShell = (shell: Awaited<ReturnType<typeof listShells>>[number]) =>
   `${shell.id.slice(0, SHORT)}  ${shell.cwd ?? '?'}  ${shell.command ? `running: ${shell.command}` : 'at the prompt'}${shell.kind === 'start' ? '  (the environment’s start script)' : ''}`
 
 /** What a terminal shows after typing in it. */
@@ -96,7 +96,7 @@ const terminalTools = () => [
     'Lists the terminals the user has open in this task: each one’s id, folder, and the command it is running.',
     {},
     async () => {
-      const shells = listShells()
+      const shells = await listShells()
       return text(shells.length ? shells.map(describeShell).join('\n') : 'The user has no terminal open in this task.')
     },
     LOOKS,
@@ -108,7 +108,7 @@ const terminalTools = () => [
       id: terminalId,
       lines: z.number().int().min(1).max(2000).optional().describe(`How many of the last lines. ${READ_LINES} by default.`),
     },
-    async ({ id, lines }) => text((await readShell(findShell(id).id, lines ?? READ_LINES)) || '(nothing on screen)'),
+    async ({ id, lines }) => text((await readShell((await findShell(id)).id, lines ?? READ_LINES)) || '(nothing on screen)'),
     LOOKS,
   ),
   tool(
@@ -120,7 +120,7 @@ const terminalTools = () => [
       enter: z.boolean().optional().describe('Press Enter after the text. True by default.'),
     },
     async ({ id, text: typed, enter }) => {
-      const shell = findShell(id)
+      const shell = await findShell(id)
       await typeInShell(shell.id, `${typeable(typed).replace(/\n/g, '\r')}${enter === false ? '' : '\r'}`)
       return answer(shell.id)
     },
@@ -130,7 +130,7 @@ const terminalTools = () => [
     'Presses one key in a terminal the user has open, such as ctrl+c to stop what is running, and returns what the terminal shows.',
     { id: terminalId, key: z.enum(Object.keys(KEYS) as [Key, ...Key[]]) },
     async ({ id, key }) => {
-      const shell = findShell(id)
+      const shell = await findShell(id)
       await typeInShell(shell.id, KEYS[key])
       return answer(shell.id)
     },

@@ -17,7 +17,7 @@ import { recoverInterruptedRuns } from './services/task-service.js'
 import { createTerminalServer } from './services/terminal-service.js'
 import { servePreviewLinks } from './services/preview-service.js'
 import { createDevtoolsServer } from './services/devtools-service.js'
-import { handlePreviewUpgrade, serveDesktopActivity, usePreviewDevtools } from './services/preview-gateway.js'
+import { handlePreviewUpgrade, serveSandboxActivity, usePreviewDevtools } from './services/preview-gateway.js'
 
 await loadLegacyTokenCutoff()
 await recoverInterruptedRuns()
@@ -25,7 +25,7 @@ startSandboxSweeper()
 const stopSlackWorker = startSlackWorker()
 startGoogleRefundCheck()
 serveAgentDesktops()
-serveDesktopActivity()
+serveSandboxActivity()
 servePreviewLinks()
 void refreshAcpRegistry()
 void refreshModelList()

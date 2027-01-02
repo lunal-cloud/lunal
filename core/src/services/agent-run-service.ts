@@ -25,6 +25,7 @@ import { HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { agentSetup, getCredential, keepRefreshedLogin, requireAgent, revealCredentials } from './credential-service.js'
 import { callDaemon, followDaemon, notifyDaemon, waitForDaemon } from './daemon-gateway.js'
+import { alertUser, inputAlerts } from './user-alerts.js'
 import { callSandbox, ensureDaemon } from './daemon-service.js'
 import { holdSandbox, type HeldSandbox } from './sandbox-service.js'
 import { markSetup, setupKey, setupOf, type SandboxSetup } from './sandbox-setup.js'
@@ -87,6 +88,8 @@ interface LiveRun {
   ended: boolean
   /** The daemon has the run (agent.start answered): steers can go to it. */
   started: boolean
+  /** Tells the user's open pages when the run waits on them. */
+  input: ReturnType<typeof inputAlerts>
   /** What the run's end does to the chat and the task. */
   onEnd: (outcome: { status: 'DONE' | 'FAILED'; content: string; error: string | null; durationMs: number }) => Promise<unknown>
 }
@@ -169,6 +172,8 @@ const apply = (run: LiveRun, event: AgentEvent) => {
   }
   keepForKey(run, event)
   if (event.type === 'run.end') return finish(run)
+  if (event.type === 'request.open') run.input.opened()
+  if (event.type === 'request.close' && event.reply) run.input.answered()
   if (event.type === 'request.open' || event.type === 'request.close') refreshSlackInput(run)
   scheduleSave(run)
 }
@@ -293,7 +298,7 @@ const follow = (run: LiveRun) => {
 const track = (
   input: Omit<
     LiveRun,
-    'state' | 'seq' | 'listeners' | 'saveTimer' | 'unfollow' | 'touch' | 'heartbeat' | 'catchingUp' | 'ended' | 'started'
+    'state' | 'seq' | 'listeners' | 'saveTimer' | 'unfollow' | 'touch' | 'heartbeat' | 'catchingUp' | 'ended' | 'started' | 'input'
   > & { state?: RunState },
 ) => {
   const touch = () => void input.holding.then((sandbox) => sandbox?.touch())
@@ -309,6 +314,10 @@ const track = (
     catchingUp: null,
     ended: false,
     started: false,
+    input: inputAlerts(
+      () => !run.ended && run.state.waiting.length > 0,
+      () => alertUser(run.userId, { kind: 'input', taskId: run.taskId, chatId: run.chatId }),
+    ),
   }
   runs.set(run.runId, run)
   byChat.set(run.chatId, run.runId)

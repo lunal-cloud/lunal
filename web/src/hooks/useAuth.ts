@@ -78,21 +78,27 @@ export function useAuth() {
     navigate('/dashboard', { replace: true })
   }
 
-  const loginWithOAuth = async (strategy: 'oauth_apple' | 'oauth_google' | 'oauth_github') => {
-    if (!isLoaded || !signIn) return
+  /** Answers with what went wrong, if the provider's page couldn't be opened. */
+  const loginWithOAuth = async (strategy: 'oauth_apple' | 'oauth_google' | 'oauth_github'): Promise<string | null> => {
+    if (!isLoaded || !signIn) return 'Auth not ready yet.'
 
     if (isSignedIn) {
       goToDashboard()
-      return
+      return null
     }
 
-    await signIn.authenticateWithRedirect({
-      strategy,
-      redirectUrl: `${window.location.origin}/sso-callback`,
-      // /auth sends a signed-in visitor on: to the website if they came from
-      // its pricing, otherwise to the dashboard.
-      redirectUrlComplete: `${window.location.origin}/auth`,
-    })
+    try {
+      await signIn.authenticateWithRedirect({
+        strategy,
+        redirectUrl: `${window.location.origin}/sso-callback`,
+        // /auth sends a signed-in visitor on: to the website if they came from
+        // its pricing, otherwise to the dashboard.
+        redirectUrlComplete: `${window.location.origin}/auth`,
+      })
+      return null
+    } catch (error: unknown) {
+      return getClerkError(error).message || "Sign-in didn't finish. Please try again."
+    }
   }
 
   const loginWithApple = () => loginWithOAuth('oauth_apple')

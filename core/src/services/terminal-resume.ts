@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
-import type { TerminalInfo } from '@lunal/shared'
+import { isServerCommand, type TerminalInfo } from '@lunal/shared'
 import { Prisma, type Environment, type Sandbox } from '../generated/prisma/client.js'
 import { prisma } from '../lib/prisma.js'
 import { callDaemon, daemonStatus } from './daemon-gateway.js'
@@ -24,10 +24,7 @@ import { INSTALL_MARKER } from './snapshot-service.js'
  *   messages follow; a terminal closed on purpose stays closed until then.
  */
 
-/** Commands run again on their own: servers and watchers, which were left running. */
-const SERVER =
-  /\b(dev|serve|server|start|preview|watch)\b|\b(uvicorn|gunicorn|nodemon|hypercorn|jupyter)\b|\bflask run\b|\brails (s|server)\b|http\.server|\bcompose up\b/i
-/** …unless they could change something outside the sandbox or delete things: those wait for the user. */
+/** Servers and watchers run again on their own, unless they could change something outside the sandbox or delete things: those wait for the user. */
 const RISKY = /\b(rm|deploy|publish|push|migrate|reset|drop|delete|destroy|release|kill)\b/i
 
 const NOTE =
@@ -74,8 +71,9 @@ export const reopenTerminals = async (userId: string, taskId: string, sandbox: S
       env,
       history,
       run: command,
-      enter: !!command && SERVER.test(command) && !RISKY.test(command),
+      enter: !!command && isServerCommand(command) && !RISKY.test(command),
       waitFor: INSTALL_MARKER,
+      unseen: true,
     }).catch((error: unknown) => console.warn('[terminal] reopen failed', terminal.id, error instanceof Error ? error.message : error))
   }
 }
@@ -130,6 +128,7 @@ export const runStartScripts = async (userId: string, taskId: string, sandbox: S
       kind: 'start',
       run,
       waitFor: INSTALL_MARKER,
+      unseen: true,
       once: true,
     }).catch((error: unknown) =>
       console.warn('[terminal] start script failed', taskId, step.key, error instanceof Error ? error.message : error),

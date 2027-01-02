@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { IconCheckCircle, IconClose, IconError, IconInfo } from '@/icons'
 import { useNewVersion } from '@/hooks/useNewVersion'
+import { desktop } from '@/lib/desktop'
 import { getToasts, subscribeToasts, toast, type ToastItem } from '@/lib/toast'
 
 const VARIANTS = {
@@ -89,14 +90,16 @@ function UpdateCard({ version, onClose }: { version: string; onClose: () => void
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
           <p className="text-[13px] leading-5 font-medium text-foreground">A new version is out</p>
-          <p className="truncate text-[12.5px] leading-[18px] text-fg-muted">Refresh to get v{version}.</p>
+          <p className="truncate text-[12.5px] leading-[18px] text-fg-muted">
+            {desktop ? 'Restart' : 'Refresh'} to get v{version}.
+          </p>
         </div>
         <button
           type="button"
-          onClick={() => window.location.reload()}
+          onClick={() => (desktop ? desktop.restartToUpdate() : window.location.reload())}
           className="h-7 shrink-0 rounded-lg bg-foreground px-2.5 text-[12.5px] font-medium text-background transition-opacity hover:opacity-90"
         >
-          Refresh
+          {desktop ? 'Restart' : 'Refresh'}
         </button>
       </div>
     </motion.li>
@@ -112,7 +115,7 @@ export default function ToastHost() {
   return createPortal(
     <ol
       aria-label="Notifications"
-      className="pointer-events-none fixed right-4 bottom-4 z-[9999] flex w-[min(340px,calc(100vw-2rem))] flex-col items-end gap-2"
+      className="pointer-events-none fixed right-4 bottom-[calc(1rem+var(--announcement-room,0px))] z-[9999] flex w-[min(340px,calc(100vw-2rem))] flex-col items-end gap-2"
     >
       <AnimatePresence initial={false}>
         {items.map((item) => (

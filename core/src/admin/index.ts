@@ -15,7 +15,7 @@ import { changeUser, disconnectUserGitHub, type UserChange } from './users.js'
  * server. Accounts (and managing them: license, role, block, onboarding,
  * GitHub, delete), usage counts, the feedback and bug reports people send
  * from the app, students' requests for a free year (with the document they
- * sent to be checked), and the Self-host plan's prices. Agent runs and sandboxes are
+ * sent to be checked), how many people saw each announcement, and the Self-host plan's prices. Agent runs and sandboxes are
  * anonymous: each person is a stable pseudonym (never an email or name),
  * errors are a fixed category (never their text, which can quote repos, paths
  * or output), and no free text is passed on. Nothing else users store: no
@@ -563,6 +563,27 @@ adminRoutes.get('/onboarding/source-stats', async (_req, res) => {
   }
   const sources = Object.keys(counts).sort((a, b) => counts[b]! - counts[a]!)
   res.json({ total: rows.reduce((n, row) => n + row._count._all, 0), counts, sources })
+})
+
+// --- Announcements: the web app's cards ---
+
+/** How many people saw each card, pressed its button and closed it: { announcements: [{ id, saw, clicked, dismissed, firstSeenAt }] }, newest first. */
+adminRoutes.get('/announcements', async (_req, res) => {
+  const rows = await prisma.announcementView.groupBy({
+    by: ['announcementId'],
+    _count: { _all: true, clickedAt: true, dismissedAt: true },
+    _min: { firstSeenAt: true },
+    orderBy: { _min: { firstSeenAt: 'desc' } },
+  })
+  res.json({
+    announcements: rows.map((row) => ({
+      id: row.announcementId,
+      saw: row._count._all,
+      clicked: row._count.clickedAt,
+      dismissed: row._count.dismissedAt,
+      firstSeenAt: row._min.firstSeenAt,
+    })),
+  })
 })
 
 // --- Pricing: the Self-host plan ---
